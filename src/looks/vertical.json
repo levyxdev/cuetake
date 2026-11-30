@@ -1,0 +1,5 @@
+{
+  "output": { "width": 2160, "height": 3840 },
+  "viewport": { "width": 1280, "height": 960 },
+  "frame": { "padding": [0.4444444444444444, 0.03, 0.4444444444444444, 0.03], "align": "top" }
+}

@@ -24,6 +24,7 @@ export const DEFAULT_STYLE = {
   // frame over which the camera and the Cursor blur as they move (shutter.js); 0 turns blur off.
   output: { width: 3840, height: 2160, quality: 22, shutter: 0.5 },
   // padding is a fraction of the short side, one number or [top, right, bottom, left]; radius is in 1080p pixels.
+  // The window is centered inside the padding, or at its top with `align: 'top'`.
   frame: { padding: 0.03, radius: 12, chrome: { draw: 'browser' }, background: [{ shader: 'fluted' }], effects: [{ shader: 'shadow' }] },
   // See camera.js. Each target is framed with `padding` CSS px around it, zooming at most `maxZoom`;
   // fits below `minZoom` stay wide. The camera arrives `lead` before an action, holds `hold` after the

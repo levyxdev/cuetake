@@ -17,7 +17,7 @@ export function atShortSide(edit, short) {
 /**
  * Where the window, its chrome and the page sit on the stage, in stage pixels. `chrome` is the chrome
  * bar's height in CSS pixels; `scale` is stage px per CSS px. The window is as large as fits inside the
- * padding and centered in it.
+ * padding and centered in it, or at its top with the frame's `align: 'top'`.
  */
 export function layout(edit, viewport, chrome = 0) {
   const { width, height } = outputSize(edit), short = Math.min(width, height);
@@ -25,7 +25,7 @@ export function layout(edit, viewport, chrome = 0) {
   const [top, right, bottom, left] = (padding.length === 4 ? padding : [padding[0], padding[0], padding[0], padding[0]]).map(p => p * short);
   const scale = Math.min((width - left - right) / viewport.width, (height - top - bottom) / (viewport.height + chrome));
   const w = viewport.width * scale, h = (viewport.height + chrome) * scale;
-  const window = { x: left + (width - left - right - w) / 2, y: top + (height - top - bottom - h) / 2, w, h };
+  const window = { x: left + (width - left - right - w) / 2, y: top + (edit.frame.align === 'top' ? 0 : (height - top - bottom - h) / 2), w, h };
   return {
     width, height, scale, chrome: chrome * scale, radius: (edit.frame.radius ?? 0) * short / 1080,
     window, page: { x: window.x, y: window.y + chrome * scale, w, h: h - chrome * scale },

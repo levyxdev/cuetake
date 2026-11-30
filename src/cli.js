@@ -60,7 +60,8 @@ render reuses source.webm, timeline.json and edit.json, replacing final.mp4 only
 frame saves one Final frame as a PNG for inspection.
 login opens a separate browser; close its window after logging in to save the profile.
 A Look is a take's reusable styling, with the files it draws with. Looks are saved in the Home, or the
-  user Home with --global; a project Look hides a user Look with the same name. list names the code
+  user Home with --global; a project Look hides a user Look with the same name, and both hide the Looks
+  that come with CueTake, such as vertical, which rm refuses to remove. list names the code
   each Look runs. apply rewrites edit.json and copies files into styles/.
 styles lists the built-in shaders and drawing code, with their files and starting parameters.
 Styling is agent-written code and is not validated; the render page has no network.
