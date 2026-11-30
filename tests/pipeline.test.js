@@ -860,6 +860,24 @@ test('the window sits centered inside the padding with its chrome above the page
   expect(layout(framed({ padding: 0 }, { width: 2880, height: 1800 }), pageViewport).page).toEqual({ x: 0, y: 0, w: 2880, h: 1800 });
 });
 
+test('under the vertical Look the window starts 25% down the frame, across its width, or as large as fits and centered', async () => {
+  const { look } = await loadLook('vertical');
+  const edit = withDefaults(look);
+  // A page at the Look's viewport with the browser chrome, and an App window without it, are width-limited.
+  for (const chrome of [44, 0]) {
+    const { window } = layout(edit, look.viewport, chrome);
+    expect(window.y).toBeCloseTo(960, 6);
+    expect(window.x).toBeCloseTo(0.03 * 2160, 6);
+    expect(window.w).toBeCloseTo(2160 * 0.94, 6);
+  }
+  // A tall portrait App window is height-limited: still at the top, centered across the width.
+  const tall = layout(edit, { width: 230, height: 900 }).window;
+  expect(tall.y).toBeCloseTo(960, 6);
+  expect(tall.y + tall.h).toBeLessThanOrEqual(3840);
+  expect(tall.w).toBeLessThan(2160 * 0.94);
+  expect(tall.x + tall.w / 2).toBeCloseTo(1080, 6);
+});
+
 test('a cue moves to the top when a target the camera frames while it shows lands under it, and not at the top', () => {
   const stage = layout(framed({ padding: 0.03 }), pageViewport);
   const wide = { x: 0, y: 0, w: 1440, h: 900 }, zoomedTop = { x: 0, y: 0, w: 720, h: 450 };
@@ -1056,7 +1074,7 @@ test('a project Look hides a user Look with the same name; saving never overwrit
       await expect(saveLook('brand', { cursor: { size: 30 } })).rejects.toThrow('--replace');
       await saveLook('brand', { frame: { chrome: { draw: 'macos-dark' } } }, { replace: true });
       const listed = await listLooks();
-      expect(listed.map(({ name, scope, shadowed }) => [name, scope, shadowed])).toEqual([['brand', 'project', false], ['brand', 'user', true], ['minimal', 'user', false]]);
+      expect(listed.map(({ name, scope, shadowed }) => [name, scope, shadowed])).toEqual([['brand', 'project', false], ['brand', 'user', true], ['minimal', 'user', false], ['vertical', 'cuetake', false]]);
       expect(listed[0].summary).toBe('macos-dark');
       await fs.writeFile(join(project, 'try.json'), JSON.stringify({ name: 'try-portrait', output: { width: 1080, height: 1920 } }));
       expect(await loadLook('try.json', project)).toEqual({ name: 'try-portrait', dir: project, look: { output: { width: 1080, height: 1920 } } });
@@ -1067,9 +1085,30 @@ test('a project Look hides a user Look with the same name; saving never overwrit
     });
     await withEnv({ CUETAKE_HOME: undefined, HOME: user }, async () => {
       await saveLook('calm', { cursor: { size: 30 } });
-      expect((await listLooks()).map(({ name, scope }) => [name, scope])).toEqual([['brand', 'user'], ['calm', 'user'], ['minimal', 'user']]);
+      expect((await listLooks()).map(({ name, scope }) => [name, scope])).toEqual([['brand', 'user'], ['calm', 'user'], ['minimal', 'user'], ['vertical', 'cuetake']]);
     });
   } finally { await fs.rm(project, { recursive: true, force: true }); await fs.rm(user, { recursive: true, force: true }); }
+});
+
+test('a Look that comes with CueTake is found after the project\'s and the user\'s Looks, which hide it; look rm refuses it', async () => {
+  const project = await tmp('cuetake-project-'), user = await tmp('cuetake-user-');
+  const row = ({ name, scope, shadowed }) => [name, scope, shadowed];
+  try {
+    await withEnv({ CUETAKE_HOME: join(project, '.cuetake'), HOME: user }, async () => {
+      expect(await loadLook('vertical')).toMatchObject({ scope: 'cuetake', look: { output: { width: 2160, height: 3840 }, viewport: { width: 1280, height: 960 } } });
+      expect((await listLooks()).map(row)).toEqual([['vertical', 'cuetake', false]]);
+      await expect(removeLook('vertical')).rejects.toThrow('comes with CueTake');
+      await saveLook('vertical', { cursor: { size: 30 } }, { global: true });
+      expect((await loadLook('vertical')).scope).toBe('user');
+      await saveLook('vertical', { cursor: { size: 40 } });
+      expect((await loadLook('vertical')).scope).toBe('project');
+      expect((await listLooks()).map(row)).toEqual([['vertical', 'project', false], ['vertical', 'user', true], ['vertical', 'cuetake', true]]);
+      await removeLook('vertical');
+      await removeLook('vertical', { global: true });
+      expect((await loadLook('vertical')).scope).toBe('cuetake');
+      await expect(removeLook('vertical', { global: true })).rejects.toThrow('comes with CueTake');
+    });
+  } finally { for (const dir of [project, user]) await fs.rm(dir, { recursive: true, force: true }); }
 });
 
 test('a Look saved from a Take of a page keeps the viewport it was captured at; one from a Take of Apps names none', async () => {
@@ -1107,7 +1146,7 @@ test('a Look that names files is saved as a folder with copies of them, and list
       expect(resolvedLook(loaded).frame.background[1].shader).toBe(join(looks, 'glow', 'glow.glsl'));
       expect((await listLooks())[0].code).toEqual([join(looks, 'glow', 'glow.glsl')]);
       await removeLook('glow');
-      expect(await listLooks()).toEqual([]);
+      expect((await listLooks()).filter(({ scope }) => scope !== 'cuetake')).toEqual([]);
     });
   } finally { for (const dir of [project, user, take]) await fs.rm(dir, { recursive: true, force: true }); }
 });
@@ -1332,6 +1371,41 @@ test('Chinese Lines break at about 16 characters, one row to a cue unless maxRow
   expect(cues.map(c => c.rows.length)).toEqual([1, 1]);
   for (const row of cues.flatMap(c => c.rows)) expect(Array.from(row).length).toBeLessThanOrEqual(16);
   expect(subtitleCues(lines, { maxRows: 2 })[0].rows).toHaveLength(2);
+});
+
+const english = 'Open the settings page from the dashboard menu and pick a dark theme for the editor.';
+const chinese = '先打开编辑器然后给标题选一个颜色再点击保存按钮就能看到效果';
+const rowsIn = (edit, text, language) => withRows([{ id: 'a', text, start: 0, duration: 9 }], language, edit)[0].rows;
+const portrait = subtitles => withDefaults({ output: { width: 2160, height: 3840 }, subtitles });
+
+test('a 16:9 Final at the built-in font size breaks Subtitle rows at 42 characters, or 16 in Chinese, as before', () => {
+  for (const edit of [withDefaults({}), withDefaults({ output: { width: 1920, height: 1080 }, subtitles: { fontSize: 56 } })]) {
+    expect(rowsIn(edit, english, 'en')).toEqual(['Open the settings page from the dashboard', 'menu and pick a dark theme for the editor.']);
+    expect(rowsIn(edit, chinese, 'zh-CN')).toEqual(['先打开编辑器然后给标题选一个颜', '色再点击保存按钮就能看到效果']);
+  }
+});
+
+test('Subtitle rows of a portrait Final hold what fits 90% of its width at the Subtitles font size', () => {
+  // 2160x3840 is 1080 x 1920 in 1080p units; 90% of 1080 is 972 px, 37 Latin characters at 52 px (half an em each).
+  expect(rowsIn(portrait({ fontSize: 52 }), english, 'en')).toEqual(['Open the settings page from', 'the dashboard menu and pick a', 'dark theme for the editor.']);
+  expect(rowsIn(portrait({ fontSize: 52 }), 'Open the settings page from the menu, then pick a theme.', 'en'))
+    .toEqual(['Open the settings page from the menu,', 'then pick a theme.']);
+  // CJK characters take a full em: 18 fit, capped at today's 16.
+  expect(rowsIn(portrait({ fontSize: 52 }), chinese, 'zh-CN')).toEqual(['先打开编辑器然后给标题选一个颜', '色再点击保存按钮就能看到效果']);
+  // A larger font fits fewer: 972 / 72 is 13 CJK characters, Hangul as well, and 27 Latin ones.
+  expect(rowsIn(portrait({ fontSize: 72 }), chinese, 'zh-CN')).toEqual(['先打开编辑器然后给标', '题选一个颜色再点击保', '存按钮就能看到效果']);
+  expect(rowsIn(portrait({ fontSize: 72 }), '설정 페이지를 열고 편집기의 어두운 테마를 고른 다음 저장을 누르세요', 'en'))
+    .toEqual(['설정 페이지를 열고', '편집기의 어두운 테마를', '고른 다음 저장을', '누르세요']);
+  expect(rowsIn(portrait({ fontSize: 72 }), english, 'en')).toEqual(['Open the settings page', 'from the dashboard menu', 'and pick a dark theme', 'for the editor.']);
+  // Subtitles drawn by other code are sized as the built-in's 56 px are: 34 characters.
+  expect(rowsIn(portrait({ draw: 'my-subtitles.js' }), 'Open the settings page from the menu, then pick a theme.', 'en'))
+    .toEqual(['Open the settings page from', 'the menu, then pick a theme.']);
+});
+
+test("the Edit's maxChars sets the Subtitle row width, whatever the Final's size", () => {
+  const rows = ['Open the settings', 'page from the', 'dashboard menu and', 'pick a dark theme', 'for the editor.'];
+  expect(rowsIn(portrait({ fontSize: 52, maxChars: 20 }), english, 'en')).toEqual(rows);
+  expect(rowsIn(withDefaults({ subtitles: { maxChars: 20 } }), english, 'en')).toEqual(rows);
 });
 
 test('a short cue stays at least a second, taking time from the next cue or the silence after', () => {

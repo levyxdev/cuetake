@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { merge } from './edit.js';
 import { ensureHome, home, userHome } from './home.js';
 import { absolute, bundle, codeRefs, fileRefs } from './styles.js';
@@ -40,9 +41,13 @@ export function summarize(look) {
   return parts.filter(Boolean).join(' · ') || Object.keys(look).join(', ') || 'empty';
 }
 
-/** Looks live in the Home; a project Home's Looks come before the user Home's, which serve every project. */
+/**
+ * Looks live in the Home; a project Home's Looks come before the user Home's, which serve every project, and
+ * both come before the Looks that come with CueTake, so a saved Look hides one of those with its name.
+ */
+const SHIPPED_DIR = fileURLToPath(new URL('./looks/', import.meta.url));
 const inProject = () => home() !== userHome();
-const scopes = () => ({ ...(inProject() && { project: join(home(), 'looks') }), user: join(userHome(), 'looks') });
+const scopes = () => ({ ...(inProject() && { project: join(home(), 'looks') }), user: join(userHome(), 'looks'), cuetake: SHIPPED_DIR });
 /** Where `look save` and `look rm` act: the user Home with --global, else the Home. */
 const scopeFor = global => !global && inProject() ? 'project' : 'user';
 const NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -62,7 +67,7 @@ async function readSaved(dir, name) {
 }
 
 /**
- * A Look by name, the project's before the user's, or from a JSON file labeled by its `name` or file name. `dir` is
+ * A Look by name, the project's before the user's before CueTake's, or from a JSON file labeled by its `name` or file name. `dir` is
  * where its file refs resolve.
  */
 export async function loadLook(ref, cwd = process.cwd()) {
@@ -82,7 +87,7 @@ export async function loadLook(ref, cwd = process.cwd()) {
 /** A Look's styling with its file refs made absolute, ready to merge with styling from elsewhere. */
 export const resolvedLook = ({ look, dir }) => absolute(look, dir);
 
-/** Every saved Look, with the code files it runs; a user Look hidden by a project one with the same name is marked shadowed. */
+/** Every Look, with the code files it runs; one hidden by a Look with the same name in an earlier scope is marked shadowed. */
 export async function listLooks() {
   const found = [];
   for (const [scope, root] of Object.entries(scopes())) {
@@ -91,7 +96,7 @@ export async function listLooks() {
     for (const name of new Set(names)) {
       const saved = await readSaved(root, name).catch(error => ({ error }));
       if (!saved) continue;
-      const entry = { name, scope, shadowed: scope === 'user' && found.some(l => l.scope === 'project' && l.name === name), path: saved.path ?? join(root, name) };
+      const entry = { name, scope, shadowed: found.some(l => l.name === name), path: saved.path ?? join(root, name) };
       if (saved.error) found.push({ ...entry, summary: `invalid: ${saved.error.message}` });
       else found.push({ ...entry, summary: summarize(saved.look), code: codeRefs(absolute(saved.look, saved.dir)) });
     }
@@ -136,6 +141,7 @@ export async function removeLook(name, { global = false } = {}) {
   checkName(name);
   const scope = scopeFor(global), root = scopes()[scope];
   const saved = await readSaved(root, name);
+  if (!saved && await readSaved(SHIPPED_DIR, name)) throw new Error(`The Look '${name}' comes with CueTake and cannot be removed; saving a Look named '${name}' hides it`);
   if (!saved) throw new Error(`No ${scope} Look named '${name}' in ${root}`);
   const removed = saved.path === join(root, `${name}.json`) ? saved.path : saved.dir;
   await fs.rm(removed, { recursive: true, force: true });
