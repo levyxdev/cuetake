@@ -18,7 +18,7 @@ CueTake is a local execution engine for AI agents. You direct the story; CueTake
 
 Cursor, click effect, camera and output all live in the Edit, so restyling never requires recording again ([takes.md](takes.md)). How the cursor moves is decided at Capture: when the user finds it too fast, too slow or wants it to feel different, change `director.speed` or `director.seed` in the Scenario config and record again ([scenarios.md](scenarios.md)).
 
-Defaults: CSS viewport 1440×900 unless a Look names another, 2× capture resolution, 60 fps target, and a 3840×2160 Final with the page in a light browser window over fluted glass lit in the page's brand color, a soft shadow, a 24 px white arrow that takes the shape the page asks for and presses on each click, keycaps at the bottom right for each keyboard combination, and an automatic camera that zooms in on each action and ends wide.
+Defaults: CSS viewport 1440×900 unless a Look names another (a Take of Apps records the screen's usable area), 2× capture resolution, 60 fps target, and a 3840×2160 Final with the page in a light browser window over fluted glass lit in the page's brand color, a soft shadow, a 24 px white arrow that takes the shape the page asks for and presses on each click, keycaps at the bottom right for each keyboard combination, and an automatic camera that zooms in on each action and ends wide.
 
 ## Styling with the user
 

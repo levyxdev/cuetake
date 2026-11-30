@@ -23,7 +23,7 @@
 import * as MB from '/mediabunny.js';
 import { cameraTrack } from '/camera.js';
 import { cursorTrack, drawnShape, pointerAt, presses, sparksAt } from '/cursor.js';
-import { layout, outputSize, cameraView, onScreen as screenAt, cueOnTop, previewSheet, brandColor } from '/stage.js';
+import { layout, windowBox, outputSize, cameraView, onScreen as screenAt, cueOnTop, previewSheet, brandColor } from '/stage.js';
 import { burnsIn, cuesFor, lineProblems } from '/narration.js';
 import { keycapTrack } from '/shortcuts.js';
 import { badgeAt, linesInFinal, retimed, timeMap } from '/time-map.js';
@@ -523,16 +523,17 @@ async function loadClickEffect(item, cursor) {
 
 /**
  * Drawing code over the whole Final in 1080p pixels, outside the camera, such as Subtitles and keycaps:
- * `draw(ctx, { width, height, ...what, params, files })`. `canvas(width, height, what)` rasterizes it at output size.
+ * `draw(ctx, { width, height, window, ...what, params, files })`, with the window's box at zoom 1
+ * (windowBox). `canvas(what)` rasterizes it at the size of the `stage`.
  */
-async function loadScreenDrawing(item, name) {
+async function loadScreenDrawing(item, name, stage) {
   if (item.kind !== 'draw') throw fail(item, `${name} are drawing code`);
-  const module = await loadModule(item), files = await loadFiles(item), params = paramsOf(item);
+  const module = await loadModule(item), files = await loadFiles(item), params = paramsOf(item), box = windowBox(stage);
   return {
-    canvas(width, height, what) {
-      const unit = Math.min(width, height) / 1080, ctx = canvas2d(width, height);
+    canvas(what) {
+      const { width, height } = stage, unit = Math.min(width, height) / 1080, ctx = canvas2d(width, height);
       ctx.scale(unit, unit);
-      try { module.draw(ctx, { width: width / unit, height: height / unit, ...what, params, files }); } catch (error) { throw fail(item, error); }
+      try { module.draw(ctx, { width: width / unit, height: height / unit, window: box, ...what, params, files }); } catch (error) { throw fail(item, error); }
       return ctx.canvas;
     },
   };
@@ -547,7 +548,7 @@ async function loadTitle(item, stage) {
   if (item.kind !== 'css') throw fail(item, 'the Title is styled by a stylesheet, { css }');
   const unit = Math.min(stage.width, stage.height) / 1080;
   let png;
-  try { png = await window.cuetakeTitle(item, { width: stage.width / unit, height: stage.window.y / unit, scale: unit }); } catch (error) { throw fail(item, error); }
+  try { png = await window.cuetakeTitle(item, { width: stage.width / unit, height: windowBox(stage).y, scale: unit }); } catch (error) { throw fail(item, error); }
   const image = await createImageBitmap(new Blob([Uint8Array.from(atob(png), c => c.charCodeAt(0))], { type: 'image/png' }));
   const ctx = canvas2d(stage.width, stage.window.y);
   ctx.drawImage(image, 0, 0, ctx.canvas.width, ctx.canvas.height);
@@ -818,9 +819,9 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
   const drawn = new Set(Object.keys(cursorSprites)), track = cursor && cursorTrack({ pointer: placed.pointer, shapes, events: placed.events }, cursor);
   const effect = clickEffect ? await loadClickEffect(clickEffect, cursor ? Object.fromEntries(Object.entries(cursor).filter(([key]) => !['ref', 'kind', 'url', 'files'].includes(key))) : {}) : null;
   const pressList = presses(placed.events);
-  const subtitleDrawing = burnsIn(subtitles) && cues.length ? await loadScreenDrawing(subtitles, 'Subtitles') : null;
-  const keys = keycapTrack(retimed(shortcuts, map), keycaps), keycapDrawing = keys.shows.length ? await loadScreenDrawing(keycaps, 'Keycaps') : null;
-  const badgeDrawing = fastForwardBadge && map.spans.length ? await loadScreenDrawing(fastForwardBadge, 'Fast-forward badges') : null;
+  const subtitleDrawing = burnsIn(subtitles) && cues.length ? await loadScreenDrawing(subtitles, 'Subtitles', stage) : null;
+  const keys = keycapTrack(retimed(shortcuts, map), keycaps), keycapDrawing = keys.shows.length ? await loadScreenDrawing(keycaps, 'Keycaps', stage) : null;
+  const badgeDrawing = fastForwardBadge && map.spans.length ? await loadScreenDrawing(fastForwardBadge, 'Fast-forward badges', stage) : null;
   const title = await loadTitle(edit.title, stage), titleTexture = title && compositor.sprite(title, null, false);
   const unit = Math.min(stage.width, stage.height) / 1080, spacing = 2 * unit; // on-screen pixels between the moments a frame averages
   /** Where stage point `p` shows on screen, in output pixels, under the camera `view`. */
@@ -888,20 +889,21 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
       });
       const cue = subtitleDrawing ? cues.findIndex(c => t >= c.start && t < c.end) : -1;
       if (cue >= 0 && cue !== shown) {
-        const canvas = subtitleDrawing.canvas(stage.width, stage.height, { rows: cues[cue].rows }), area = inView.length ? drawnArea(canvas) : null;
+        const canvas = subtitleDrawing.canvas({ rows: cues[cue].rows }), area = inView.length ? drawnArea(canvas) : null;
         subtitleTexture = compositor.sprite(canvas, subtitleTexture, false);
-        // A cue that would cover what must stay in view while it shows moves up, as far from the top as it was from the bottom.
+        // A cue that would cover what must stay in view while it shows moves up, as far from the top as it was from the bottom;
+        // one outside the window stays put.
         top = Boolean(area) && cueOnTop(cues[cue], inView, area, { ...framing, cropAt: camera });
         raise = top ? stage.height - 2 * area[1] - area[3] : 0;
       }
       shown = cue;
       // Each show is drawn once, and again when its count goes up; CueTake fades it and lifts it into place.
       const keycap = keycapDrawing && keys.at(t), drawnAs = keycap && `${keycap.index}×${keycap.count}`;
-      if (keycap && drawnAs !== keycapsShown) keycapTexture = compositor.sprite(keycapDrawing.canvas(stage.width, stage.height, { keys: keycap.keys, count: keycap.count }), keycapTexture, false);
+      if (keycap && drawnAs !== keycapsShown) keycapTexture = compositor.sprite(keycapDrawing.canvas({ keys: keycap.keys, count: keycap.count }), keycapTexture, false);
       keycapsShown = drawnAs ?? keycapsShown;
       // A badge is drawn once per rate; CueTake fades it in and out with its span.
       const badge = badgeDrawing && badgeAt(map, t);
-      if (badge && badge.rate !== badgeShown) badgeTexture = compositor.sprite(badgeDrawing.canvas(stage.width, stage.height, { rate: badge.rate }), badgeTexture, false);
+      if (badge && badge.rate !== badgeShown) badgeTexture = compositor.sprite(badgeDrawing.canvas({ rate: badge.rate }), badgeTexture, false);
       badgeShown = badge ? badge.rate : badgeShown;
       // Each click effect is drawn once a frame, at its on-screen scale so thin strokes stay crisp, then placed under each view.
       const sparks = (effect ? sparksAt(pressList, clickEffect, source) : []).map((press, i) => {

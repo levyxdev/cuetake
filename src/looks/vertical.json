@@ -1,6 +1,8 @@
 {
   "output": { "width": 2160, "height": 3840 },
   "viewport": { "width": 1280, "height": 960 },
-  "frame": { "padding": [0.4444444444444444, 0.03, 0.4444444444444444, 0.03], "align": "top" },
+  "frame": { "padding": [0.4444444444444444, 0.03, 0.57, 0.03], "align": "top" },
+  "subtitles": { "fontSize": 52, "below": 40 },
+  "keycaps": { "below": 156, "align": "center" },
   "title": { "css": "title" }
 }

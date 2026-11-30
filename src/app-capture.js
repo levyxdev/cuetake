@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { desktopFor } from './desktop.js';
 
 /**
  * Capture of a Desktop of macOS Apps (ADR 0009), through cuetake-capture, the Swift helper shipped in
@@ -51,11 +52,12 @@ export async function appChecks() {
 }
 
 /**
- * Starts `apps` ([{ path, args }], in order) on a Desktop `desktop` points large ({ width, height }),
+ * Starts `apps` ([{ path, args }], in order) on a Desktop the helper's usable area, the first window and
+ * the Scenario's `viewport` ({ width, height } points, or none) decide (`desktopFor`, ADR 0013),
  * recording at `fps` into `source` (an MP4) from `start()` on, and writing the last frame to `poster`.
- * Resolves once the first App's first window fills the Desktop and every App shows a window, the first
- * App in front, with `ready` (the Apps, as [{ name, bundle, pid, running }], the scale, the Desktop on the screen
- * and the first window in Desktop points) and:
+ * Resolves once the first App's first window fills the Desktop as far as it can and every App shows a
+ * window, the first App in front, with `ready` (the Apps, as [{ name, bundle, pid, running }], the scale,
+ * the Desktop on the screen, in whole global points, and the first window in Desktop points) and:
  * - `start()`, which records and resolves with the wall-clock ms of the first frame;
  * - `stop()`, which ends the Source, quits the Apps and resolves with the sidecar: `duration`, `frames`
  *   ([t, scale] per frame), `windows` (the Apps' windows over time), `shapes` (the system cursor's, as
@@ -70,7 +72,7 @@ export async function appChecks() {
  * is: then it is used as it runs (`running` in `ready`), never quit, and its windows are put back.
  * The helper's refusals (a running App, a missing grant) reject with its message.
  */
-export async function startDesktop({ apps, desktop, fps, source, poster, useRunning = false }) {
+export async function startDesktop({ apps, viewport, fps, source, poster, useRunning = false }) {
   const path = await helper();
   if (!path) throw new Error(MISSING);
   const child = spawn(path, ['record'], { stdio: ['pipe', 'pipe', 'pipe'] });
@@ -93,15 +95,25 @@ export async function startDesktop({ apps, desktop, fps, source, poster, useRunn
       requests.delete(message.id);
       if ('failed' in message) reject(new Error(message.failed)); else resolve(message.reply);
     }
-    else for (const key of ['ready', 'started', 'stopped']) if (message[key]) settle(key, message[key]);
+    else for (const key of ['launched', 'ready', 'started', 'stopped']) if (message[key]) settle(key, message[key]);
   });
   child.on('error', error => failed(error.message));
   child.on('close', code => failed(`cuetake-capture stopped (exit ${code})${stderr.trim() ? `: ${stderr.trim()}` : ''}`));
   const reply = key => new Promise((resolve, reject) => { if (ended) reject(ended); else waiting.push({ key, resolve, reject }); });
   const send = message => child.stdin.write(JSON.stringify(message) + '\n');
-  const ready = reply('ready');
-  send({ apps: apps.map(app => ({ path: app.path, args: app.args ?? [] })), desktop, fps, source, poster, useRunning });
-  try { await ready; } catch (error) { child.kill(); throw error; }
+  const closed = new Promise(resolve => child.on('close', resolve));
+  const launched = reply('launched'), ready = reply('ready');
+  ready.catch(() => {});
+  send({ apps: apps.map(app => ({ path: app.path, args: app.args ?? [] })), fps, source, poster, useRunning });
+  try {
+    const { usable, window, display } = await launched;
+    let desktop;
+    // A Desktop that cannot be placed closes stdin, so the helper quits the Apps it started before the Take fails.
+    try { desktop = desktopFor({ usable, apps: apps.length, window, viewport, display }); }
+    catch (error) { child.stdin.end(); await closed; throw error; }
+    send({ desktop });
+    await ready;
+  } catch (error) { child.kill(); throw error; }
   return {
     ready: await ready,
     async start() { const started = reply('started'); send({ start: true }); return (await started).epochMs; },

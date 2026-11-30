@@ -1295,6 +1295,37 @@ test('Render mixes each Line in at its start, as long as the video, and burns in
   } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 60_000);
 
+test('Render burns in Subtitles below the window where the Look places them, at the same place while the camera zooms, and drawing code receives the window', async () => {
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-below-'));
+  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  try {
+    const sourcePath = join(dir, 'source.webm'), outputPath = join(dir, 'final.mp4');
+    await fs.writeFile(sourcePath, await syntheticSource(browser, 0.6));
+    await fs.writeFile(join(dir, 'a.wav'), toneWav(0.5));
+    // Agent drawing code paints a green strip 20 1080p pixels tall just above the window's box.
+    await fs.writeFile(join(dir, 'above.js'), "export function draw(ctx, { window }) { ctx.fillStyle = '#00ff00'; ctx.fillRect(window.x, window.y - 20, window.width, 20); }\n");
+    const narration = { volume: 1, lines: withRows([{ id: 'a', start: 0.3, text: 'Type here.', path: join(dir, 'a.wav') }], 'en') };
+    // A 240×320 Final with the 320×240 window at its top, 60 px down, and 80 px of padding below it; an
+    // opaque blue band shows where the Subtitles draw. The camera zooms on a field at the bottom of the page.
+    const edit = bare({
+      output: { width: 240, height: 320 }, frame: { padding: [0.25, 0, 1 / 3, 0], align: 'top' },
+      subtitles: { band: '#0000ff', below: 40 }, keycaps: { draw: 'above.js' }, shortcuts: [{ t: 0.5, keys: ['Meta', 'K'] }],
+      camera: { maxZoom: 2, padding: 0, lead: 0.1, response: 0.1, hold: 2, endWide: 0, follow: false, targets: [{ t: 0.2, box: { x: 200, y: 210, width: 40, height: 20 } }] },
+    });
+    const render = await renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline: { viewport: { width: 320, height: 240 }, duration: 2 }, ...forRender(edit, dir), narration });
+    // A cue below the window covers no target, so it stays below even with the field zoomed in under it.
+    expect(render.subtitles.map(({ id, top }) => ({ id, top }))).toEqual([{ id: 'a', top: false }]);
+    // A 1080p pixel is 2/9 of an output pixel: the band, 56 × 1.3 + 2 × 14 = 100.8 tall, starts 40 below the
+    // window's bottom at 240 px, so it spans about 249 to 271 px down; the strip spans about 56 to 60 px down.
+    const band = [120, 251], strip = [120, 58];
+    const blue = rgb => rgb[2] > 200 && rgb[0] < 60 && rgb[1] < 60, green = rgb => rgb[1] > 200 && rgb[0] < 60 && rgb[2] < 60;
+    const [bandBefore, stripBefore] = await pixelsAt(browser, await extractFrame(outputPath, 0.15), [band, strip]);
+    expect(blue(bandBefore)).toBe(false); expect(green(stripBefore)).toBe(false);
+    const [bandZoomed, stripZoomed] = await pixelsAt(browser, await extractFrame(outputPath, 1), [band, strip]);
+    expect(blue(bandZoomed)).toBe(true); expect(green(stripZoomed)).toBe(true);
+  } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 60_000);
+
 test('Render moves a cue to the top of the Final while it would cover a target the camera frames', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-raised-'));
   const browser = await chromium.launch({ headless: true, channel: 'chromium' });

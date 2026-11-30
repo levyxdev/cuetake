@@ -62,7 +62,27 @@ const at = t => `${t.toFixed(2)} s`;
 const size = w => `${w.width}×${w.height}`;
 const inside = (w, viewport) => w.x >= 0 && w.y >= 0 && w.x + w.width <= viewport.width && w.y + w.height <= viewport.height;
 
-const OTHER_INPUT = { pointer: 'the pointer', key: 'a key', scroll: 'a scroll' };
+/**
+ * Where a Take of Apps' Desktop lies in `usable`, the size of the display's usable area (the screen less
+ * the menu bar and the Dock), in points from its top-left corner (ADR 0013), from the number of `apps`
+ * and the first App's first `window` after Capture made it fill that area. A `viewport` the Scenario
+ * names sets the Desktop, centred, and must fit (on `display`). Otherwise several Apps keep the whole
+ * area, where `prepare` arranges them; one App whose window stayed smaller, as a fixed-size window does,
+ * gets a Desktop the size of that window, in whole points, so the Final frames it.
+ */
+export function desktopFor({ usable, apps, window, viewport, display = 'the display' }) {
+  if (viewport) {
+    if (viewport.width > usable.width || viewport.height > usable.height) throw new Error(`The Desktop, ${size(viewport)} points, does not fit on ${display} (${size(usable)} points free); use a smaller viewport, or name none so the Desktop takes the usable area`);
+    return { x: Math.round((usable.width - viewport.width) / 2), y: Math.round((usable.height - viewport.height) / 2), ...viewport };
+  }
+  const whole = { x: 0, y: 0, width: usable.width, height: usable.height };
+  if (apps > 1 || !window) return whole;
+  const left = Math.max(0, Math.round(window.x)), top = Math.max(0, Math.round(window.y));
+  const right = Math.min(usable.width, Math.round(window.x + window.width)), bottom = Math.min(usable.height, Math.round(window.y + window.height));
+  return right > left && bottom > top ? { x: left, y: top, width: right - left, height: bottom - top } : whole;
+}
+
+const OTHER_INPUT ={ pointer: 'the pointer', key: 'a key', scroll: 'a scroll' };
 const listed = times => times.slice(0, 5).map(at).join(', ') + (times.length > 5 ? ` and ${times.length - 5} more` : '');
 
 /**
@@ -79,7 +99,7 @@ export function desktopWarnings({ viewport, windows = [], duration = Infinity, a
   const several = apps.length > 1, ofApp = w => several ? apps[w.app ?? 0]?.name ?? 'an App' : 'the App';
   const warnings = [], first = layer0(windows.find(state => layer0(state).length) ?? { shown: [] }).sort((a, b) => b.width * b.height - a.width * a.height)[0];
   const same = (a, b) => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
-  if (first && !several && !same(first, { x: 0, y: 0, ...viewport })) warnings.push(`The App's first window is ${size(first)} points, not the Desktop's ${size(viewport)}, so the Background shows around it: the App may limit its size; choose a viewport it can fill.`);
+  if (first && !several && !same(first, { x: 0, y: 0, ...viewport })) warnings.push(`The App's first window is ${size(first)} points, not the Desktop's ${size(viewport)}, so the Background shows around it: the App may limit its size; choose a viewport it can fill, or name none so the Desktop takes its window's size.`);
   // A closing window shrinks for a moment before it goes; a change it leaves within CLOSING_S of is that, not a move,
   // and so is one within CLOSING_S of the Take's end, which may come before the window goes.
   const showsFirst = state => state.shown.some(w => w.id === first.id);

@@ -10,7 +10,9 @@ import { fitZoom, cropAround, zoomSegments, cameraTrack } from '../src/camera.js
 import { cameraTargets, createEdit, DEFAULT_STYLE, withDefaults, addressBar, addressOf, merge } from '../src/edit.js';
 import { pointerAt, presses, sparksAt, heldSpans, pressScale, shapeAt, drawnShape, cursorTrack } from '../src/cursor.js';
 import { random, reachMs, reach, landing, pauseMs, typingDelays, scrollMs } from '../src/motion.js';
-import { atShortSide, layout, cameraView, cueOnTop, brandHue, brandColor, previewSheet } from '../src/stage.js';
+import { atShortSide, layout, windowBox, cameraView, cueOnTop, brandHue, brandColor, previewSheet } from '../src/stage.js';
+import { draw as drawSubtitles } from '../src/styles/subtitles.js';
+import { draw as drawKeycaps } from '../src/styles/keycaps.js';
 import { exposure, moments, cropAt, shutterOf } from '../src/shutter.js';
 import { lookFromEdit, applyLook, mergeLook, summarize, saveLook, loadLook, listLooks, removeLook, resolvedLook } from '../src/look.js';
 import { bundle, codeRefs, forRender, BUILTIN_DIR } from '../src/styles.js';
@@ -22,7 +24,7 @@ import { shortcutKeys, keycapShows, keycapTrack } from '../src/shortcuts.js';
 import { timeMap, fastForwardProblems, retimed, linesInFinal, badgeAt } from '../src/time-map.js';
 import { windowMaps, tabTrack, inWindow, carried, seenBy } from '../src/tabs.js';
 import { maskTrack, maskProblems, maskWarnings, mergedPast } from '../src/masks.js';
-import { windowsAt, drawnWindows, desktopWarnings, titleBarSpot } from '../src/desktop.js';
+import { windowsAt, drawnWindows, desktopWarnings, titleBarSpot, desktopFor } from '../src/desktop.js';
 import { createAppDirector } from '../src/app-director.js';
 import { macKeys } from '../src/mac-keys.js';
 import { treeLines, appLocators } from '../src/app-locators.js';
@@ -902,6 +904,56 @@ test('a cue moves to the top when a target the camera frames while it shows land
   expect(cueOnTop(cue, [huge, point], area, camera(wide))).toBe(true);
 });
 
+/** The rounded boxes built-in screen drawing code draws (a Subtitle band, each keycap), in 1080p pixels. */
+function drawnBoxes(draw, what) {
+  const boxes = [], noop = () => {};
+  draw({ measureText: text => ({ width: 20 * text.length }), beginPath: noop, fill: noop, stroke: noop, fillText: noop, strokeText: noop, roundRect: (x, y, w, h) => boxes.push({ x, y, w, h }) }, { files: {}, ...what });
+  return boxes;
+}
+
+test('under the vertical Look the Subtitles sit 40 below the window and keycaps centered below them, all above 380 from the bottom', async () => {
+  const { look } = await loadLook('vertical');
+  const { edit } = forRender(withDefaults(look), tmpdir()), frame = { width: 1080, height: 1920 };
+  // A page with the browser chrome, and a tall portrait App window the window shrinks to fit.
+  const page = windowBox(layout(edit, look.viewport, 44)), tall = windowBox(layout(edit, { width: 230, height: 900 }));
+  expect(page.x).toBeCloseTo(32.4, 6); expect(page.y).toBeCloseTo(480, 6);
+  expect(page.width).toBeCloseTo(1015.2, 6); expect(page.height).toBeCloseTo(1015.2 * 1004 / 1280, 6);
+  for (const window of [page, tall]) {
+    const [band] = drawnBoxes(drawSubtitles, { ...frame, window, rows: ['Open the editor.'], params: { ...edit.subtitles, band: '#000000' } });
+    expect(band.y).toBeCloseTo(window.y + window.height + 40, 6);
+    expect(band.h).toBeCloseTo(52 * 1.3 + 2 * 14, 6);
+    const caps = drawnBoxes(drawKeycaps, { ...frame, window, keys: ['Meta', 'Shift', 'K'], count: 1, params: edit.keycaps });
+    const left = Math.min(...caps.map(c => c.x)), right = Math.max(...caps.map(c => c.x + c.w));
+    expect((left + right) / 2).toBeCloseTo(540, 6);
+    expect(Math.min(...caps.map(c => c.y))).toBeGreaterThan(band.y + band.h);
+    // Keycaps rise 12 into place as they appear.
+    expect(Math.max(...caps.map(c => c.y + c.h)) + 12).toBeLessThanOrEqual(1540);
+  }
+});
+
+test('under the default styling the Subtitles sit 40 above the Final\'s bottom and keycaps at its bottom right', () => {
+  const { edit } = forRender(withDefaults({}), tmpdir()), frame = { width: 1920, height: 1080 };
+  const window = windowBox(layout(edit, pageViewport, 44));
+  const [band] = drawnBoxes(drawSubtitles, { ...frame, window, rows: ['Open the editor.'], params: { ...edit.subtitles, band: '#000000' } });
+  expect(band.y + band.h).toBeCloseTo(1080 - 40, 6);
+  const caps = drawnBoxes(drawKeycaps, { ...frame, window, keys: ['Meta', 'K'], count: 1, params: edit.keycaps });
+  expect(Math.max(...caps.map(c => c.x + c.w))).toBeCloseTo(1920 - 80, 6);
+  expect(Math.max(...caps.map(c => c.y + c.h))).toBeCloseTo(1080 - 40, 6);
+});
+
+test('a cue placed outside the window covers no target, so it stays put while the camera zooms', async () => {
+  const { look } = await loadLook('vertical');
+  const viewport = look.viewport, stage = layout(withDefaults(look), viewport, 44);
+  const camera = crop => ({ stage, viewport, cropAt: () => crop, fps: 60, lead: 0.6, hold: 1.5 });
+  const cue = { start: 2, end: 4 }, field = { t: 3, box: { x: 100, y: 920, width: 200, height: 40 } };
+  // Zoomed on the bottom left of the page, the field shows where the Subtitles sit below the window.
+  const zoomed = { x: 0, y: 480, w: 640, h: 480 };
+  const below = [0, stage.window.y + stage.window.h + 80, 2160, 200], over = [0, stage.window.y + stage.window.h - 100, 2160, 200];
+  expect(cueOnTop(cue, [field], over, camera(zoomed))).toBe(true);
+  expect(cueOnTop(cue, [field], below, camera(zoomed))).toBe(false);
+  expect(cueOnTop(cue, [field], below, camera({ x: 0, y: 0, w: 1280, h: 960 }))).toBe(false);
+});
+
 test('at zoom 1 the camera shows the whole stage; zoomed views stay inside it', () => {
   const stage = layout(framed(), pageViewport, 44);
   expect(cameraView({ x: 0, y: 0, w: 1440, h: 900 }, stage, pageViewport)).toEqual({ x: 1920, y: 1080, zoom: 1 });
@@ -1717,13 +1769,32 @@ test('verification warns when a window leaves the Desktop, the first window move
   // The first window is the first layer-0 window to show, even when a dialog shows before it.
   const late = [{ t: 0, shown: [{ ...appWindow, id: 3, layer: 8, width: 260, height: 266 }] }, { t: 20.9, shown: [{ ...appWindow, width: 586, height: 488 }] }];
   expect(desktopWarnings(timeline(late), { frames: frames(2), dropped: 0 })[0]).toBe(
-    'The App\'s first window is 586×488 points, not the Desktop\'s 1200×760, so the Background shows around it: the App may limit its size; choose a viewport it can fill.');
+    'The App\'s first window is 586×488 points, not the Desktop\'s 1200×760, so the Background shows around it: the App may limit its size; choose a viewport it can fill, or name none so the Desktop takes its window\'s size.');
   const small = [{ t: 0, shown: [{ ...appWindow, width: 800, height: 600 }] }];
   expect(desktopWarnings(timeline(small), { frames: frames(1), dropped: 3 })).toEqual([
-    'The App\'s first window is 800×600 points, not the Desktop\'s 1200×760, so the Background shows around it: the App may limit its size; choose a viewport it can fill.',
+    'The App\'s first window is 800×600 points, not the Desktop\'s 1200×760, so the Background shows around it: the App may limit its size; choose a viewport it can fill, or name none so the Desktop takes its window\'s size.',
     'The Desktop was recorded at scale 1, so the Final is half as sharp; record on a Retina display.',
     'The encoder could not keep up and 3 frames were dropped from the Source; close other work and record again.',
   ]);
+});
+
+test('a Take of Apps records the usable area, one App\'s smaller window, or the viewport the Scenario names', () => {
+  // A 14-inch MacBook Pro's screen less the menu bar and the Dock, in points; the first window after it was made to fill that.
+  const usable = { width: 1512, height: 905 }, filled = { x: 0, y: 0, width: 1512, height: 905 };
+  expect(desktopFor({ usable, apps: 1, window: filled })).toEqual({ x: 0, y: 0, width: 1512, height: 905 });
+  // Calculator's window cannot grow: the Desktop shrinks to it, in whole points, cut to the usable area.
+  expect(desktopFor({ usable, apps: 1, window: { x: 0, y: 0, width: 230, height: 408 } })).toEqual({ x: 0, y: 0, width: 230, height: 408 });
+  expect(desktopFor({ usable, apps: 1, window: { x: 640.4, y: 12.6, width: 230.2, height: 408 } })).toEqual({ x: 640, y: 13, width: 231, height: 408 });
+  expect(desktopFor({ usable, apps: 1, window: { x: 1400, y: -20, width: 230, height: 408 } })).toEqual({ x: 1400, y: 0, width: 112, height: 388 });
+  // A window that grew only one way still leaves the rest of the screen out.
+  expect(desktopFor({ usable, apps: 1, window: { x: 0, y: 0, width: 800, height: 905 } })).toEqual({ x: 0, y: 0, width: 800, height: 905 });
+  // Several Apps keep the whole area, where prepare arranges their windows.
+  expect(desktopFor({ usable, apps: 2, window: { x: 0, y: 0, width: 230, height: 408 } })).toEqual(filled);
+  // The Scenario's viewport sets the Desktop, centred in the usable area, whatever the window did.
+  expect(desktopFor({ usable, apps: 1, window: { x: 0, y: 0, width: 230, height: 408 }, viewport: { width: 1200, height: 760 } })).toEqual({ x: 156, y: 73, width: 1200, height: 760 });
+  expect(desktopFor({ usable, apps: 2, window: filled, viewport: { width: 1200, height: 760 } })).toEqual({ x: 156, y: 73, width: 1200, height: 760 });
+  expect(() => desktopFor({ usable, apps: 1, window: filled, viewport: { width: 1600, height: 900 }, display: 'Built-in Retina Display' })).toThrow(
+    'The Desktop, 1600×900 points, does not fit on Built-in Retina Display (1512×905 points free); use a smaller viewport, or name none so the Desktop takes the usable area');
 });
 
 test('verification warns when someone used the Mac during a Take of Apps, naming what and when', () => {
@@ -1746,6 +1817,9 @@ test('a Scenario names exactly one of a start page or an App, given by path or b
   const apps = scenarioSchema.parse({ name: 'copy', app: [{ path: 'com.apple.TextEdit' }, { path: 'com.apple.ScriptEditor2', args: ['-x'] }] }).app;
   expect(apps).toEqual([{ path: 'com.apple.TextEdit', args: [] }, { path: 'com.apple.ScriptEditor2', args: ['-x'] }]);
   expect(() => scenarioSchema.parse({ name: 'copy', app: [] })).toThrow();
+  // Only a page falls back to 1440×900: without a viewport of its own, an App's Desktop is decided at Capture.
+  expect(scenarioSchema.parse({ name: 'notes', app: { path: 'com.apple.TextEdit' } })).not.toHaveProperty('viewport');
+  expect(scenarioSchema.parse({ name: 'notes', app: { path: 'com.apple.TextEdit' }, viewport: { width: 1200, height: 760 } }).viewport).toEqual({ width: 1200, height: 760 });
 });
 
 test('a Take of Apps has no browser chrome or address bar by default, unless the Scenario names a chrome', () => {
