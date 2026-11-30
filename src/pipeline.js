@@ -387,7 +387,7 @@ function narrationForRender(edit, narration, dir) {
   if (builtin && process.platform !== 'darwin' && lines.some(line => isCjk(line.text, narration.language))) {
     throw new Error('Burned-in Subtitles in this language need a font outside macOS: add one to the Edit or Look as subtitles.files.font (a .woff2, .ttf or .otf file), or set subtitles.burn to false');
   }
-  return { volume: edit.narration.volume, lines: withRows(lines, narration.language, subtitles?.maxChars) };
+  return { volume: edit.narration.volume, lines: withRows(lines, narration.language, edit) };
 }
 
 /**
@@ -403,7 +403,7 @@ export async function previewTake(directory, refs = [], { at } = {}) {
   const host = config.url && new URL(config.url).host;
   const looks = await Promise.all(refs.map(ref => loadLook(ref)));
   const tiles = [{ name: 'current', edit }, ...looks.map(look => ({ name: look.name, edit: applyLook(edit, resolvedLook(look), host) }))];
-  // Each tile's own Narration, so its rows follow that tile's subtitles.maxChars.
+  // Each tile's own Narration, so its rows follow that tile's output and subtitles.
   const files = {}, shown = tiles.map(({ name, edit }) => ({ name, edit: forRender(atShortSide(edit, 1080), dir, files).edit, narration: narrationForRender(edit, narration, dir) }));
   const png = await composePreview({ sources: sourcesOf(dir, timeline), timeline, at, tiles: shown, files });
   const preview = join(dir, 'preview.png');

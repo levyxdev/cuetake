@@ -35,8 +35,9 @@ export const DEFAULT_STYLE = {
   keycaps: { draw: 'keycaps', duration: 1.5, singleKeys: false },
   // Drawn over the Final, outside the camera, while a Line is spoken; `burn: false` keeps them to the
   // subtitle files. A cue that would cover a target the camera frames, or the point a click lands on, moves
-  // to the top. Rows hold up to `maxChars` (about 16 in Chinese, 42 otherwise), `maxRows` (1) to a cue,
-  // each shown at least `minDuration`.
+  // to the top. Rows hold up to `maxChars`, by default what fits 90% of the Final's width at `fontSize`
+  // (at most 16 in Chinese, 42 otherwise; narration.js), `maxRows` (1) to a cue, each shown at least
+  // `minDuration`.
   subtitles: { draw: 'subtitles', burn: true },
   // Drawn over the Final, outside the camera, while it fast-forwards, such as { draw: 'fast-forward' };
   // `false` shows none.
