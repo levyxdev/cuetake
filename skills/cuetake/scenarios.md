@@ -9,6 +9,8 @@ export const config = {
   viewport: { width: 1440, height: 900 },
   capture: { fps: 60, resolutionScale: 2 },
   director: { speed: 1, seed: 1 },
+  // The Title above the window: a little HTML, shown by a Look that styles it, such as vertical.
+  title: 'Record demos with <b>CueTake</b>',
   // Styling seeds the first Edit; see styling.md. File paths are relative to this file.
   output: { width: 3840, height: 2160, quality: 22 },
   frame: { padding: 0.03, chrome: { draw: 'browser' }, background: [{ shader: 'fluted' }] },
@@ -38,7 +40,7 @@ export async function run(d) {
 }
 ```
 
-Only `name` and `url` are required in config; a Scenario of a desktop App names `app` instead of `url` (see Apps below). Other fields use the shown defaults, except that a page's `viewport` defaults to the one the Look given to `record --look` names, if any. `director.speed` scales how fast the Director moves, pauses and types (`1.25` is a quarter faster); `director.seed` picks another, equally human way to move. Capture FPS accepts 30 or 60. Resolution scale accepts 1 or 2; left unset, it is 2, or 1 when `doctor` finds Chromium drawing without a GPU, which `record` reports under `capture`. Widths and heights must be even. Page audio is not captured; a voiced Narration is added with `record --narration` ([narration.md](narration.md)).
+Only `name` and `url` are required in config; a Scenario of a desktop App names `app` instead of `url` (see Apps below). Other fields use the shown defaults, except that a page's `viewport` defaults to the one the Look given to `record --look` names, if any. `director.speed` scales how fast the Director moves, pauses and types (`1.25` is a quarter faster); `director.seed` picks another, equally human way to move. Capture FPS accepts 30 or 60. Resolution scale accepts 1 or 2; left unset, it is 2, or 1 when `doctor` finds Chromium drawing without a GPU, which `record` reports under `capture`. Widths and heights must be even. `title` names the Title, the demo's name shown above the window for the whole Final, as a little HTML that marks the words to style apart, such as `<b>` or `<span class="accent">`; `record` copies it into the Edit's `title.html`, where it can be changed and rendered again, and a Look that styles it shows it ([styling.md](styling.md)). The default styling shows none, so the same Take renders as a 16:9 Final without it. Page audio is not captured; a voiced Narration is added with `record --narration` ([narration.md](narration.md)).
 
 `run` may navigate, submit forms and reload: one Take records through each, and the Timeline notes every page load as a `navigate` event. Login still happens in `prepare`, before capture. Capture runs headless; pass `--headed` to `record` to watch it. Headless Chromium renders the generic `monospace` family as Courier rather than Menlo, so record with `--headed` when a page relies on it. Capture is variable frame rate: static scenes reduce cadence and moving scenes can drop frames, so report the observed stats in `capture.json`, not a promise of 60 independent page frames each second.
 

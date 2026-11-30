@@ -1,0 +1,20 @@
+/*
+ * The Title: the Take's words, in `.title`, centred in the band between the top of the Final and the
+ * window, and kept `top` from the top of the Final when the band is tall enough; by default bold and
+ * white with a soft shadow. The page is the band in 1080p pixels; each parameter of the item is a custom
+ * property on :root, such as var(--fontSize). Fonts in `files` are font families named by their key;
+ * images are custom properties holding url(), such as var(--texture).
+ * Parameters: fontSize, weight, color, shadow (a text-shadow), top.
+ */
+html, body { margin: 0; height: 100%; }
+body {
+  box-sizing: border-box;
+  display: flex; align-items: center; justify-content: center;
+  padding: min(calc(var(--top) * 1px), 50vh) 54px 0;
+}
+.title {
+  font: var(--weight) calc(var(--fontSize) * 1px) / 1.2 -apple-system, "PingFang SC", "Helvetica Neue", system-ui, sans-serif;
+  color: var(--color);
+  text-align: center;
+  text-shadow: var(--shadow);
+}

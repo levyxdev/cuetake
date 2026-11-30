@@ -2,7 +2,7 @@ import { test, expect } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import pkg from '../package.json' with { type: 'json' };
-import { scenarioSchema, summarizeFrames, captureWarnings, timelineWarnings, captureScale, narrationSchema, timelineOf, desktopTimelineOf, appReport, recordScenario, atScenario, scenarioOverLook, saveLookFromTake } from '../src/pipeline.js';
+import { scenarioSchema, summarizeFrames, captureWarnings, timelineWarnings, captureScale, narrationSchema, timelineOf, desktopTimelineOf, appReport, recordScenario, atScenario, scenarioOverLook, saveLookFromTake, applyLookToTake } from '../src/pipeline.js';
 import { placeRecords } from '../src/probe.js';
 import { captureSeconds } from '../src/tab-capture.js';
 import { drawsWithGpu } from '../src/environment.js';
@@ -1008,6 +1008,18 @@ test('fields the Scenario config names win over a Look', () => {
   expect(withDefaults({ frame: { chrome: false } }).frame).toMatchObject({ chrome: false, padding: 0.03 });
 });
 
+test('a Scenario\'s Title reaches the Edit kept apart from the Look\'s Title styling, and the default styling shows none', async () => {
+  const page = { name: 'demo', url: 'https://example.com', capture: { fps: 30 } }, words = 'Record demos with <b>CueTake</b>';
+  const editOf = (config, look) => createEdit(scenarioSchema.parse(scenarioOverLook(config, look)), { events: [] }, []);
+  expect(editOf(page, null).title).toBe(false);
+  expect(editOf({ ...page, title: words }, null).title).toEqual({ html: words });
+  expect(editOf({ ...page, title: words }, { title: { css: 'title', fontSize: 60 } }).title).toEqual({ css: 'title', fontSize: 60, html: words });
+  expect(editOf({ ...page, title: words }, { title: false }).title).toEqual({ html: words });
+  expect(editOf({ ...page, title: words }, (await loadLook('vertical')).look).title).toEqual({ css: 'title', html: words });
+  // A Look's Title is styling only: words written into one never reach a Take.
+  expect(editOf(page, { title: { css: 'brand.css', html: 'Other words' } }).title).toEqual({ css: 'brand.css' });
+});
+
 test('a Look names the viewport a page is captured at, unless the Scenario names its own', () => {
   const page = { name: 'demo', url: 'https://example.com' }, portrait = { viewport: { width: 1280, height: 960 }, output: { width: 2160, height: 3840 } };
   const config = scenarioSchema.parse(scenarioOverLook(page, portrait));
@@ -1058,6 +1070,26 @@ test('Render reads built-ins with their parameters under the item and every file
   expect(files[edit.frame.background[1].url.slice('/files/'.length)]).toBe('/take/bg.svg');
   expect(files[edit.frame.background[0].url.slice('/files/'.length)]).toBe(join(BUILTIN_DIR, 'fluted.glsl'));
   expect(() => forRender(withDefaults({ cursor: { draw: 'hand' } }), '/take')).toThrow('No built-in named');
+});
+
+test('the Title\'s stylesheet and the files it names are copied into the Take and served to Render, the built-in with its parameters', async () => {
+  const from = await tmp('cuetake-from-'), to = await tmp('cuetake-to-');
+  try {
+    await fs.writeFile(join(from, 'brand.css'), 'b { font-family: brand; }');
+    await fs.writeFile(join(from, 'brand.woff2'), 'font');
+    const copied = await bundle({ title: { css: 'brand.css', files: { brand: 'brand.woff2' }, html: 'Words' } }, from, join(to, 'styles'), 'styles/');
+    expect(copied.title).toEqual({ css: 'styles/brand.css', files: { brand: 'styles/brand.woff2' }, html: 'Words' });
+    expect(codeRefs(copied)).toEqual([]);
+    const files = {}, { edit } = forRender(withDefaults(copied), to, files), served = url => files[url.slice('/files/'.length)];
+    expect(edit.title).toMatchObject({ kind: 'css', html: 'Words' });
+    expect(served(edit.title.url)).toBe(join(to, 'styles', 'brand.css'));
+    expect(served(edit.title.files.brand)).toBe(join(to, 'styles', 'brand.woff2'));
+    const builtin = forRender(withDefaults({ title: { css: 'title', color: '#ffcc00', html: 'Words' } }), to, files).edit.title;
+    expect(builtin).toMatchObject({ kind: 'css', color: '#ffcc00', fontSize: 56 });
+    expect(served(builtin.url)).toBe(join(BUILTIN_DIR, 'title.css'));
+    // Words with nothing to draw them are no item.
+    expect(forRender(withDefaults({ title: { html: 'Words' } }), to).edit.title).toEqual({ html: 'Words' });
+  } finally { await fs.rm(from, { recursive: true, force: true }); await fs.rm(to, { recursive: true, force: true }); }
 });
 
 test('a project Look hides a user Look with the same name; saving never overwrites unless asked', async () => {
@@ -1128,6 +1160,30 @@ test('a Look saved from a Take of a page keeps the viewport it was captured at; 
       expect((await loadLook('calc')).look).not.toHaveProperty('viewport');
     });
   } finally { for (const dir of [project, user, page, apps]) await fs.rm(dir, { recursive: true, force: true }); }
+});
+
+test('look save and look apply carry the Title\'s styling and leave its words with each Take', async () => {
+  const project = await tmp('cuetake-project-'), user = await tmp('cuetake-user-'), styled = await tmp('cuetake-take-'), other = await tmp('cuetake-take-');
+  const writeTake = async (dir, title) => {
+    await fs.writeFile(join(dir, 'project.json'), JSON.stringify({ schemaVersion: 5, config: { name: 'demo', url: 'https://example.com' } }));
+    await fs.writeFile(join(dir, 'timeline.json'), JSON.stringify({ schemaVersion: 5, viewport: { width: 1280, height: 960 }, scale: 2, duration: 3, events: [] }));
+    await fs.writeFile(join(dir, 'edit.json'), JSON.stringify({ ...takeEdit(), title }));
+  };
+  try {
+    await withEnv({ CUETAKE_HOME: join(project, '.cuetake'), HOME: user }, async () => {
+      await writeTake(styled, { css: 'title', color: '#ffcc00', html: 'Record demos with <b>CueTake</b>' });
+      await writeTake(other, { html: 'Ship <i>faster</i>' });
+      await saveLookFromTake('titled', styled);
+      expect((await loadLook('titled')).look.title).toEqual({ css: 'title', color: '#ffcc00' });
+      await applyLookToTake('titled', other);
+      expect(JSON.parse(await fs.readFile(join(other, 'edit.json'), 'utf8')).title).toEqual({ css: 'title', color: '#ffcc00', html: 'Ship <i>faster</i>' });
+      // A Look without a Title hides it and keeps the words for the next Look that shows one.
+      await saveLook('plain', { title: false });
+      await applyLookToTake('plain', other);
+      expect(JSON.parse(await fs.readFile(join(other, 'edit.json'), 'utf8')).title).toEqual({ html: 'Ship <i>faster</i>' });
+      expect(lookFromEdit(withDefaults({ title: { html: 'Words' } })).title).toBe(false);
+    });
+  } finally { for (const dir of [project, user, styled, other]) await fs.rm(dir, { recursive: true, force: true }); }
 });
 
 test('a Look that names files is saved as a folder with copies of them, and lists its code', async () => {

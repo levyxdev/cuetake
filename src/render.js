@@ -53,24 +53,31 @@ async function withRenderPage({ files = {}, writable = {} }, task) {
   // An unreachable proxy stops what request interception does not see, such as WebSockets.
   const browser = await chromium.launch({ headless: true, channel: 'chromium', proxy: { server: 'http://127.0.0.1:9' }, args: ['--force-webrtc-ip-handling-policy=disable_non_proxied_udp'] });
   const blocked = [];
+  /** Serves the page files, `files` and `own` ({ path: { body, type } }) on ORIGIN, and refuses every other request. */
+  const serve = (own = {}) => async route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== ORIGIN) { blocked.push(url.href); return route.abort('blockedbyclient'); }
+    const { pathname, searchParams } = url;
+    const name = pathname.slice('/files/'.length);
+    if (route.request().method() === 'POST' && writable[name]) {
+      const body = route.request().postDataBuffer();
+      await writable[name].write(body, 0, body.length, Number(searchParams.get('position')));
+      return route.fulfill({ status: 204 });
+    }
+    if (files[name]) return serveRange(route, files[name]);
+    const file = own[pathname] ?? pageFiles[pathname];
+    if (!file) return route.fulfill({ status: 404 });
+    return route.fulfill({ body: file.body ?? await fs.readFile(file.path), contentType: file.type });
+  };
   try {
     const page = await browser.newPage();
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
-    await page.route('**/*', async route => {
-      const url = new URL(route.request().url());
-      if (url.origin !== ORIGIN) { blocked.push(url.href); return route.abort('blockedbyclient'); }
-      const { pathname, searchParams } = url;
-      const name = pathname.slice('/files/'.length);
-      if (route.request().method() === 'POST' && writable[name]) {
-        const body = route.request().postDataBuffer();
-        await writable[name].write(body, 0, body.length, Number(searchParams.get('position')));
-        return route.fulfill({ status: 204 });
-      }
-      if (files[name]) return serveRange(route, files[name]);
-      const file = pageFiles[pathname];
-      if (!file) return route.fulfill({ status: 404 });
-      return route.fulfill({ body: file.body ?? await fs.readFile(file.path), contentType: file.type });
+    await page.route('**/*', serve());
+    await page.exposeFunction('cuetakeTitle', async (item, size) => {
+      const png = await rasterizeTitle(browser, serve, item, size);
+      if (blocked.length) throw offline(null, blocked);
+      return png.toString('base64');
     });
     await page.goto(`${ORIGIN}/render.html`);
     await page.waitForFunction(() => window.cuetakeRender, null, { timeout: 15_000 }).catch(() => { throw new Error(`Render page failed to load: ${errors.join('; ')}`); });
@@ -78,6 +85,34 @@ async function withRenderPage({ files = {}, writable = {} }, task) {
     if (blocked.length) throw offline(null, blocked);
     return result;
   } finally { await browser.close(); }
+}
+
+const FONT = /\.(woff2?|ttf|otf)$/i;
+// Keys of a Title item CueTake reads itself; every other key is a custom property for its stylesheet.
+const TITLE_KEYS = new Set(['css', 'html', 'files', 'ref', 'kind', 'url']);
+
+/**
+ * The Title (a `{ css, html, files, ... }` item as forRender serves it) as a transparent PNG of the band
+ * above the window, `size` { width, height, scale }: the band in 1080p pixels and output pixels per one.
+ * A page of its own in the render page's browser lays the words out in `.title` inside the band's body,
+ * styled by the stylesheet, with each font in `files` a font family named by its key, each other file a
+ * custom property holding its url(), and each parameter a custom property, all served like the render page.
+ */
+async function rasterizeTitle(browser, serve, item, { width, height, scale }) {
+  const page = await browser.newPage({ viewport: { width: Math.max(1, Math.round(width)), height: Math.max(1, Math.round(height)) }, deviceScaleFactor: scale });
+  try {
+    const files = Object.entries(item.files ?? {});
+    const fonts = files.filter(([, url]) => FONT.test(url)).map(([name, url]) => `@font-face { font-family: ${JSON.stringify(name)}; src: url(${url}); }`);
+    const properties = [
+      ...files.filter(([, url]) => !FONT.test(url)).map(([name, url]) => `--${name}: url(${url});`),
+      ...Object.entries(item).filter(([key]) => !TITLE_KEYS.has(key)).map(([key, value]) => `--${key}: ${value};`),
+    ];
+    const body = `<!doctype html><meta charset="utf-8"><style>${fonts.join('\n')}\n:root { ${properties.join(' ')} }</style><link rel="stylesheet" href="${item.url}"><body><div class="title">${item.html}</div></body>`;
+    await page.route('**/*', serve({ '/title.html': { body, type: 'text/html' } }));
+    await page.goto(`${ORIGIN}/title.html`);
+    await page.evaluate(() => document.fonts.ready);
+    return await page.screenshot({ omitBackground: true, type: 'png' });
+  } finally { await page.context().close(); }
 }
 
 /** An error thrown in the render page, without Playwright's prefix and the page's stack. */

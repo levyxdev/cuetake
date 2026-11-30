@@ -40,6 +40,10 @@ export const DEFAULT_STYLE = {
   // (at most 16 in Chinese, 42 otherwise; narration.js), `maxRows` (1) to a cue, each shown at least
   // `minDuration`.
   subtitles: { draw: 'subtitles', burn: true },
+  // The Title: the Take's words (`html`, the Scenario's `title`) drawn above the window for the whole
+  // Final, outside the camera, by `{ css }`, a stylesheet or the built-in `title` (styles.js). Without
+  // `css` no Title shows, even when the Take has words; a Look holds only the styling, or `false`.
+  title: false,
   // Drawn over the Final, outside the camera, while it fast-forwards, such as { draw: 'fast-forward' };
   // `false` shows none.
   fastForwardBadge: false,
@@ -51,7 +55,7 @@ export const DEFAULT_STYLE = {
 
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 /** Naming what draws an item starts a new item, so the old drawing's parameters do not leak into it. */
-const namesDrawing = value => ['shader', 'draw', 'image'].some(key => key in value);
+const namesDrawing = value => ['shader', 'draw', 'image', 'css'].some(key => key in value);
 /** `over` wins field by field: nested objects merge; anything else, including arrays and `false`, replaces. */
 export function merge(base, over) {
   const merged = { ...base };
@@ -60,6 +64,17 @@ export function merge(base, over) {
     merged[key] = isObject(value) && isObject(base?.[key]) && !namesDrawing(value) ? merge(base[key], value) : value;
   }
   return merged;
+}
+
+/**
+ * The Title with the Take's `words` around the styling `title` names, kept apart from it as the address
+ * bar's url is from the frame's styling: words in `title` are dropped, and without words the Title is
+ * its styling, or `false` when nothing draws it.
+ */
+export function titleWith(title, words) {
+  const { html, ...styling } = isObject(title) ? title : {};
+  if (words !== undefined) return { ...('css' in styling ? styling : {}), html: words };
+  return 'css' in styling ? styling : false;
 }
 
 /** A complete Edit: the defaults under whatever `edit` names. */
@@ -148,5 +163,6 @@ export function createEdit(config, timeline, focus, wide = []) {
     fastForward: timeline.events.filter(event => event.type === 'fastForward').map(({ t, end, rate }) => ({ start: t, end, rate })),
     masks: timeline.events.filter(event => event.type === 'mask').map(({ type, t, end, effect, element, ...params }) => ({ effect, element, start: t, ...(end !== null && end !== undefined && { end }), ...params })),
     narration: { lines: timeline.events.filter(event => event.type === 'say').map(event => ({ id: event.id, start: event.t })) },
+    title: config.title,
   });
 }

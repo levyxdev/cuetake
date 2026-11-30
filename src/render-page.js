@@ -168,7 +168,7 @@ in vec2 uv; out vec4 color;
 void main() { color = texture(uSprite, uv) * uAlpha; }`;
 
 // Item keys CueTake reads itself; every other key is a parameter for the item's shader or drawing code.
-const OWN_KEYS = new Set(['shader', 'draw', 'image', 'files', 'ref', 'kind', 'url']);
+const OWN_KEYS = new Set(['shader', 'draw', 'image', 'css', 'html', 'files', 'ref', 'kind', 'url']);
 const SLOT_KEYS = new Set(['size', 'hotspot', 'press', 'duration', 'singleKeys', 'reach', 'height', 'burn', 'maxChars', 'maxRows', 'minDuration']);
 const paramsOf = item => Object.fromEntries(Object.entries(item).filter(([key]) => !OWN_KEYS.has(key) && (item.kind === 'shader' || !SLOT_KEYS.has(key))));
 const fail = (item, error) => new Error(`${item.ref}: ${error?.message ?? error}`);
@@ -538,6 +538,22 @@ async function loadScreenDrawing(item, name) {
   };
 }
 
+/**
+ * The Title (`edit.title`) as a canvas the size of the band between the top of the Final and the window,
+ * rasterized once by Node in a page of its own (render.js rasterizeTitle); null when nothing draws it.
+ */
+async function loadTitle(item, stage) {
+  if (!item?.kind || item.html === undefined || stage.window.y < 1) return null;
+  if (item.kind !== 'css') throw fail(item, 'the Title is styled by a stylesheet, { css }');
+  const unit = Math.min(stage.width, stage.height) / 1080;
+  let png;
+  try { png = await window.cuetakeTitle(item, { width: stage.width / unit, height: stage.window.y / unit, scale: unit }); } catch (error) { throw fail(item, error); }
+  const image = await createImageBitmap(new Blob([Uint8Array.from(atob(png), c => c.charCodeAt(0))], { type: 'image/png' }));
+  const ctx = canvas2d(stage.width, stage.window.y);
+  ctx.drawImage(image, 0, 0, ctx.canvas.width, ctx.canvas.height);
+  return ctx.canvas;
+}
+
 /** The part of a canvas that is drawn on, as [x, y, w, h], or null when nothing is. */
 function drawnArea(canvas) {
   const { width, height } = canvas, alpha = canvas.getContext('2d').getImageData(0, 0, width, height).data;
@@ -805,6 +821,7 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
   const subtitleDrawing = burnsIn(subtitles) && cues.length ? await loadScreenDrawing(subtitles, 'Subtitles') : null;
   const keys = keycapTrack(retimed(shortcuts, map), keycaps), keycapDrawing = keys.shows.length ? await loadScreenDrawing(keycaps, 'Keycaps') : null;
   const badgeDrawing = fastForwardBadge && map.spans.length ? await loadScreenDrawing(fastForwardBadge, 'Fast-forward badges') : null;
+  const title = await loadTitle(edit.title, stage), titleTexture = title && compositor.sprite(title, null, false);
   const unit = Math.min(stage.width, stage.height) / 1080, spacing = 2 * unit; // on-screen pixels between the moments a frame averages
   /** Where stage point `p` shows on screen, in output pixels, under the camera `view`. */
   const onScreen = (p, view) => screenAt(p, view, stage);
@@ -894,7 +911,8 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
         effectTextures[i] = compositor.sprite(ctx.canvas, effectTextures[i], false);
         return [effectTextures[i], [...at(press.x - effect.reach, press.y - effect.reach), 2 * effect.reach * stage.scale, 2 * effect.reach * stage.scale]];
       });
-      compositor.frame(views, shownNow, draw => { for (const [texture, rect] of sparks) draw(texture, rect); }, cursors, cursors.length > 1 ? areaOf(cursors) : null, cue >= 0 || keycap || badge ? draw => {
+      compositor.frame(views, shownNow, draw => { for (const [texture, rect] of sparks) draw(texture, rect); }, cursors, cursors.length > 1 ? areaOf(cursors) : null, titleTexture || cue >= 0 || keycap || badge ? draw => {
+        if (titleTexture) draw(titleTexture, [0, 0, stage.width, title.height]);
         if (cue >= 0) draw(subtitleTexture, [0, raise, stage.width, stage.height]);
         if (keycap) draw(keycapTexture, [0, keycap.rise * unit, stage.width, stage.height], keycap.opacity);
         if (badge) draw(badgeTexture, [0, 0, stage.width, stage.height], badge.opacity);

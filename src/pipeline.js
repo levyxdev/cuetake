@@ -15,7 +15,7 @@ import { startDesktop } from './app-capture.js';
 import { desktopWarnings } from './desktop.js';
 import { collectTimeline } from './probe.js';
 import { isSelectAll } from './shortcuts.js';
-import { createEdit, evenSize, merge, withDefaults } from './edit.js';
+import { createEdit, evenSize, merge, titleWith, withDefaults } from './edit.js';
 import { loadLook, resolvedLook, applyLook, lookFromEdit, saveLook, summarize } from './look.js';
 import { ensureHome } from './home.js';
 import { absolute, bundle, forRender } from './styles.js';
@@ -287,11 +287,15 @@ export function atScenario(error, scenarioPath) {
 /**
  * The config a Scenario gives over a Look, before validation: every field the config names wins. The
  * Look's `viewport` sizes a page's viewport when the config names none, as a whole (ADR 0013); it never
- * sizes an App's Desktop, which only the Scenario's own viewport does.
+ * sizes an App's Desktop, which only the Scenario's own viewport does. The config's `title` is the
+ * Title's words, which sit in the Look's Title styling and never replace it (edit.js titleWith).
  */
 export function scenarioOverLook(config, look) {
   const { viewport, ...styling } = look ?? {};
-  return merge({ ...styling, ...(viewport && !config?.app && !config?.viewport && { viewport }) }, config);
+  // The config's `title` is the Title's words, kept apart from the Look's Title styling.
+  const { title, ...own } = config ?? {};
+  const merged = merge({ ...styling, ...(viewport && !config?.app && !config?.viewport && { viewport }) }, own);
+  return title === undefined && merged.title === undefined ? merged : { ...merged, title: titleWith(merged.title, title) };
 }
 
 /** New take directories are exclusive: reruns never overwrite a previous take. */

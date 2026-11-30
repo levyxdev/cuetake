@@ -1143,6 +1143,54 @@ test('a Preview composes each Look over the Source exactly where Render would pl
   } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 60_000);
 
+/** An Edit for a 320×240 viewport in a 540×960 Final under the vertical Look's frame, with a band 240 px tall above the window. */
+const titled = title => bare({ output: { width: 540, height: 960 }, frame: { padding: [4 / 9, 0.03, 4 / 9, 0.03], align: 'top' }, title });
+
+test('a Preview draws the Title in the band above the window, styled by its stylesheet, and none under the default styling', async () => {
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-title-preview-'));
+  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  try {
+    const sourcePath = join(dir, 'source.webm');
+    await fs.writeFile(sourcePath, await syntheticSource(browser, 0.6));
+    const timeline = { viewport: { width: 320, height: 240 }, duration: 1, pointer: [], events: [] };
+    await fs.writeFile(join(dir, 'band.css'), 'body { background: #ff0000; }');
+    const preview = edit => composePreview({ sources: [sourcePath], timeline, ...previewOf(dir, [['current', edit]]) });
+    // The band is 240 px tall, and the window starts below it.
+    const [band, page] = await pixelsAt(browser, await preview(titled({ css: 'band.css', html: 'Words' })), [[270, 120], [270, 350]]);
+    expect(band[0]).toBeGreaterThan(200); expect(band[1]).toBeLessThan(60);
+    expect(page[0]).toBeLessThan(200);
+    const [none] = await pixelsAt(browser, await preview(titled({ html: 'Words' })), [[270, 120]]);
+    expect(none[0]).toBeLessThan(60);
+  } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 60_000);
+
+test('Render draws the Title from the Edit\'s words outside the camera, the same in every frame, and refuses what its stylesheet fetches', async () => {
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-title-render-'));
+  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  try {
+    const sourcePath = join(dir, 'source.webm'), outputPath = join(dir, 'final.mp4');
+    await fs.writeFile(sourcePath, await syntheticSource(browser, 0.6));
+    const timeline = { viewport: { width: 320, height: 240 }, duration: 1.4 };
+    const zooming = { maxZoom: 2, padding: 0, lead: 0.1, response: 0.1, hold: 2, endWide: 0, follow: false, targets: [{ t: 0.6, box: { x: 240, y: 100, width: 20, height: 20 } }] };
+    // The built-in centres the words between 240 1080p pixels down and the window, 480 down: 180 output px. Sample the row through them.
+    const row = Array.from({ length: 220 }, (_, i) => [160 + i, 180]);
+    const inkAt = async t => (await pixelsAt(browser, await extractFrame(outputPath, t), row)).map(rgb => Math.min(...rgb) > 200);
+    await renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline, ...forRender(merge(titled({ css: 'title', html: 'Record <b>demos</b>' }), { camera: zooming }), dir) });
+    const [wide, zoomed] = [await inkAt(0.1), await inkAt(1.2)];
+    expect(wide.filter(Boolean).length).toBeGreaterThan(10);
+    expect(zoomed).toEqual(wide);
+    // The camera did zoom: the red square it framed moved to the middle of the Final.
+    const [middleWide] = await pixelsAt(browser, await extractFrame(outputPath, 0.1), [[270, 480]]);
+    const [middleZoomed] = await pixelsAt(browser, await extractFrame(outputPath, 1.2), [[270, 480]]);
+    expect(middleWide[0]).toBeLessThan(60); expect(middleZoomed[0]).toBeGreaterThan(120);
+    // Other words in the Edit render other pixels.
+    await renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline, ...forRender(titled({ css: 'title', html: 'Ship' }), dir) });
+    expect(await inkAt(0.1)).not.toEqual(wide);
+    await fs.writeFile(join(dir, 'remote.css'), '@import url(https://example.com/title.css);');
+    await expect(renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline, ...forRender(titled({ css: 'remote.css', html: 'Words' }), dir) })).rejects.toThrow('no network and refused https://example.com/title.css');
+  } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 90_000);
+
 test('styling code errors name their file and line, and the render page refuses the network', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-errors-'));
   const browser = await chromium.launch({ headless: true, channel: 'chromium' });

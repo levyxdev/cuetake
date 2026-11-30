@@ -1,13 +1,13 @@
 import fs from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { merge } from './edit.js';
+import { merge, titleWith } from './edit.js';
 import { ensureHome, home, userHome } from './home.js';
 import { absolute, bundle, codeRefs, fileRefs } from './styles.js';
 
 /**
  * A Look is the part of an Edit that does not depend on one Take: everything except camera targets and scrolls,
- * the address bar's url and its changes, where popups sit, the frame rate, the Shortcuts, the fast-forwards, the masks and the Narration's Lines. A
+ * the address bar's url and its changes, the Title's words, where popups sit, the frame rate, the Shortcuts, the fast-forwards, the masks and the Narration's Lines. A
  * Look may also name the `viewport` a page is captured at, which `record --look` reads and the Edit never holds. A
  * Look sets only what it names, and is not validated.
  */
@@ -17,12 +17,13 @@ export const mergeLook = merge;
 export function lookFromEdit(edit) {
   const { schemaVersion, narration, shortcuts, fastForward, masks, output: { fps, ...output } = {}, frame, camera: { targets, scrolls, ...camera } = {}, tabs: { placement, ...tabs } = {}, ...rest } = edit;
   const { url, urls, ...styling } = frame ?? {};
-  return { ...rest, output, frame: styling, camera, tabs };
+  return { ...rest, output, frame: styling, camera, tabs, title: titleWith(edit.title) };
 }
 
 /**
  * The Edit with a Look adopted. Camera targets, the frame rate, the Shortcuts, the fast-forwards, the
- * masks, the Lines and where popups sit stay; the address bar keeps its url and changes, else shows `host`.
+ * masks, the Lines and where popups sit stay; the address bar keeps its url and changes, else shows `host`,
+ * and the Title keeps its words.
  * The Look's viewport is for Capture: a recorded page keeps its own, and the window is fitted again (ADR 0013).
  */
 export function applyLook(edit, look, host) {
@@ -30,6 +31,7 @@ export function applyLook(edit, look, host) {
   const next = merge(edit, styling);
   next.frame = { ...next.frame, url: edit.frame?.url ?? host, ...(edit.frame?.urls && { urls: edit.frame.urls }) };
   if (edit.tabs?.placement) next.tabs = { ...next.tabs, placement: edit.tabs.placement };
+  next.title = titleWith(next.title, edit.title?.html);
   return next;
 }
 

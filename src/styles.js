@@ -22,14 +22,16 @@ export const BUILTINS = {
   keycaps: { file: 'keycaps.js', params: { symbols: true, fontSize: 34, color: '#ffffff', cap: '#1f1f23e6', edge: '#ffffff40', right: 80, bottom: 40 } },
   subtitles: { file: 'subtitles.js', params: { fontSize: 56, weight: 600, color: '#ffffff', stroke: '#000000', strokeWidth: 4, shadow: '#00000066', shadowBlur: 8, shadowOffset: 2, band: '', padding: 14, bottom: 40 } },
   'fast-forward': { file: 'fast-forward.js', params: { fontSize: 44, color: '#ffffff', band: '#000000a6', x: 0.5, y: 0.5 } },
+  title: { file: 'title.css', params: { fontSize: 56, weight: 700, color: '#ffffff', shadow: '0 4px 16px #00000099', top: 240 } },
 };
-export const KINDS = ['shader', 'draw', 'image'];
+// A Title is styled by a stylesheet (`css`), which runs no code.
+export const KINDS = ['shader', 'draw', 'image', 'css'];
 export const isFile = ref => typeof ref === 'string' && extname(ref) !== '';
 
 /** Every drawn item an Edit or (partial) Look holds. */
 function items(style) {
-  const { frame, cursor, clickEffect, keycaps, subtitles, fastForwardBadge } = style ?? {};
-  return [...(Array.isArray(frame?.background) ? frame.background : []), ...(Array.isArray(frame?.effects) ? frame.effects : []), frame?.chrome, cursor, clickEffect, keycaps, subtitles, fastForwardBadge]
+  const { frame, cursor, clickEffect, keycaps, subtitles, fastForwardBadge, title } = style ?? {};
+  return [...(Array.isArray(frame?.background) ? frame.background : []), ...(Array.isArray(frame?.effects) ? frame.effects : []), frame?.chrome, cursor, clickEffect, keycaps, subtitles, fastForwardBadge, title]
     .filter(item => item && typeof item === 'object');
 }
 
@@ -82,7 +84,7 @@ export async function bundle(style, fromDir, toDir, prefix = '') {
   return mapFiles(style, ref => copies.get(ref));
 }
 
-const PAGE_TYPES = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.glsl': 'text/plain', '.frag': 'text/plain', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.otf': 'font/otf' };
+const PAGE_TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.mjs': 'text/javascript', '.glsl': 'text/plain', '.frag': 'text/plain', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.otf': 'font/otf' };
 export const contentType = path => PAGE_TYPES[extname(path).toLowerCase()] ?? 'application/octet-stream';
 
 /**
