@@ -22,7 +22,7 @@ import { shortcutKeys, keycapShows, keycapTrack } from '../src/shortcuts.js';
 import { timeMap, fastForwardProblems, retimed, linesInFinal, badgeAt } from '../src/time-map.js';
 import { windowMaps, tabTrack, inWindow, carried, seenBy } from '../src/tabs.js';
 import { maskTrack, maskProblems, maskWarnings, mergedPast } from '../src/masks.js';
-import { windowsAt, drawnWindows, desktopWarnings, titleBarSpot } from '../src/desktop.js';
+import { windowsAt, drawnWindows, desktopWarnings, titleBarSpot, desktopFor } from '../src/desktop.js';
 import { createAppDirector } from '../src/app-director.js';
 import { macKeys } from '../src/mac-keys.js';
 import { treeLines, appLocators } from '../src/app-locators.js';
@@ -1587,13 +1587,32 @@ test('verification warns when a window leaves the Desktop, the first window move
   // The first window is the first layer-0 window to show, even when a dialog shows before it.
   const late = [{ t: 0, shown: [{ ...appWindow, id: 3, layer: 8, width: 260, height: 266 }] }, { t: 20.9, shown: [{ ...appWindow, width: 586, height: 488 }] }];
   expect(desktopWarnings(timeline(late), { frames: frames(2), dropped: 0 })[0]).toBe(
-    'The App\'s first window is 586×488 points, not the Desktop\'s 1200×760, so the Background shows around it: the App may limit its size; choose a viewport it can fill.');
+    'The App\'s first window is 586×488 points, not the Desktop\'s 1200×760, so the Background shows around it: the App may limit its size; choose a viewport it can fill, or name none so the Desktop takes its window\'s size.');
   const small = [{ t: 0, shown: [{ ...appWindow, width: 800, height: 600 }] }];
   expect(desktopWarnings(timeline(small), { frames: frames(1), dropped: 3 })).toEqual([
-    'The App\'s first window is 800×600 points, not the Desktop\'s 1200×760, so the Background shows around it: the App may limit its size; choose a viewport it can fill.',
+    'The App\'s first window is 800×600 points, not the Desktop\'s 1200×760, so the Background shows around it: the App may limit its size; choose a viewport it can fill, or name none so the Desktop takes its window\'s size.',
     'The Desktop was recorded at scale 1, so the Final is half as sharp; record on a Retina display.',
     'The encoder could not keep up and 3 frames were dropped from the Source; close other work and record again.',
   ]);
+});
+
+test('a Take of Apps records the usable area, one App\'s smaller window, or the viewport the Scenario names', () => {
+  // A 14-inch MacBook Pro's screen less the menu bar and the Dock, in points; the first window after it was made to fill that.
+  const usable = { width: 1512, height: 905 }, filled = { x: 0, y: 0, width: 1512, height: 905 };
+  expect(desktopFor({ usable, apps: 1, window: filled })).toEqual({ x: 0, y: 0, width: 1512, height: 905 });
+  // Calculator's window cannot grow: the Desktop shrinks to it, in whole points, cut to the usable area.
+  expect(desktopFor({ usable, apps: 1, window: { x: 0, y: 0, width: 230, height: 408 } })).toEqual({ x: 0, y: 0, width: 230, height: 408 });
+  expect(desktopFor({ usable, apps: 1, window: { x: 640.4, y: 12.6, width: 230.2, height: 408 } })).toEqual({ x: 640, y: 13, width: 231, height: 408 });
+  expect(desktopFor({ usable, apps: 1, window: { x: 1400, y: -20, width: 230, height: 408 } })).toEqual({ x: 1400, y: 0, width: 112, height: 388 });
+  // A window that grew only one way still leaves the rest of the screen out.
+  expect(desktopFor({ usable, apps: 1, window: { x: 0, y: 0, width: 800, height: 905 } })).toEqual({ x: 0, y: 0, width: 800, height: 905 });
+  // Several Apps keep the whole area, where prepare arranges their windows.
+  expect(desktopFor({ usable, apps: 2, window: { x: 0, y: 0, width: 230, height: 408 } })).toEqual(filled);
+  // The Scenario's viewport sets the Desktop, centred in the usable area, whatever the window did.
+  expect(desktopFor({ usable, apps: 1, window: { x: 0, y: 0, width: 230, height: 408 }, viewport: { width: 1200, height: 760 } })).toEqual({ x: 156, y: 73, width: 1200, height: 760 });
+  expect(desktopFor({ usable, apps: 2, window: filled, viewport: { width: 1200, height: 760 } })).toEqual({ x: 156, y: 73, width: 1200, height: 760 });
+  expect(() => desktopFor({ usable, apps: 1, window: filled, viewport: { width: 1600, height: 900 }, display: 'Built-in Retina Display' })).toThrow(
+    'The Desktop, 1600×900 points, does not fit on Built-in Retina Display (1512×905 points free); use a smaller viewport, or name none so the Desktop takes the usable area');
 });
 
 test('verification warns when someone used the Mac during a Take of Apps, naming what and when', () => {
@@ -1616,6 +1635,9 @@ test('a Scenario names exactly one of a start page or an App, given by path or b
   const apps = scenarioSchema.parse({ name: 'copy', app: [{ path: 'com.apple.TextEdit' }, { path: 'com.apple.ScriptEditor2', args: ['-x'] }] }).app;
   expect(apps).toEqual([{ path: 'com.apple.TextEdit', args: [] }, { path: 'com.apple.ScriptEditor2', args: ['-x'] }]);
   expect(() => scenarioSchema.parse({ name: 'copy', app: [] })).toThrow();
+  // Only a page falls back to 1440×900: without a viewport of its own, an App's Desktop is decided at Capture.
+  expect(scenarioSchema.parse({ name: 'notes', app: { path: 'com.apple.TextEdit' } })).not.toHaveProperty('viewport');
+  expect(scenarioSchema.parse({ name: 'notes', app: { path: 'com.apple.TextEdit' }, viewport: { width: 1200, height: 760 } }).viewport).toEqual({ width: 1200, height: 760 });
 });
 
 test('a Take of Apps has no browser chrome or address bar by default, unless the Scenario names a chrome', () => {
