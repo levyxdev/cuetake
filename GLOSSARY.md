@@ -65,7 +65,7 @@ _Avoid_: session, cookies, login state
 ### Rendering
 
 **Edit**:
-The editable choices that turn a Source and Timeline into a Final: camera, cursor, click effects, the Shortcuts shown and their keycaps, frame styling, how Tabs switch and where popup windows sit, Fast-forwards, Masks, Line timing, Subtitles, and output, together with the shader, drawing-code and image files those choices name, kept in the Take.
+The editable choices that turn a Source and Timeline into a Final: camera, cursor, click effects, the Shortcuts shown and their keycaps, frame styling, how Tabs switch and where popup windows sit, Fast-forwards, Masks, Line timing, Subtitles, the Title, and output, together with the shader, drawing-code and image files those choices name, kept in the Take.
 _Avoid_: camera edit, render config, project settings
 
 **Fast-forward**:
@@ -80,12 +80,16 @@ _Avoid_: redaction, blur box, highlight
 What fills the Final around the window: a list of image and shader layers, each drawn over the one before. It stays still while the camera moves the window over it.
 _Avoid_: backdrop, wallpaper, gradient
 
+**Title**:
+The words a Take shows above the window throughout its Final, such as the demo's name, styled by the Look.
+_Avoid_: heading, headline, caption
+
 **Cursor**:
 The pointer Render draws over the page or Desktop, following the Timeline's pointer path, in the shape the page or macOS showed once it settled, so passing over links and text keeps the shape before, pressed while a button is held.
 _Avoid_: mouse, pointer sprite
 
 **Look**:
-A named, reusable set of the Edit choices that do not depend on one Take (frame styling, how Tabs switch, cursor, click effects, keycap styling, Subtitle styling, output size and quality, camera behavior), with the files they name, that a new or existing Take can adopt. A Look is saved in a Home; one in a project's Home hides one with the same name in the user's.
+A named, reusable set of the Edit choices that do not depend on one Take (frame styling, how Tabs switch, cursor, click effects, keycap styling, Subtitle and Title styling, output size and quality, camera behavior), with the files they name, that a new or existing Take can adopt, together with the viewport a new Take of a page is captured at. A Look comes with CueTake or is saved in a Home; one in a project's Home hides one with the same name in the user's, which hides one that comes with CueTake.
 _Avoid_: style, theme, preset
 
 **Preview**:
