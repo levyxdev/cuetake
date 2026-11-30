@@ -10,7 +10,9 @@ import { fitZoom, cropAround, zoomSegments, cameraTrack } from '../src/camera.js
 import { cameraTargets, createEdit, DEFAULT_STYLE, withDefaults, addressBar, addressOf, merge } from '../src/edit.js';
 import { pointerAt, presses, sparksAt, heldSpans, pressScale, shapeAt, drawnShape, cursorTrack } from '../src/cursor.js';
 import { random, reachMs, reach, landing, pauseMs, typingDelays, scrollMs } from '../src/motion.js';
-import { atShortSide, layout, cameraView, cueOnTop, brandHue, brandColor, previewSheet } from '../src/stage.js';
+import { atShortSide, layout, windowBox, cameraView, cueOnTop, brandHue, brandColor, previewSheet } from '../src/stage.js';
+import { draw as drawSubtitles } from '../src/styles/subtitles.js';
+import { draw as drawKeycaps } from '../src/styles/keycaps.js';
 import { exposure, moments, cropAt, shutterOf } from '../src/shutter.js';
 import { lookFromEdit, applyLook, mergeLook, summarize, saveLook, loadLook, listLooks, removeLook, resolvedLook } from '../src/look.js';
 import { bundle, codeRefs, forRender, BUILTIN_DIR } from '../src/styles.js';
@@ -900,6 +902,56 @@ test('a cue moves to the top when a target the camera frames while it shows land
   expect(cueOnTop(cue, [at(3, 860), at(3, 5)], area, camera(wide))).toBe(false);
   expect(cueOnTop(cue, [huge], area, camera(wide))).toBe(false);
   expect(cueOnTop(cue, [huge, point], area, camera(wide))).toBe(true);
+});
+
+/** The rounded boxes built-in screen drawing code draws (a Subtitle band, each keycap), in 1080p pixels. */
+function drawnBoxes(draw, what) {
+  const boxes = [], noop = () => {};
+  draw({ measureText: text => ({ width: 20 * text.length }), beginPath: noop, fill: noop, stroke: noop, fillText: noop, strokeText: noop, roundRect: (x, y, w, h) => boxes.push({ x, y, w, h }) }, { files: {}, ...what });
+  return boxes;
+}
+
+test('under the vertical Look the Subtitles sit 40 below the window and keycaps centered below them, all above 380 from the bottom', async () => {
+  const { look } = await loadLook('vertical');
+  const { edit } = forRender(withDefaults(look), tmpdir()), frame = { width: 1080, height: 1920 };
+  // A page with the browser chrome, and a tall portrait App window the window shrinks to fit.
+  const page = windowBox(layout(edit, look.viewport, 44)), tall = windowBox(layout(edit, { width: 230, height: 900 }));
+  expect(page.x).toBeCloseTo(32.4, 6); expect(page.y).toBeCloseTo(480, 6);
+  expect(page.width).toBeCloseTo(1015.2, 6); expect(page.height).toBeCloseTo(1015.2 * 1004 / 1280, 6);
+  for (const window of [page, tall]) {
+    const [band] = drawnBoxes(drawSubtitles, { ...frame, window, rows: ['Open the editor.'], params: { ...edit.subtitles, band: '#000000' } });
+    expect(band.y).toBeCloseTo(window.y + window.height + 40, 6);
+    expect(band.h).toBeCloseTo(52 * 1.3 + 2 * 14, 6);
+    const caps = drawnBoxes(drawKeycaps, { ...frame, window, keys: ['Meta', 'Shift', 'K'], count: 1, params: edit.keycaps });
+    const left = Math.min(...caps.map(c => c.x)), right = Math.max(...caps.map(c => c.x + c.w));
+    expect((left + right) / 2).toBeCloseTo(540, 6);
+    expect(Math.min(...caps.map(c => c.y))).toBeGreaterThan(band.y + band.h);
+    // Keycaps rise 12 into place as they appear.
+    expect(Math.max(...caps.map(c => c.y + c.h)) + 12).toBeLessThanOrEqual(1540);
+  }
+});
+
+test('under the default styling the Subtitles sit 40 above the Final\'s bottom and keycaps at its bottom right', () => {
+  const { edit } = forRender(withDefaults({}), tmpdir()), frame = { width: 1920, height: 1080 };
+  const window = windowBox(layout(edit, pageViewport, 44));
+  const [band] = drawnBoxes(drawSubtitles, { ...frame, window, rows: ['Open the editor.'], params: { ...edit.subtitles, band: '#000000' } });
+  expect(band.y + band.h).toBeCloseTo(1080 - 40, 6);
+  const caps = drawnBoxes(drawKeycaps, { ...frame, window, keys: ['Meta', 'K'], count: 1, params: edit.keycaps });
+  expect(Math.max(...caps.map(c => c.x + c.w))).toBeCloseTo(1920 - 80, 6);
+  expect(Math.max(...caps.map(c => c.y + c.h))).toBeCloseTo(1080 - 40, 6);
+});
+
+test('a cue placed outside the window covers no target, so it stays put while the camera zooms', async () => {
+  const { look } = await loadLook('vertical');
+  const viewport = look.viewport, stage = layout(withDefaults(look), viewport, 44);
+  const camera = crop => ({ stage, viewport, cropAt: () => crop, fps: 60, lead: 0.6, hold: 1.5 });
+  const cue = { start: 2, end: 4 }, field = { t: 3, box: { x: 100, y: 920, width: 200, height: 40 } };
+  // Zoomed on the bottom left of the page, the field shows where the Subtitles sit below the window.
+  const zoomed = { x: 0, y: 480, w: 640, h: 480 };
+  const below = [0, stage.window.y + stage.window.h + 80, 2160, 200], over = [0, stage.window.y + stage.window.h - 100, 2160, 200];
+  expect(cueOnTop(cue, [field], over, camera(zoomed))).toBe(true);
+  expect(cueOnTop(cue, [field], below, camera(zoomed))).toBe(false);
+  expect(cueOnTop(cue, [field], below, camera({ x: 0, y: 0, w: 1280, h: 960 }))).toBe(false);
 });
 
 test('at zoom 1 the camera shows the whole stage; zoomed views stay inside it', () => {

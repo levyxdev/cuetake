@@ -32,6 +32,15 @@ export function layout(edit, viewport, chrome = 0) {
   };
 }
 
+/**
+ * The window's box at camera zoom 1, chrome included, in 1080p pixels, as drawing code over the whole
+ * Final (Subtitles, keycaps) receives it to place itself by the window.
+ */
+export function windowBox(stage) {
+  const unit = Math.min(stage.width, stage.height) / 1080, { x, y, w, h } = stage.window;
+  return { x: x / unit, y: y / unit, width: w / unit, height: h / unit };
+}
+
 /** Where stage point `p` shows in the Final, in output pixels, under the camera `view`. */
 export const onScreen = (p, view, stage) => [(p[0] - view.x) * view.zoom + stage.width / 2, (p[1] - view.y) * view.zoom + stage.height / 2];
 
@@ -56,10 +65,12 @@ export function cameraView(crop, stage, viewport) {
  * as far from the top, and there they would cover none they do not cover at the bottom. A target counts
  * while the camera frames it, from `lead` before its action to `hold` after it ends; its box is in window
  * CSS pixels (zero-sized for a point) and its times in Final seconds. `cropAt(t)` is the camera's
- * viewport crop at Final time `t`.
+ * viewport crop at Final time `t`. A cue placed outside the window at zoom 1, such as below it, covers
+ * no target, so it stays put whatever the camera shows under it.
  */
 export function cueOnTop(cue, targets, area, camera) {
-  const [x, y, w, h] = area, top = [x, camera.stage.height - y - h, w, h];
+  const [x, y, w, h] = area, top = [x, camera.stage.height - y - h, w, h], window = camera.stage.window;
+  if (x >= window.x + window.w || x + w <= window.x || y >= window.y + window.h || y + h <= window.y) return false;
   const covered = targets.map(target => [covers(cue, target, area, camera), covers(cue, target, top, camera)]);
   return covered.some(([bottom, top]) => bottom && !top) && !covered.some(([bottom, top]) => top && !bottom);
 }
