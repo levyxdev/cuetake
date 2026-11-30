@@ -139,12 +139,21 @@ export async function userLookFiles() {
   return { dir, paths: paths.sort() };
 }
 
+/**
+ * Removes a saved Look from the Home, or the user Home when `global`. One saved only in the other Home is
+ * named with the flag that reaches it; one that only comes with CueTake cannot be removed.
+ */
 export async function removeLook(name, { global = false } = {}) {
   checkName(name);
   const scope = scopeFor(global), root = scopes()[scope];
   const saved = await readSaved(root, name);
-  if (!saved && await readSaved(SHIPPED_DIR, name)) throw new Error(`The Look '${name}' comes with CueTake and cannot be removed; saving a Look named '${name}' hides it`);
-  if (!saved) throw new Error(`No ${scope} Look named '${name}' in ${root}`);
+  if (!saved) {
+    const other = inProject() && (scope === 'project' ? 'user' : 'project');
+    const there = other && await readSaved(scopes()[other], name);
+    if (there) throw new Error(`No ${scope} Look named '${name}' in ${root}; a ${other} Look named '${name}' is at ${there.path}: run look rm ${name} ${other === 'user' ? 'with' : 'without'} --global to remove it`);
+    if (await readSaved(SHIPPED_DIR, name)) throw new Error(`The Look '${name}' comes with CueTake and cannot be removed; saving a Look named '${name}' hides it`);
+    throw new Error(`No ${scope} Look named '${name}' in ${root}`);
+  }
   const removed = saved.path === join(root, `${name}.json`) ? saved.path : saved.dir;
   await fs.rm(removed, { recursive: true, force: true });
   return { name, scope, removed };

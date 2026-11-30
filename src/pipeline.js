@@ -18,7 +18,7 @@ import { isSelectAll } from './shortcuts.js';
 import { createEdit, evenSize, merge, titleWith, withDefaults } from './edit.js';
 import { loadLook, resolvedLook, applyLook, lookFromEdit, saveLook, summarize } from './look.js';
 import { ensureHome } from './home.js';
-import { absolute, bundle, forRender } from './styles.js';
+import { absolute, BUILTINS, bundle, forRender } from './styles.js';
 import { burnsIn, cuesFor, isCjk, lineProblems, phraseProblem, toSrt, toVtt, withRows } from './narration.js';
 import { linesInFinal, timeMap } from './time-map.js';
 import { maskWarnings } from './masks.js';
@@ -406,7 +406,7 @@ function narrationForRender(edit, narration, dir) {
   if (builtin && process.platform !== 'darwin' && lines.some(line => isCjk(line.text, narration.language))) {
     throw new Error('Burned-in Subtitles in this language need a font outside macOS: add one to the Edit or Look as subtitles.files.font (a .woff2, .ttf or .otf file), or set subtitles.burn to false');
   }
-  return { volume: edit.narration.volume, lines: withRows(lines, narration.language, edit) };
+  return { volume: edit.narration.volume, lines: withRows(lines, narration.language, edit, BUILTINS.subtitles.params.fontSize) };
 }
 
 /**

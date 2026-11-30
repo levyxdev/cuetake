@@ -15,7 +15,7 @@ import { draw as drawSubtitles } from '../src/styles/subtitles.js';
 import { draw as drawKeycaps } from '../src/styles/keycaps.js';
 import { exposure, moments, cropAt, shutterOf } from '../src/shutter.js';
 import { lookFromEdit, applyLook, mergeLook, summarize, saveLook, loadLook, listLooks, removeLook, resolvedLook } from '../src/look.js';
-import { bundle, codeRefs, forRender, BUILTIN_DIR } from '../src/styles.js';
+import { bundle, codeRefs, forRender, BUILTIN_DIR, BUILTINS } from '../src/styles.js';
 import { npxFolders, uninstall } from '../src/uninstall.js';
 import { ensureHome } from '../src/home.js';
 import { serveRange } from '../src/render.js';
@@ -1195,6 +1195,20 @@ test('a Look that comes with CueTake is found after the project\'s and the user\
   } finally { for (const dir of [project, user]) await fs.rm(dir, { recursive: true, force: true }); }
 });
 
+test('look rm of a Look saved only in the other Home names that Home and the flag that reaches it', async () => {
+  const project = await tmp('cuetake-project-'), user = await tmp('cuetake-user-');
+  try {
+    await withEnv({ CUETAKE_HOME: join(project, '.cuetake'), HOME: user }, async () => {
+      await saveLook('vertical', { cursor: { size: 30 } }, { global: true });
+      await expect(removeLook('vertical')).rejects.toThrow(/user Look named 'vertical'.*--global/);
+      await removeLook('vertical', { global: true });
+      await saveLook('brand', { cursor: { size: 40 } });
+      await expect(removeLook('brand', { global: true })).rejects.toThrow(/project Look named 'brand'.*without --global/);
+      expect((await loadLook('brand')).scope).toBe('project');
+    });
+  } finally { for (const dir of [project, user]) await fs.rm(dir, { recursive: true, force: true }); }
+});
+
 test('a Look saved from a Take of a page keeps the viewport it was captured at; one from a Take of Apps names none', async () => {
   const project = await tmp('cuetake-project-'), user = await tmp('cuetake-user-'), page = await tmp('cuetake-take-'), apps = await tmp('cuetake-take-');
   const writeTake = async (dir, config) => {
@@ -1483,7 +1497,7 @@ test('Chinese Lines break at about 16 characters, one row to a cue unless maxRow
 
 const english = 'Open the settings page from the dashboard menu and pick a dark theme for the editor.';
 const chinese = '先打开编辑器然后给标题选一个颜色再点击保存按钮就能看到效果';
-const rowsIn = (edit, text, language) => withRows([{ id: 'a', text, start: 0, duration: 9 }], language, edit)[0].rows;
+const rowsIn = (edit, text, language) => withRows([{ id: 'a', text, start: 0, duration: 9 }], language, edit, BUILTINS.subtitles.params.fontSize)[0].rows;
 const portrait = subtitles => withDefaults({ output: { width: 2160, height: 3840 }, subtitles });
 
 test('a 16:9 Final at the built-in font size breaks Subtitle rows at 42 characters, or 16 in Chinese, as before', () => {
@@ -1493,6 +1507,14 @@ test('a 16:9 Final at the built-in font size breaks Subtitle rows at 42 characte
   }
 });
 
+test('a Korean word in an English Line counts a full em only for itself, so a 16:9 Final breaks the Line as before', () => {
+  const mixed = 'Open the settings page, type 설정 into the search box and pick a dark theme for the editor.';
+  const korean = '설정 페이지를 열고 편집기의 어두운 테마를 고른 다음 저장을 누르세요';
+  const sixteenByNine = withDefaults({ output: { width: 3840, height: 2160 } });
+  expect(rowsIn(sixteenByNine, mixed, 'en')).toEqual(subtitleRows(mixed, 42));
+  expect(rowsIn(sixteenByNine, korean, 'ko')).toEqual(subtitleRows(korean, 16));
+});
+
 test('Subtitle rows of a portrait Final hold what fits 90% of its width at the Subtitles font size', () => {
   // 2160x3840 is 1080 x 1920 in 1080p units; 90% of 1080 is 972 px, 37 Latin characters at 52 px (half an em each).
   expect(rowsIn(portrait({ fontSize: 52 }), english, 'en')).toEqual(['Open the settings page from', 'the dashboard menu and pick a', 'dark theme for the editor.']);
@@ -1500,10 +1522,11 @@ test('Subtitle rows of a portrait Final hold what fits 90% of its width at the S
     .toEqual(['Open the settings page from the menu,', 'then pick a theme.']);
   // CJK characters take a full em: 18 fit, capped at today's 16.
   expect(rowsIn(portrait({ fontSize: 52 }), chinese, 'zh-CN')).toEqual(['先打开编辑器然后给标题选一个颜', '色再点击保存按钮就能看到效果']);
-  // A larger font fits fewer: 972 / 72 is 13 CJK characters, Hangul as well, and 27 Latin ones.
+  // A larger font fits fewer: 972 / 72 is 13.5 ems, 13 CJK characters and 27 Latin ones. Hangul takes
+  // a full em too and a space half of one, so a row of Korean holds 12 syllables and 3 spaces.
   expect(rowsIn(portrait({ fontSize: 72 }), chinese, 'zh-CN')).toEqual(['先打开编辑器然后给标', '题选一个颜色再点击保', '存按钮就能看到效果']);
   expect(rowsIn(portrait({ fontSize: 72 }), '설정 페이지를 열고 편집기의 어두운 테마를 고른 다음 저장을 누르세요', 'en'))
-    .toEqual(['설정 페이지를 열고', '편집기의 어두운 테마를', '고른 다음 저장을', '누르세요']);
+    .toEqual(['설정 페이지를 열고 편집기의', '어두운 테마를 고른 다음', '저장을 누르세요']);
   expect(rowsIn(portrait({ fontSize: 72 }), english, 'en')).toEqual(['Open the settings page', 'from the dashboard menu', 'and pick a dark theme', 'for the editor.']);
   // Subtitles drawn by other code are sized as the built-in's 56 px are: 34 characters.
   expect(rowsIn(portrait({ draw: 'my-subtitles.js' }), 'Open the settings page from the menu, then pick a theme.', 'en'))
