@@ -14,6 +14,9 @@ export function atShortSide(edit, short) {
   return { ...edit, output: { ...edit.output, width: even(width), height: even(height) } };
 }
 
+/** Output pixels per 1080p pixel in a Final of `size` { width, height }: its short side over 1080. */
+export const unitOf = ({ width, height }) => Math.min(width, height) / 1080;
+
 /**
  * Where the window, its chrome and the page sit on the stage, in stage pixels. `chrome` is the chrome
  * bar's height in CSS pixels; `scale` is stage px per CSS px. The window is as large as fits inside the
@@ -37,7 +40,7 @@ export function layout(edit, viewport, chrome = 0) {
  * Final (Subtitles, keycaps) receives it to place itself by the window.
  */
 export function windowBox(stage) {
-  const unit = Math.min(stage.width, stage.height) / 1080, { x, y, w, h } = stage.window;
+  const unit = unitOf(stage), { x, y, w, h } = stage.window;
   return { x: x / unit, y: y / unit, width: w / unit, height: h / unit };
 }
 

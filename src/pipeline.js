@@ -16,7 +16,7 @@ import { desktopWarnings } from './desktop.js';
 import { collectTimeline } from './probe.js';
 import { isSelectAll } from './shortcuts.js';
 import { createEdit, evenSize, merge, titleWith, withDefaults } from './edit.js';
-import { loadLook, resolvedLook, applyLook, lookFromEdit, saveLook, summarize } from './look.js';
+import { loadLook, lookParts, resolvedLook, applyLook, lookFromEdit, saveLook, summarize } from './look.js';
 import { ensureHome } from './home.js';
 import { absolute, BUILTINS, bundle, forRender } from './styles.js';
 import { burnsIn, cuesFor, isCjk, lineProblems, phraseProblem, toSrt, toVtt, withRows } from './narration.js';
@@ -296,8 +296,7 @@ export function atScenario(error, scenarioPath) {
  * Title's words, which sit in the Look's Title styling and never replace it (edit.js titleWith).
  */
 export function scenarioOverLook(config, look) {
-  const { viewport, ...styling } = look ?? {};
-  // The config's `title` is the Title's words, kept apart from the Look's Title styling.
+  const { viewport, styling } = lookParts(look);
   const { title, ...own } = config ?? {};
   const merged = merge({ ...styling, ...(viewport && !config?.app && !config?.viewport && { viewport }) }, own);
   return title === undefined && merged.title === undefined ? merged : { ...merged, title: titleWith(merged.title, title) };

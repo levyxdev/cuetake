@@ -1,5 +1,5 @@
 /*
- * The Title: the Take's words, in `.title`, centred in the band between the top of the Final and the
+ * The Title: the Take's words, in `.title`, centered in the band between the top of the Final and the
  * window, and kept `top` from the top of the Final when the band is tall enough; by default bold and
  * white with a soft shadow. The page is the band in 1080p pixels; each parameter of the item is a custom
  * property on :root, such as var(--fontSize). Fonts in `files` are font families named by their key;

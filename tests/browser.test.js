@@ -1172,7 +1172,7 @@ test('Render draws the Title from the Edit\'s words outside the camera, the same
     await fs.writeFile(sourcePath, await syntheticSource(browser, 0.6));
     const timeline = { viewport: { width: 320, height: 240 }, duration: 1.4 };
     const zooming = { maxZoom: 2, padding: 0, lead: 0.1, response: 0.1, hold: 2, endWide: 0, follow: false, targets: [{ t: 0.6, box: { x: 240, y: 100, width: 20, height: 20 } }] };
-    // The built-in centres the words between 240 1080p pixels down and the window, 480 down: 180 output px. Sample the row through them.
+    // The built-in centers the words between 240 1080p pixels down and the window, 480 down: 180 output px. Sample the row through them.
     const row = Array.from({ length: 220 }, (_, i) => [160 + i, 180]);
     const inkAt = async t => (await pixelsAt(browser, await extractFrame(outputPath, t), row)).map(rgb => Math.min(...rgb) > 200);
     await renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline, ...forRender(merge(titled({ css: 'title', html: 'Record <b>demos</b>' }), { camera: zooming }), dir) });

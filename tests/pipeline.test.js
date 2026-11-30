@@ -1813,7 +1813,7 @@ test('a Take of Apps records the usable area, one App\'s smaller window, or the 
   expect(desktopFor({ usable, apps: 1, window: { x: 0, y: 0, width: 800, height: 905 } })).toEqual({ x: 0, y: 0, width: 800, height: 905 });
   // Several Apps keep the whole area, where prepare arranges their windows.
   expect(desktopFor({ usable, apps: 2, window: { x: 0, y: 0, width: 230, height: 408 } })).toEqual(filled);
-  // The Scenario's viewport sets the Desktop, centred in the usable area, whatever the window did.
+  // The Scenario's viewport sets the Desktop, centered in the usable area, whatever the window did.
   expect(desktopFor({ usable, apps: 1, window: { x: 0, y: 0, width: 230, height: 408 }, viewport: { width: 1200, height: 760 } })).toEqual({ x: 156, y: 73, width: 1200, height: 760 });
   expect(desktopFor({ usable, apps: 2, window: filled, viewport: { width: 1200, height: 760 } })).toEqual({ x: 156, y: 73, width: 1200, height: 760 });
   expect(() => desktopFor({ usable, apps: 1, window: filled, viewport: { width: 1600, height: 900 }, display: 'Built-in Retina Display' })).toThrow(

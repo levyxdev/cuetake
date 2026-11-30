@@ -23,7 +23,7 @@
 import * as MB from '/mediabunny.js';
 import { cameraTrack } from '/camera.js';
 import { cursorTrack, drawnShape, pointerAt, presses, sparksAt } from '/cursor.js';
-import { layout, windowBox, outputSize, cameraView, onScreen as screenAt, cueOnTop, previewSheet, brandColor } from '/stage.js';
+import { layout, windowBox, unitOf, outputSize, cameraView, onScreen as screenAt, cueOnTop, previewSheet, brandColor } from '/stage.js';
 import { burnsIn, cuesFor, lineProblems } from '/narration.js';
 import { keycapTrack } from '/shortcuts.js';
 import { badgeAt, linesInFinal, retimed, timeMap } from '/time-map.js';
@@ -168,6 +168,7 @@ in vec2 uv; out vec4 color;
 void main() { color = texture(uSprite, uv) * uAlpha; }`;
 
 // Item keys CueTake reads itself; every other key is a parameter for the item's shader or drawing code.
+// render.js keeps the Title's share of them as TITLE_KEYS; neither module can import the other.
 const OWN_KEYS = new Set(['shader', 'draw', 'image', 'css', 'html', 'files', 'ref', 'kind', 'url']);
 const SLOT_KEYS = new Set(['size', 'hotspot', 'press', 'duration', 'singleKeys', 'reach', 'height', 'burn', 'maxChars', 'maxRows', 'minDuration']);
 const paramsOf = item => Object.fromEntries(Object.entries(item).filter(([key]) => !OWN_KEYS.has(key) && (item.kind === 'shader' || !SLOT_KEYS.has(key))));
@@ -215,7 +216,7 @@ const canvas2d = (width, height) => {
 
 /** The compositor for one stage: the Background drawn once, then per frame each window's effects, page and chrome, and sprites. */
 function createCompositor(stage, brand) {
-  const { width, height } = stage, unit = Math.min(width, height) / 1080;
+  const { width, height } = stage, unit = unitOf(stage);
   const canvas = new OffscreenCanvas(width, height);
   const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false });
   const compile = (type, text, item) => {
@@ -531,7 +532,7 @@ async function loadScreenDrawing(item, name, stage) {
   const module = await loadModule(item), files = await loadFiles(item), params = paramsOf(item), box = windowBox(stage);
   return {
     canvas(what) {
-      const { width, height } = stage, unit = Math.min(width, height) / 1080, ctx = canvas2d(width, height);
+      const { width, height } = stage, unit = unitOf(stage), ctx = canvas2d(width, height);
       ctx.scale(unit, unit);
       try { module.draw(ctx, { width: width / unit, height: height / unit, window: box, ...what, params, files }); } catch (error) { throw fail(item, error); }
       return ctx.canvas;
@@ -546,7 +547,7 @@ async function loadScreenDrawing(item, name, stage) {
 async function loadTitle(item, stage) {
   if (!item?.kind || item.html === undefined || stage.window.y < 1) return null;
   if (item.kind !== 'css') throw fail(item, 'the Title is styled by a stylesheet, { css }');
-  const unit = Math.min(stage.width, stage.height) / 1080;
+  const unit = unitOf(stage);
   let png;
   try { png = await window.cuetakeTitle(item, { width: stage.width / unit, height: windowBox(stage).y, scale: unit }); } catch (error) { throw fail(item, error); }
   const image = await createImageBitmap(new Blob([Uint8Array.from(atob(png), c => c.charCodeAt(0))], { type: 'image/png' }));
@@ -823,7 +824,7 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
   const keys = keycapTrack(retimed(shortcuts, map), keycaps), keycapDrawing = keys.shows.length ? await loadScreenDrawing(keycaps, 'Keycaps', stage) : null;
   const badgeDrawing = fastForwardBadge && map.spans.length ? await loadScreenDrawing(fastForwardBadge, 'Fast-forward badges', stage) : null;
   const title = await loadTitle(edit.title, stage), titleTexture = title && compositor.sprite(title, null, false);
-  const unit = Math.min(stage.width, stage.height) / 1080, spacing = 2 * unit; // on-screen pixels between the moments a frame averages
+  const unit = unitOf(stage), spacing = 2 * unit; // on-screen pixels between the moments a frame averages
   /** Where stage point `p` shows on screen, in output pixels, under the camera `view`. */
   const onScreen = (p, view) => screenAt(p, view, stage);
   const apart = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]); // the distance between two points

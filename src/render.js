@@ -89,6 +89,7 @@ async function withRenderPage({ files = {}, writable = {} }, task) {
 
 const FONT = /\.(woff2?|ttf|otf)$/i;
 // Keys of a Title item CueTake reads itself; every other key is a custom property for its stylesheet.
+// The render page's OWN_KEYS (render-page.js) lists the same for every item; neither module can import the other.
 const TITLE_KEYS = new Set(['css', 'html', 'files', 'ref', 'kind', 'url']);
 
 /**

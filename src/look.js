@@ -20,6 +20,12 @@ export function lookFromEdit(edit) {
   return { ...rest, output, frame: styling, camera, tabs, title: titleWith(edit.title) };
 }
 
+/** A Look as the `viewport` it captures a page at, for Capture, and the `styling` an Edit takes from it. */
+export function lookParts(look) {
+  const { viewport, ...styling } = look ?? {};
+  return { viewport, styling };
+}
+
 /**
  * The Edit with a Look adopted. Camera targets, the frame rate, the Shortcuts, the fast-forwards, the
  * masks, the Lines and where popups sit stay; the address bar keeps its url and changes, else shows `host`,
@@ -27,8 +33,7 @@ export function lookFromEdit(edit) {
  * The Look's viewport is for Capture: a recorded page keeps its own, and the window is fitted again (ADR 0013).
  */
 export function applyLook(edit, look, host) {
-  const { viewport, ...styling } = look ?? {};
-  const next = merge(edit, styling);
+  const next = merge(edit, lookParts(look).styling);
   next.frame = { ...next.frame, url: edit.frame?.url ?? host, ...(edit.frame?.urls && { urls: edit.frame.urls }) };
   if (edit.tabs?.placement) next.tabs = { ...next.tabs, placement: edit.tabs.placement };
   next.title = titleWith(next.title, edit.title?.html);

@@ -66,7 +66,7 @@ const inside = (w, viewport) => w.x >= 0 && w.y >= 0 && w.x + w.width <= viewpor
  * Where a Take of Apps' Desktop lies in `usable`, the size of the display's usable area (the screen less
  * the menu bar and the Dock), in points from its top-left corner (ADR 0013), from the number of `apps`
  * and the first App's first `window` after Capture made it fill that area. A `viewport` the Scenario
- * names sets the Desktop, centred, and must fit (on `display`). Otherwise several Apps keep the whole
+ * names sets the Desktop, centered, and must fit (on `display`). Otherwise several Apps keep the whole
  * area, where `prepare` arranges them; one App whose window stayed smaller, as a fixed-size window does,
  * gets a Desktop the size of that window, in whole points, so the Final frames it.
  */
@@ -82,7 +82,7 @@ export function desktopFor({ usable, apps, window, viewport, display = 'the disp
   return right > left && bottom > top ? { x: left, y: top, width: right - left, height: bottom - top } : whole;
 }
 
-const OTHER_INPUT ={ pointer: 'the pointer', key: 'a key', scroll: 'a scroll' };
+const OTHER_INPUT = { pointer: 'the pointer', key: 'a key', scroll: 'a scroll' };
 const listed = times => times.slice(0, 5).map(at).join(', ') + (times.length > 5 ? ` and ${times.length - 5} more` : '');
 
 /**
