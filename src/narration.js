@@ -159,12 +159,31 @@ export function wordInLine(line, text, from = 0) {
   return { at: clock(line).start(spoken(line.text.slice(0, index))), next: index + match[0].length };
 }
 
+// Hangul jamo and syllables, a full em wide like CJK characters, though Korean rows break at spaces.
+const HANGUL = /[\u1100-\u11ff\uac00-\ud7af]/u;
+// The font size the built-in Subtitles draw at (styles.js), which rows are sized by when the Edit names none.
+const FONT_SIZE = 56;
+
 /**
- * Lines with their text broken at their Phrases into subtitle rows of `maxChars`, by default about 16
- * characters in CJK text and 42 otherwise, each with the Narration's `language` its cues punctuate by.
+ * How many characters a subtitle row of `text` holds in the Final `edit` describes: its Subtitles'
+ * `maxChars` if named, otherwise what fits 90% of the Final's width at their `fontSize`, in 1080p
+ * units, a CJK or Hangul character taking an em and any other half of one, at most 16 characters in
+ * CJK text and 42 otherwise. Without an Edit, those 16 or 42.
  */
-export const withRows = (lines, language, maxChars) =>
-  lines.map(line => ({ ...line, language, rows: subtitleRows(line.text, maxChars ?? (isCjk(line.text, language) ? 16 : 42), line.phrases) }));
+function rowWidth(text, language, { output, subtitles } = {}) {
+  if (subtitles?.maxChars) return subtitles.maxChars;
+  const wide = isCjk(text, language) || HANGUL.test(text), most = wide ? 16 : 42;
+  if (!output) return most;
+  const width = output.width * 1080 / Math.min(output.width, output.height) * 9 / 10;
+  return Math.max(1, Math.min(most, Math.floor(width / ((subtitles?.fontSize ?? FONT_SIZE) * (wide ? 1 : 0.5)))));
+}
+
+/**
+ * Lines with their text broken at their Phrases into subtitle rows as wide as the Final `edit`
+ * describes allows (`rowWidth`), each with the Narration's `language` its cues punctuate by.
+ */
+export const withRows = (lines, language, edit) =>
+  lines.map(line => ({ ...line, language, rows: subtitleRows(line.text, rowWidth(line.text, language, edit), line.phrases) }));
 
 /**
  * Subtitle cues for placed Lines: each Line's `rows`, `maxRows` to a cue (a cue also ends after a

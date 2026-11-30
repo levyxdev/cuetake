@@ -1373,6 +1373,41 @@ test('Chinese Lines break at about 16 characters, one row to a cue unless maxRow
   expect(subtitleCues(lines, { maxRows: 2 })[0].rows).toHaveLength(2);
 });
 
+const english = 'Open the settings page from the dashboard menu and pick a dark theme for the editor.';
+const chinese = '先打开编辑器然后给标题选一个颜色再点击保存按钮就能看到效果';
+const rowsIn = (edit, text, language) => withRows([{ id: 'a', text, start: 0, duration: 9 }], language, edit)[0].rows;
+const portrait = subtitles => withDefaults({ output: { width: 2160, height: 3840 }, subtitles });
+
+test('a 16:9 Final at the built-in font size breaks Subtitle rows at 42 characters, or 16 in Chinese, as before', () => {
+  for (const edit of [withDefaults({}), withDefaults({ output: { width: 1920, height: 1080 }, subtitles: { fontSize: 56 } })]) {
+    expect(rowsIn(edit, english, 'en')).toEqual(['Open the settings page from the dashboard', 'menu and pick a dark theme for the editor.']);
+    expect(rowsIn(edit, chinese, 'zh-CN')).toEqual(['先打开编辑器然后给标题选一个颜', '色再点击保存按钮就能看到效果']);
+  }
+});
+
+test('Subtitle rows of a portrait Final hold what fits 90% of its width at the Subtitles font size', () => {
+  // 2160x3840 is 1080 x 1920 in 1080p units; 90% of 1080 is 972 px, 37 Latin characters at 52 px (half an em each).
+  expect(rowsIn(portrait({ fontSize: 52 }), english, 'en')).toEqual(['Open the settings page from', 'the dashboard menu and pick a', 'dark theme for the editor.']);
+  expect(rowsIn(portrait({ fontSize: 52 }), 'Open the settings page from the menu, then pick a theme.', 'en'))
+    .toEqual(['Open the settings page from the menu,', 'then pick a theme.']);
+  // CJK characters take a full em: 18 fit, capped at today's 16.
+  expect(rowsIn(portrait({ fontSize: 52 }), chinese, 'zh-CN')).toEqual(['先打开编辑器然后给标题选一个颜', '色再点击保存按钮就能看到效果']);
+  // A larger font fits fewer: 972 / 72 is 13 CJK characters, Hangul as well, and 27 Latin ones.
+  expect(rowsIn(portrait({ fontSize: 72 }), chinese, 'zh-CN')).toEqual(['先打开编辑器然后给标', '题选一个颜色再点击保', '存按钮就能看到效果']);
+  expect(rowsIn(portrait({ fontSize: 72 }), '설정 페이지를 열고 편집기의 어두운 테마를 고른 다음 저장을 누르세요', 'en'))
+    .toEqual(['설정 페이지를 열고', '편집기의 어두운 테마를', '고른 다음 저장을', '누르세요']);
+  expect(rowsIn(portrait({ fontSize: 72 }), english, 'en')).toEqual(['Open the settings page', 'from the dashboard menu', 'and pick a dark theme', 'for the editor.']);
+  // Subtitles drawn by other code are sized as the built-in's 56 px are: 34 characters.
+  expect(rowsIn(portrait({ draw: 'my-subtitles.js' }), 'Open the settings page from the menu, then pick a theme.', 'en'))
+    .toEqual(['Open the settings page from', 'the menu, then pick a theme.']);
+});
+
+test("the Edit's maxChars sets the Subtitle row width, whatever the Final's size", () => {
+  const rows = ['Open the settings', 'page from the', 'dashboard menu and', 'pick a dark theme', 'for the editor.'];
+  expect(rowsIn(portrait({ fontSize: 52, maxChars: 20 }), english, 'en')).toEqual(rows);
+  expect(rowsIn(withDefaults({ subtitles: { maxChars: 20 } }), english, 'en')).toEqual(rows);
+});
+
 test('a short cue stays at least a second, taking time from the next cue or the silence after', () => {
   const words = [...wordsOf('Open the editor from the dashboard menu', 0, 0.5), ...wordsOf('Then pick a color and press save', 0.5, 3)];
   const [first, second] = subtitleCues(withRows([{ id: 'a', text: sentences, start: 0, duration: 3, words }]));
