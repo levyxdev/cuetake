@@ -20,7 +20,8 @@ export const unitOf = ({ width, height }) => Math.min(width, height) / 1080;
 /**
  * Where the window, its chrome and the page sit on the stage, in stage pixels. `chrome` is the chrome
  * bar's height in CSS pixels; `scale` is stage px per CSS px. The window is as large as fits inside the
- * padding and centered in it, or at its top with the frame's `align: 'top'`.
+ * padding and centered in it, or at its top with the frame's `align: 'top'`. `zoomBox` is where the camera's
+ * view shows once it zooms: the whole Final, or with the camera's `inWindow` the window's box.
  */
 export function layout(edit, viewport, chrome = 0) {
   const { width, height } = outputSize(edit), short = Math.min(width, height);
@@ -32,6 +33,7 @@ export function layout(edit, viewport, chrome = 0) {
   return {
     width, height, scale, chrome: chrome * scale, radius: (edit.frame.radius ?? 0) * short / 1080,
     window, page: { x: window.x, y: window.y + chrome * scale, w, h: h - chrome * scale },
+    zoomBox: edit.camera?.inWindow ? window : { x: 0, y: 0, w: width, h: height },
   };
 }
 
@@ -49,17 +51,18 @@ export const onScreen = (p, view, stage) => [(p[0] - view.x) * view.zoom + stage
 
 /**
  * The camera for a viewport crop: the stage point at the Final's center and the zoom. Zoom 1 shows
- * the whole stage; zooming keeps the view inside the stage, so the Background shows beside the page near its edges.
+ * the whole stage. Zoomed, the view fills the stage's `zoomBox` and stays inside it: the whole stage,
+ * so the Background shows beside the page near its edges, or the window's box, so nothing outside the
+ * window comes into view. A view in the window's box is given as the full-Final view that draws the
+ * same there, which the compositor clips to the box.
  */
 export function cameraView(crop, stage, viewport) {
-  const zoom = viewport.width / crop.w;
-  const half = { x: stage.width / (2 * zoom), y: stage.height / (2 * zoom) };
+  const zoom = viewport.width / crop.w, box = stage.zoomBox;
+  const half = { x: box.w / (2 * zoom), y: box.h / (2 * zoom) };
   const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
-  return {
-    x: clamp(stage.page.x + (crop.x + crop.w / 2) * stage.scale, half.x, stage.width - half.x),
-    y: clamp(stage.page.y + (crop.y + crop.h / 2) * stage.scale, half.y, stage.height - half.y),
-    zoom,
-  };
+  const x = clamp(stage.page.x + (crop.x + crop.w / 2) * stage.scale, box.x + half.x, box.x + box.w - half.x);
+  const y = clamp(stage.page.y + (crop.y + crop.h / 2) * stage.scale, box.y + half.y, box.y + box.h - half.y);
+  return { x: x - (box.x + box.w / 2 - stage.width / 2) / zoom, y: y - (box.y + box.h / 2 - stage.height / 2) / zoom, zoom };
 }
 
 /**

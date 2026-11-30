@@ -10,7 +10,7 @@ import { fitZoom, cropAround, zoomSegments, cameraTrack } from '../src/camera.js
 import { cameraTargets, createEdit, DEFAULT_STYLE, withDefaults, addressBar, addressOf, merge } from '../src/edit.js';
 import { pointerAt, presses, sparksAt, heldSpans, pressScale, shapeAt, drawnShape, cursorTrack } from '../src/cursor.js';
 import { random, reachMs, reach, landing, pauseMs, typingDelays, scrollMs } from '../src/motion.js';
-import { atShortSide, layout, windowBox, cameraView, cueOnTop, brandHue, brandColor, previewSheet } from '../src/stage.js';
+import { atShortSide, layout, windowBox, cameraView, onScreen, cueOnTop, brandHue, brandColor, previewSheet } from '../src/stage.js';
 import { draw as drawSubtitles } from '../src/styles/subtitles.js';
 import { draw as drawKeycaps } from '../src/styles/keycaps.js';
 import { exposure, moments, cropAt, shutterOf } from '../src/shutter.js';
@@ -880,6 +880,17 @@ test('under the vertical Look the window starts 25% down the frame, across its w
   expect(tall.x + tall.w / 2).toBeCloseTo(1080, 6);
 });
 
+test('under the vertical Look the camera zooms up to 3 inside the window\'s box; under the default styling to 2 across the Final', async () => {
+  const { look } = await loadLook('vertical');
+  const vertical = withDefaults(look), button = { x: 600, y: 300, width: 80, height: 32 };
+  const stage = layout(vertical, look.viewport, 44);
+  expect(stage.zoomBox).toEqual(stage.window);
+  expect(fitZoom(button, look.viewport, vertical.camera)).toBe(3);
+  const plain = withDefaults({});
+  expect(layout(plain, pageViewport, 44).zoomBox).toEqual({ x: 0, y: 0, w: 3840, h: 2160 });
+  expect(fitZoom(button, pageViewport, plain.camera)).toBe(2);
+});
+
 test('a cue moves to the top when a target the camera frames while it shows lands under it, and not at the top', () => {
   const stage = layout(framed({ padding: 0.03 }), pageViewport);
   const wide = { x: 0, y: 0, w: 1440, h: 900 }, zoomedTop = { x: 0, y: 0, w: 720, h: 450 };
@@ -962,6 +973,37 @@ test('at zoom 1 the camera shows the whole stage; zoomed views stay inside it', 
   expect(corner.x).toBeCloseTo(stage.page.x + 360 * stage.scale, 6);
   expect(corner.y).toBeCloseTo(stage.page.y + 225 * stage.scale, 6);
   expect(corner.x - 3840 / 4).toBeGreaterThanOrEqual(0);
+});
+
+test('with camera.inWindow the camera zooms inside the window\'s box at zoom 1, never past its edges', () => {
+  // A 2160×3840 Final with the window across the width: 1920 wide, 1500 tall with its 100 px chrome, top at 600.
+  const edit = { output: { width: 2160, height: 3840 }, frame: { padding: [600 / 2160, 120 / 2160, 0.5, 120 / 2160], align: 'top' }, camera: { inWindow: true } };
+  const viewport = { width: 1280, height: 933.3333333333334 }, stage = layout(edit, viewport, 66.66666666666667);
+  expect(stage.window).toMatchObject({ x: 120, y: 600, w: 1920 }); expect(stage.window.h).toBeCloseTo(1500, 6);
+  const shown = (view, p) => onScreen(p, view, stage);
+  // At zoom 1 it is the whole stage, as without the switch.
+  expect(cameraView({ x: 0, y: 0, w: 1280, h: viewport.height }, stage, viewport)).toEqual({ x: 1080, y: 1920, zoom: 1 });
+  // At zoom 2 on the middle of the page, the point it centers shows at the window's center, not the Final's.
+  const middle = cameraView({ x: 320, y: viewport.height / 4 + 50, w: 640, h: viewport.height / 2 }, stage, viewport);
+  expect(middle.zoom).toBe(2);
+  const [cx, cy] = shown(middle, [120 + 640 * 1.5, 700 + (viewport.height / 2 + 50) * 1.5]);
+  expect(cx).toBeCloseTo(1080, 6); expect(cy).toBeCloseTo(1350, 6);
+  // Zoomed on the page's top left corner, its left edge stays on the box's and part of the chrome above it shows.
+  const corner = cameraView({ x: 0, y: 0, w: 640, h: viewport.height / 2 }, stage, viewport);
+  const [x, y] = shown(corner, [120, 700]);
+  expect(x).toBeCloseTo(120, 6); expect(y).toBeGreaterThan(600); expect(y).toBeLessThan(800);
+  // Wherever it zooms, the box's corners show points of the window: nothing outside it comes into view.
+  const seen = (view, [px, py]) => [(px - 1080) / view.zoom + view.x, (py - 1920) / view.zoom + view.y];
+  const far = cameraView({ x: 640, y: viewport.height / 2, w: 640, h: viewport.height / 2 }, stage, viewport);
+  for (const view of [middle, corner, far, cameraView({ x: 0, y: 0, w: 320, h: viewport.height / 4 }, stage, viewport)]) {
+    for (const p of [[120, 600], [2040, 600], [120, 2100], [2040, 2100]]) {
+      const [sx, sy] = seen(view, p);
+      expect(sx).toBeGreaterThanOrEqual(120 - 1e-6); expect(sx).toBeLessThanOrEqual(2040 + 1e-6);
+      expect(sy).toBeGreaterThanOrEqual(600 - 1e-6); expect(sy).toBeLessThanOrEqual(2100 + 1e-6);
+    }
+  }
+  const [fx, fy] = shown(far, [2040, 2100]);
+  expect(fx).toBeCloseTo(2040, 6); expect(fy).toBeCloseTo(2100, 6);
 });
 
 test('a frame exposes the last `shutter` of its time, and shows one sharp instant on the first frame, with no shutter, or across a cut', () => {

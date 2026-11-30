@@ -486,6 +486,35 @@ test('Render maps CSS camera targets onto the 2× Source and holds the last fram
   } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 60_000);
 
+test('Render with camera.inWindow zooms inside the window\'s box and leaves the Background around it', async () => {
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-in-window-'));
+  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  try {
+    const sourcePath = join(dir, 'source.webm'), outputPath = join(dir, 'final.mp4');
+    await fs.writeFile(sourcePath, await syntheticSource(browser, 0.6));
+    await fs.writeFile(join(dir, 'solid.glsl'), 'void main() { color = vec4(0.1, 0.3, 0.9, 1.0); }');
+    // A portrait Final with the 320×240 window across its width, 120 px from the top; a blue Background.
+    const zooming = { maxZoom: 2, padding: 0, lead: 0.1, response: 0.1, hold: 2, endWide: 0, follow: false, targets: [{ t: 0.2, box: { x: 240, y: 100, width: 20, height: 20 } }] };
+    const edit = bare({ output: { width: 320, height: 480 }, frame: { padding: [0.375, 0, 0.375, 0], align: 'top', background: [{ shader: 'solid.glsl' }] }, camera: { ...zooming, inWindow: true } });
+    await renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline: { viewport: { width: 320, height: 240 }, duration: 1.5 }, ...forRender(edit, dir) });
+    // Zoomed 2× on the red square, kept inside the box: it shows at 160–200 across, 220–260 down.
+    const [square, above, below] = await pixelsAt(browser, await extractFrame(outputPath, 0.5), [[180, 240], [160, 60], [160, 400]]);
+    expect(square[0]).toBeGreaterThan(180); expect(square[1]).toBeLessThan(60);
+    for (const background of [above, below]) { expect(background[2]).toBeGreaterThan(180); expect(background[0]).toBeLessThan(80); }
+
+    // The window's shadow stays around the box as at zoom 1, and a spotlight whose lit box reaches past the
+    // zoomed view dims the Background outside the box evenly, as at zoom 1.
+    const shadowed = { ...edit, frame: { ...edit.frame, effects: [{ shader: 'shadow', blur: 30, offset: 0, opacity: 0.8 }] },
+      masks: [{ effect: 'spotlight', box: { x: 200, y: 0, width: 40, height: 240 }, start: 0.6, ease: 0, feather: 0, dim: 0.5 }] };
+    await renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline: { viewport: { width: 320, height: 240 }, duration: 1.5 }, ...forRender(shadowed, dir) });
+    const [[wide], [zoomed]] = await Promise.all([0, 0.4].map(async t => pixelsAt(browser, await extractFrame(outputPath, t), [[160, 366]])));
+    expect(Math.abs(wide[2] - zoomed[2])).toBeLessThan(12);
+    const [overLit, away] = await pixelsAt(browser, await extractFrame(outputPath, 1), [[120, 60], [20, 60]]);
+    expect(away[2]).toBeLessThan(150);
+    expect(Math.abs(overLit[2] - away[2])).toBeLessThan(12);
+  } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 60_000);
+
 test('Render plays a fast-forward faster, with the Cursor in step with the page, and the rest as recorded', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-fast-'));
   const browser = await chromium.launch({ headless: true, channel: 'chromium' });

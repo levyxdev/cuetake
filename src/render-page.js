@@ -151,6 +151,17 @@ function spotlightPass(lights) {
     color: [...strongest.color, strongest.dim * strongest.opacity],
   };
 }
+// A layer drawn over a clear one, kept inside the rounded box the camera zooms inside (stage.zoomBox),
+// or with `uOutside` 1 kept outside it.
+const BOX_CLIP = `#version 300 es
+precision highp float;
+uniform sampler2D uImage; uniform vec2 uRes; uniform vec4 uBox; uniform float uRadius; uniform float uOutside; out vec4 color;
+${ROUNDED_BOX}
+void main() {
+  vec2 pixel = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
+  float inside = clamp(0.5 - roundedBox(pixel, uBox, uRadius), 0.0, 1.0);
+  color = texture(uImage, gl_FragCoord.xy / uRes) * mix(inside, 1.0 - inside, uOutside);
+}`;
 // Sprites (chrome, cursor, click effects) are premultiplied textures placed by a stage rectangle under the camera.
 const SPRITE_VERTEX = `#version 300 es
 in vec2 p;
@@ -259,7 +270,8 @@ function createCompositor(stage, brand) {
   gl.viewport(0, 0, width, height);
 
   const pageProgram = program(VERTEX, PAGE), spotlightProgram = program(VERTEX, SPOTLIGHT);
-  const blitProgram = program(VERTEX, BLIT);
+  const blitProgram = program(VERTEX, BLIT), clipProgram = program(VERTEX, BOX_CLIP);
+  gl.uniform4f(clipProgram.uniform('uBox'), stage.zoomBox.x, stage.zoomBox.y, stage.zoomBox.w, stage.zoomBox.h); gl.uniform1f(clipProgram.uniform('uRadius'), stage.radius);
   const spriteProgram = program(SPRITE_VERTEX, SPRITE_FRAGMENT), spriteRect = spriteProgram.uniform('uRect'), spriteAlpha = spriteProgram.uniform('uAlpha');
 
   /** An agent shader with its parameters declared and set, and its `files` bound from texture unit 2. */
@@ -302,6 +314,19 @@ function createCompositor(stage, brand) {
   const restWindow = [stage.window.x, stage.window.y, stage.window.w, stage.window.h];
   const blit = (image, alpha = 1) => { gl.useProgram(blitProgram.p); gl.uniform1f(blitProgram.uniform('uAlpha'), alpha); bind(0, image); gl.bindVertexArray(fullScreen); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); };
   const drawInto = (buffer, image) => { gl.bindFramebuffer(gl.FRAMEBUFFER, buffer); if (buffer) gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, image, 0); };
+  // A frame draws into the canvas, or into `clipLayer` while what it draws is kept to one side of the camera's box (clipped).
+  const clipBuffer = gl.createFramebuffer();
+  let clipLayer = null, clipping = false;
+  const drawIntoFrame = () => clipping ? drawInto(clipBuffer, clipLayer) : drawInto(null);
+  /** Runs `draw` over a clear layer, then lays that over the frame inside the rounded box the camera zooms inside, or outside it. */
+  const clipped = (draw, outside = false) => {
+    clipLayer ??= target(); clipping = true; drawIntoFrame();
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    draw();
+    clipping = false; drawIntoFrame();
+    gl.useProgram(clipProgram.p); gl.uniform1f(clipProgram.uniform('uOutside'), outside ? 1 : 0);
+    bind(0, clipLayer); gl.bindVertexArray(fullScreen); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  };
 
   // Motion blur averages moments in a half-float buffer, so many faint moments add up without banding.
   // Without float render targets the Final shows one sharp moment per frame. The buffers are made on
@@ -325,7 +350,7 @@ function createCompositor(stage, brand) {
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); drawMoment(i);
       drawInto(sumBuffer, sum); gl.blendFunc(gl.ONE, gl.ONE); blit(layer, 1 / count);
     }
-    drawInto(null); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); blit(sum);
+    drawIntoFrame(); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); blit(sum);
     gl.disable(gl.SCISSOR_TEST);
   };
   return {
@@ -407,11 +432,18 @@ function createCompositor(stage, brand) {
       const place = (t, rect, opacity = 1) => { gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform4f(spriteRect, ...rect); gl.uniform1f(spriteAlpha, opacity); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); };
       const sprites = ({ x, y, zoom }) => { gl.useProgram(spriteProgram.p); gl.uniform3f(spriteProgram.camera, x, y, zoom); gl.bindVertexArray(unitQuad); };
       const spotlight = spotlightPass(windows.flatMap(w => (w.spotlights ?? []).map(light => ({ ...light, opacity: light.opacity * w.opacity }))));
-      averaged(views.length, i => {
-        const view = views[i], { x, y, zoom } = view;
+      // When the camera zooms inside the window's box, what it shows is kept to the box at every zoom, so
+      // nothing is cut off only once it zooms. The effects of a window that fills the box, the page's or an
+      // App window's, stay around the box as at zoom 1; a smaller window's move with it, inside the box.
+      const inBox = stage.zoomBox === stage.window;
+      const fills = ({ window: { x, y, w, h } }, box = stage.zoomBox) => Math.max(Math.abs(x - box.x), Math.abs(y - box.y), Math.abs(x + w - box.x - box.w), Math.abs(y + h - box.y - box.h)) < 1;
+      const effectsAtRest = w => inBox && fills(w);
+      for (const w of windows) if (w.effects && effectsAtRest(w)) for (const p of effects) run(p, background, w.page, restWindow, w.radius, 1, w.opacity);
+      const drawWindows = view => {
+        const { x, y, zoom } = view;
         for (const w of windows) {
           const shown = [(w.window.x - x) * zoom + width / 2, (w.window.y - y) * zoom + height / 2, w.window.w * zoom, w.window.h * zoom];
-          if (w.effects) for (const p of effects) run(p, background, w.page, shown, w.radius * zoom, zoom, w.opacity);
+          if (w.effects && !effectsAtRest(w)) for (const p of effects) run(p, background, w.page, shown, w.radius * zoom, zoom, w.opacity);
           gl.useProgram(pageProgram.p); gl.uniform3f(pageProgram.camera, x, y, zoom);
           gl.uniform4f(pageProgram.uniform('uPage'), w.pageRect.x, w.pageRect.y, w.pageRect.w, w.pageRect.h);
           gl.uniform4f(pageProgram.uniform('uWindow'), w.window.x, w.window.y, w.window.w, w.window.h);
@@ -423,16 +455,28 @@ function createCompositor(stage, brand) {
           bind(0, w.page); gl.bindVertexArray(fullScreen); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
           if (w.chrome) { sprites(view); place(w.chrome.texture, w.chrome.rect, w.opacity); }
         }
+      };
+      const drawSpotlight = ({ x, y, zoom }) => {
+        gl.useProgram(spotlightProgram.p); gl.uniform3f(spotlightProgram.camera, x, y, zoom);
+        gl.uniform1i(spotlightProgram.uniform('uCount'), spotlight.count); gl.uniform4fv(spotlightProgram.uniform('uRects'), spotlight.rects);
+        gl.uniform4fv(spotlightProgram.uniform('uStyles'), spotlight.styles); gl.uniform4f(spotlightProgram.uniform('uColor'), ...spotlight.color);
+        gl.bindVertexArray(fullScreen); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      };
+      const drawOverlay = view => { sprites(view); overlay(place); };
+      const drawCursors = () => { if (cursors.length) averaged(cursors.length, i => { sprites(cursors[i].view); place(cursors[i].texture, cursors[i].rect, cursors[i].opacity); }, cursorArea); };
+      if (inBox) {
+        // The spotlight dims the Background around the box too: under the camera inside it, as at zoom 1 outside.
+        clipped(() => averaged(views.length, i => drawWindows(views[i])));
         if (spotlight) {
-          gl.useProgram(spotlightProgram.p); gl.uniform3f(spotlightProgram.camera, x, y, zoom);
-          gl.uniform1i(spotlightProgram.uniform('uCount'), spotlight.count); gl.uniform4fv(spotlightProgram.uniform('uRects'), spotlight.rects);
-          gl.uniform4fv(spotlightProgram.uniform('uStyles'), spotlight.styles); gl.uniform4f(spotlightProgram.uniform('uColor'), ...spotlight.color);
-          gl.bindVertexArray(fullScreen); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+          clipped(() => averaged(views.length, i => drawSpotlight(views[i])));
+          clipped(() => drawSpotlight({ x: width / 2, y: height / 2, zoom: 1 }), true);
         }
-        sprites(view);
-        overlay(place);
-      });
-      if (cursors.length) averaged(cursors.length, i => { sprites(cursors[i].view); place(cursors[i].texture, cursors[i].rect, cursors[i].opacity); }, cursorArea);
+        clipped(() => { averaged(views.length, i => drawOverlay(views[i])); drawCursors(); });
+      } else {
+        // One pass per moment, so motion blur averages the windows, the spotlight and the overlay together.
+        averaged(views.length, i => { drawWindows(views[i]); if (spotlight) drawSpotlight(views[i]); drawOverlay(views[i]); });
+        drawCursors();
+      }
       if (screen) { sprites({ x: width / 2, y: height / 2, zoom: 1 }); screen(place); }
       if (effects.length) checkGpu('A window effect');
     },

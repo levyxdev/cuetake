@@ -29,7 +29,8 @@ export const DEFAULT_STYLE = {
   // See camera.js. Each target is framed with `padding` CSS px around it, zooming at most `maxZoom`;
   // fits below `minZoom` stay wide. The camera arrives `lead` before an action, holds `hold` after the
   // last one in a segment, settles in about `response`, and returns wide `endWide` before the end.
-  camera: { maxZoom: 2, minZoom: 1.2, padding: 48, lead: 0.6, hold: 1.5, chainGap: 2, response: 0.6, follow: true, endWide: 1.5 },
+  // With `inWindow` the camera zooms inside the window's box at zoom 1 instead of across the Final (stage.js).
+  camera: { maxZoom: 2, minZoom: 1.2, padding: 48, lead: 0.6, hold: 1.5, chainGap: 2, response: 0.6, follow: true, endWide: 1.5, inWindow: false },
   // Shortcuts show as keycaps over the Final, outside the camera, for `duration` seconds after each
   // press; presses of the same keys meanwhile count up. A key pressed without Control, Alt, Shift or
   // Meta shows only with `singleKeys`. `false` shows none.

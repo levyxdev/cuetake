@@ -46,6 +46,13 @@ The camera works like Screen Studio's auto zoom. It follows the clicks, typing a
 
 Each target is framed with `padding` CSS px around its box, zooming at most `maxZoom` (2); boxes too large to reach `minZoom` (1.2) stay wide. Set `zoom` on a target in `edit.json` to fix it; its segment then zooms no further. `d.focus(box, seconds?)` adds a deliberate target and, like a manual zoom in Screen Studio, replaces only the automatic targets within its own span, from `lead` before it to `hold` after; the rest of the Take keeps following actions. Pass `focus: false` to an action to keep the camera wide for it; a bare number still works as the action's timing. Focus boxes always use CSS pixels, even when the Source is captured at 2× scale; in a Take of an App they are Desktop points, read from `cuetake tree`.
 
+Zoomed, the page fills the Final by default, and what is drawn outside the camera, such as Subtitles, lies over it. With `inWindow: true` the camera zooms inside the box the window, chrome included, has at zoom 1 instead: the page grows inside that box and never past its rounded edges, and the Background, the window's shadow, the Title, Subtitles and keycaps stay as they are at zoom 1. The `vertical` Look sets it, with `maxZoom` 3, since a phone shows the page at about a third of its CSS size.
+
+In a vertical Final, plan for the deeper zoom:
+
+- Give every reveal its own `d.focus`, a menu or dropdown as much as a toast. At zoom 3 the view is about 430 CSS px wide, so a menu that opens beside the button clicked is cut unless the camera frames the menu itself; focused, it zooms only as far as the whole menu fits.
+- A paragraph as wide as the page cannot be both whole and readable on a phone. Focus a line or two of it, or say it in the Narration rather than asking the viewer to read it.
+
 Trust the automatic camera, and step in only for these:
 
 - **A reveal away from the action.** A toast in a corner, a chart beside the form, a row added to a list: the camera follows the click, not its result. When the reveal shows, `d.focus(await reveal.boundingBox())`. `hover` adds no target either, so focus on the tooltip or menu it reveals.
