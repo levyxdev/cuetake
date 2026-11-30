@@ -5,24 +5,31 @@ import CoreImage
 import ScreenCaptureKit
 
 /**
- * What `record` reads first: the Apps, the Desktop's size in points, the frame rate, where the Source and
- * poster go, and whether the user agreed to record an App they already run as it is (`useRunning`).
+ * What `record` reads first: the Apps, the frame rate, where the Source and poster go, and whether the
+ * user agreed to record an App they already run as it is (`useRunning`).
  */
 struct Request: Decodable {
   struct App: Decodable { let path: String; let args: [String]? }
-  struct Size: Decodable { let width: Double; let height: Double }
   let apps: [App]
   let useRunning: Bool?
-  let desktop: Size
   let fps: Int
   let source: String
   let poster: String
 }
 
+/** What `record` reads once the Apps run: where the Desktop lies in the usable area, in points from its top-left corner. */
+struct Placement: Decodable {
+  struct Rect: Decodable { let x: Double; let y: Double; let width: Double; let height: Double }
+  let desktop: Rect
+}
+
 /**
- * `cuetake-capture record`: starts the Apps and lays out their Desktop, then records it between `start`
- * and `stop`, each a JSON line on stdin. Replies, one JSON line each:
- *   {"ready": {...}}    the first App's first window fills the Desktop; nothing records yet
+ * `cuetake-capture record`: starts the Apps, then lays out their Desktop where the Node CLI places it,
+ * then records it between `start` and `stop`, each a JSON line on stdin. Replies, one JSON line each:
+ *   {"launched": {...}} the Apps run and the first App's first window was made to fill the usable area,
+ *                       the screen less the menu bar and the Dock; the CLI answers {"desktop": {x, y,
+ *                       width, height}} in points of that area (Placement), or closes stdin to give up
+ *   {"ready": {...}}    the first App's first window fills the Desktop as far as it can; nothing records yet
  *   {"started": {...}}  the first frame is written; `epochMs` is its wall-clock time
  *   {"stopped": {...}}  the Source is complete; `frames`, `windows` and what the Observer saw are the sidecar
  *   {"error": {...}}    then the helper exits
@@ -45,6 +52,11 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
   private var users: Set<Int> = []
   private var putBack: [(AXUIElement, CGRect)] = []
   private var desktop = CGRect.zero
+  /** The sharpest display's usable area, in global points, its name, and the first App's first window, once launched. */
+  private var usable = CGRect.zero
+  private var displayName = ""
+  private var first: AXUIElement?
+  private var bundles: [Bundle?] = []
   private var scale = 2.0
   private var stream: SCStream?
   private var writer: AVAssetWriter?
@@ -82,7 +94,11 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     guard CGPreflightListenEventAccess() else { fail("input-monitoring", "The app CueTake runs in has no Input Monitoring grant, which tells the Director's input from a person's; run cuetake doctor, which names it") }
     var ready = false
     do {
-      emit(["ready": try await launch()])
+      emit(["launched": try await launch()])
+      guard let line = await lines.next(), let placement = try? JSONDecoder().decode(Placement.self, from: Data(line.utf8)) else {
+        throw Refusal("desktop", "No Desktop was placed after the Apps started")
+      }
+      emit(["ready": try await lay(placement.desktop)])
       ready = true
       while let line = await lines.next() {
         guard let message = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] else { continue }
@@ -106,15 +122,16 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
   // MARK: Launch
 
   /**
-   * Starts the Apps, waits for each one's first standard window, and fills the Desktop with the first
-   * App's; the others stay where they put theirs. The first App ends in front. An App the user already
-   * runs stops the Take unless they agreed to record it as it is (`useRunning`): then it is used as it
-   * runs, never quit, and its windows are put back when the Take ends.
+   * Starts the Apps, waits for each one's first standard window, and tries to make the first App's fill
+   * the usable area of the sharpest display; the others stay where they put theirs. Returns that area's
+   * size and the window's frame in it, from which the CLI places the Desktop (`desktopFor`). An App the
+   * user already runs stops the Take unless they agreed to record it as it is (`useRunning`): then it is
+   * used as it runs, never quit, and its windows are put back when the Take ends.
    */
   @MainActor private func launch() async throws -> [String: Any] {
     guard !request.apps.isEmpty else { throw Refusal("app", "The request names no App") }
     let urls = try request.apps.map { try appURL($0.path) }
-    let bundles = urls.map { Bundle(url: $0) }
+    bundles = urls.map { Bundle(url: $0) }
     names = zip(urls, bundles).map { url, bundle in (bundle?.object(forInfoDictionaryKey: "CFBundleName") as? String) ?? url.deletingPathExtension().lastPathComponent }
     let ids = zip(urls, bundles).map { url, bundle in bundle?.bundleIdentifier ?? url.standardizedFileURL.path }
     if let twice = ids.enumerated().first(where: { ids.firstIndex(of: $0.element) != $0.offset }) {
@@ -129,12 +146,10 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     }
     let screen = NSScreen.screens.enumerated().max { $0.element.backingScaleFactor < $1.element.backingScaleFactor || ($0.element.backingScaleFactor == $1.element.backingScaleFactor && $0.offset > $1.offset) }!.element
     scale = Double(screen.backingScaleFactor)
+    displayName = screen.localizedName
+    // The usable area in global points, whole ones: AppKit's frames count from the primary display's bottom-left.
     let primaryHeight = NSScreen.screens[0].frame.height, visible = screen.visibleFrame
-    let size = CGSize(width: request.desktop.width, height: request.desktop.height)
-    guard size.width <= visible.width, size.height <= visible.height else {
-      throw Refusal("desktop", "The Desktop, \(Int(size.width))×\(Int(size.height)) points, does not fit on \(screen.localizedName) (\(Int(visible.width))×\(Int(visible.height)) points free); use a smaller viewport")
-    }
-    desktop = CGRect(x: (visible.minX + (visible.width - size.width) / 2).rounded(), y: (primaryHeight - visible.maxY + (visible.height - size.height) / 2).rounded(), width: size.width, height: size.height)
+    usable = CGRect(x: visible.minX.rounded(.up), y: (primaryHeight - visible.maxY).rounded(.up), width: visible.width.rounded(.down), height: visible.height.rounded(.down))
 
     var first: AXUIElement?
     for (i, url) in urls.enumerated() {
@@ -154,7 +169,22 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
       if i == 0 { first = window }
       if theirs[i] != nil { putBack += AX.windows(AXUIElementCreateApplication(app.processIdentifier)).compactMap { w in AX.frame(w).map { (w, $0) } } }
     }
-    AX.setFrame(first!, desktop)
+    self.first = first
+    AX.setFrame(first!, usable)
+    // A window that cannot grow as asked keeps its size; let it settle before reading where it ended.
+    try await Task.sleep(nanoseconds: 500_000_000)
+    let frame = AX.frame(first!) ?? usable
+    return ["display": displayName, "usable": ["width": usable.width, "height": usable.height], "window": rect(frame.offsetBy(dx: -usable.minX, dy: -usable.minY))]
+  }
+
+  /**
+   * Lays out the Desktop at `placed`, in points of the usable area: the first App's first window fills
+   * it as far as it can, the first App ends in front, and the Observer and Controller work in its points.
+   */
+  @MainActor private func lay(_ placed: Placement.Rect) async throws -> [String: Any] {
+    desktop = CGRect(x: usable.minX + placed.x, y: usable.minY + placed.y, width: placed.width, height: placed.height)
+    guard usable.contains(desktop), desktop.width >= 1, desktop.height >= 1 else { throw Refusal("desktop", "The Desktop placed at \(Int(placed.x)), \(Int(placed.y)), \(Int(placed.width))×\(Int(placed.height)) points lies outside the usable area of \(displayName)") }
+    if AX.frame(first!) != desktop { AX.setFrame(first!, desktop) }
     for app in running { AX.exposeContent(AXUIElementCreateApplication(app.processIdentifier)) }
     running[0].activate()
     let observer = Observer(pids: running.map(\.processIdentifier), desktop: desktop, fps: request.fps)
@@ -163,7 +193,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     try await Task.sleep(nanoseconds: 500_000_000)
     let frame = AX.frame(first!) ?? desktop
     let apps = running.enumerated().map { i, app -> [String: Any] in ["name": names[i], "bundle": bundles[i]?.bundleIdentifier ?? "", "pid": Int(app.processIdentifier), "running": users.contains(i)] }
-    return ["apps": apps, "scale": scale, "display": screen.localizedName, "desktop": rect(desktop), "window": rect(frame.offsetBy(dx: -desktop.minX, dy: -desktop.minY))]
+    return ["apps": apps, "scale": scale, "display": displayName, "desktop": rect(desktop), "window": rect(frame.offsetBy(dx: -desktop.minX, dy: -desktop.minY))]
   }
 
   /** The App's first standard window, waited for: an App may show a dialog first, which the Take must not frame. */

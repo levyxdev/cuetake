@@ -28,18 +28,20 @@ const SCHEMA_VERSION = 5;
 /**
  * Scenario config: capture settings, validated, plus styling that seeds each Take's Edit, which is not
  * (ADR 0005). A Scenario opens a start page (`url`) or starts Apps (`app`: one App, a `.app` path or
- * bundle id with its arguments, or a list of them sharing one Desktop), never both (ADR 0009); for Apps,
- * `viewport` is the Desktop's size in points.
+ * bundle id with its arguments, or a list of them sharing one Desktop), never both (ADR 0009). A page
+ * without a `viewport` is captured at 1440×900; for Apps, `viewport` sets the Desktop's size in points,
+ * and without one Capture decides it from the screen (`desktopFor`, ADR 0013).
  */
 const appSchema = z.object({ path: z.string().min(1), args: z.array(z.string()).default([]) }).strict();
 export const scenarioSchema = z.object({
   name: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
   url: z.string().url().refine(s => /^https?:/.test(s), 'Capture requires HTTP(S)').optional(),
   app: z.union([appSchema, z.array(appSchema).min(1)]).optional(),
-  viewport: z.object({ width: evenSize, height: evenSize }).default({ width: 1440, height: 900 }),
+  viewport: z.object({ width: evenSize, height: evenSize }).optional(),
   capture: z.object({ fps: z.union([z.literal(30), z.literal(60)]).default(60), resolutionScale: z.union([z.literal(1), z.literal(2)]).default(2) }).default({}),
   director: z.object({ speed: z.number().positive().default(1), seed: z.number().int().default(1) }).strict().default({}),
-}).passthrough().refine(config => !config.url !== !config.app, { message: 'A Scenario names exactly one of url or app', path: ['url'] });
+}).passthrough().refine(config => !config.url !== !config.app, { message: 'A Scenario names exactly one of url or app', path: ['url'] })
+  .transform(config => config.url && !config.viewport ? { ...config, viewport: { width: 1440, height: 900 } } : config);
 /**
  * A Narration file: Lines in one language, each with its text, its audio (relative to the file) and
  * optionally word timings from the speech tool, the Phrases its Subtitle rows break between, and a
@@ -217,7 +219,9 @@ async function capturePage(scenario, config, dir, { authState, headed, voiced })
 
 /**
  * Captures a Desktop of the Apps (ADR 0009) through the helper: source-0.mp4, capture.json and
- * poster.png in `dir`. The Desktop records at its display's scale, which `config.capture` then holds.
+ * poster.png in `dir`. The Desktop records at its display's scale, which `config.capture` then holds,
+ * and at the size Capture decided (ADR 0013), which the Timeline holds as its viewport; the config keeps
+ * the Scenario's own, if any.
  * `prepare(page, { app })` gets the first App's first window, and every App by `app(name)`, before
  * Capture starts, to wait for what the demo needs and arrange the windows with `setFrame`.
  * Returns the Timeline, the Director's notes, the evidence, and the Apps the helper could not quit.
@@ -225,9 +229,10 @@ async function capturePage(scenario, config, dir, { authState, headed, voiced })
 async function captureApp(scenario, config, dir, { voiced, useRunning }) {
   const { fps } = config.capture, given = appsOf(config);
   process.stderr.write(`CueTake ${useRunning ? 'records' : 'starts'} ${given.map(app => app.path).join(', ')}${useRunning ? ', as the user runs it where it is running' : ` and records ${given.length > 1 ? 'them' : 'it'}`}. Leave the Mac alone until the Take ends: the Scenario moves the real pointer and acts on the real ${given.length > 1 ? 'Apps' : 'App'} and their data.\n`);
-  const desktop = await startDesktop({ apps: given, desktop: config.viewport, fps, source: join(dir, 'source-0.mp4'), poster: join(dir, 'poster.png'), useRunning });
+  const desktop = await startDesktop({ apps: given, viewport: config.viewport, fps, source: join(dir, 'source-0.mp4'), poster: join(dir, 'poster.png'), useRunning });
   try {
     config.capture.resolutionScale = desktop.ready.scale;
+    const viewport = { width: desktop.ready.desktop.width, height: desktop.ready.desktop.height };
     const apps = given.map((app, i) => ({ ...app, name: desktop.ready.apps[i].name, bundle: desktop.ready.apps[i].bundle }));
     if (scenario.prepare) {
       const arranged = appLocators(desktop, apps, { arrange: true });
@@ -246,7 +251,7 @@ async function captureApp(scenario, config, dir, { voiced, useRunning }) {
       tab: 0, settings: { width, height, frameRate: fps }, duration: stopped.duration, dropped: stopped.dropped, otherInput: stopped.otherInput ?? [],
       frames: stopped.frames.map(([t, scale]) => ({ timeMs: Math.round(t * 1e6) / 1000, scale })),
     }] });
-    const timeline = desktopTimelineOf({ apps, viewport: config.viewport, scale: desktop.ready.scale }, stopped, notes);
+    const timeline = desktopTimelineOf({ apps, viewport, scale: desktop.ready.scale }, stopped, notes);
     return { timeline, notes, evidence, unquit: stopped.unquit ?? [], running: desktop.ready.apps.filter(app => app.running).map(app => app.name) };
   } finally { desktop.kill(); }
 }
