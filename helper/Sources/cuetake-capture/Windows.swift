@@ -53,24 +53,35 @@ final class WindowTracker {
   }
 
   /** The Apps' on-screen windows, back to front. */
-  func windows() -> [Seen] {
+  func windows() -> [Seen] { onScreen().ours }
+
+  /** The Apps' on-screen windows, back to front, and the ids of other apps' on-screen windows over the Desktop. */
+  private func onScreen() -> (ours: [Seen], others: Set<UInt32>) {
     let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
-    return list.compactMap { info -> Seen? in
-      guard let pid = info[kCGWindowOwnerPID as String] as? Int32, let app = apps[pid], (info[kCGWindowAlpha as String] as? Double ?? 1) > 0,
-            let b = info[kCGWindowBounds as String] as? [String: CGFloat], let id = info[kCGWindowNumber as String] as? UInt32 else { return nil }
+    var ours: [Seen] = [], others: Set<UInt32> = []
+    for info in list {
+      guard let b = info[kCGWindowBounds as String] as? [String: CGFloat], let id = info[kCGWindowNumber as String] as? UInt32 else { continue }
       let bounds = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
-      return bounds.width > 0 && bounds.height > 0 ? Seen(id: id, app: app, layer: info[kCGWindowLayer as String] as? Int ?? 0, bounds: bounds) : nil
-    }.reversed()
+      guard bounds.width > 0, bounds.height > 0, (info[kCGWindowAlpha as String] as? Double ?? 1) > 0 else { continue }
+      if let pid = info[kCGWindowOwnerPID as String] as? Int32, let app = apps[pid] {
+        ours.append(Seen(id: id, app: app, layer: info[kCGWindowLayer as String] as? Int ?? 0, bounds: bounds))
+      } else if bounds.intersects(desktop) { others.insert(id) }
+    }
+    return (ours.reversed(), others)
   }
 
-  /** Notes the windows a frame shows at `t` seconds; `pixels` is that frame, BGRA, `scale` pixels per point. */
-  func sample(t: Double, pixels: CVPixelBuffer, scale: Double) {
+  /**
+   * Notes the windows a frame shows at `t` seconds; `pixels` is that frame, BGRA, `scale` pixels per point.
+   * Returns the ids of other apps' windows over the Desktop, which the Recorder keeps out of the capture.
+   */
+  @discardableResult func sample(t: Double, pixels: CVPixelBuffer, scale: Double) -> Set<UInt32> {
     CVPixelBufferLockBaseAddress(pixels, .readOnly)
     defer { CVPixelBufferUnlockBaseAddress(pixels, .readOnly) }
     let image = Alpha(pixels, desktop: desktop, scale: scale)
+    let (ours, others) = onScreen()
     // A window seen before stays listed once it lies wholly off the Desktop, where its pixels cannot be
     // read, so a first window that leaves is still noted, and warned about.
-    let shown = windows().filter { image.showsAnything(in: $0.bounds) || (everShown.contains($0.id) && !$0.bounds.intersects(desktop)) }
+    let shown = ours.filter { image.showsAnything(in: $0.bounds) || (everShown.contains($0.id) && !$0.bounds.intersects(desktop)) }
     everShown.formUnion(shown.map(\.id))
     if states.last?.seen != shown { states.append((t, shown)) }
     for window in shown {
@@ -83,6 +94,7 @@ final class WindowTracker {
       // A window fading in has no opaque corner yet; one that never has any is drawn square.
       if let found = image.cornerRadius(of: frame) ?? (tries > 120 ? 0 : nil) { lock.lock(); radius[sized] = found; lock.unlock() }
     }
+    return others
   }
 
   private func measureVisibleFrame(_ sized: WindowAtSize, _ window: Seen) {
