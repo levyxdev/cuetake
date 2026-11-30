@@ -59,6 +59,10 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
   private var startedAt: CheckedContinuation<Double, Never>?
   private var failure: String?
   private var stopping = false
+  /** Other apps' windows the capture leaves out, and whether a newer list is being fetched or wanted. */
+  private var excluded: Set<UInt32> = []
+  private var refreshing = false, refreshAgain = false
+  private var display: SCDisplay?
   private var controller: Controller?
   private var observer: Observer?
 
@@ -192,13 +196,9 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
   /** Starts recording; returns the wall-clock time of the first frame, in ms since the epoch. */
   @MainActor private func start() async throws -> Double {
     guard !running.isEmpty else { throw Refusal("capture", "No App of the Take is running; record again") }
-    let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-    // Every App of the Take, so their windows show in their real order on the one Source, and no other app's does.
-    var shared: [SCRunningApplication] = []
-    for (i, app) in running.enumerated() {
-      guard let listed = content.applications.first(where: { $0.processID == app.processIdentifier }) else { throw Refusal("capture", "ScreenCaptureKit does not list \(names[i]), which may have quit or hidden its windows; record again") }
-      shared.append(listed)
-    }
+    if let gone = running.firstIndex(where: \.isTerminated) { throw Refusal("capture", "\(names[gone]) quit before Capture started; record again") }
+    // Every window, off screen too, so one that comes on screen later is already left out.
+    let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
     guard let display = content.displays.first(where: { $0.frame.intersects(desktop) && $0.frame.contains(CGPoint(x: desktop.midX, y: desktop.midY)) }) else { throw Refusal("capture", "No display holds the Desktop, as when a display was disconnected; record again") }
     let config = SCStreamConfiguration()
     config.sourceRect = desktop.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY)
@@ -234,7 +234,13 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     self.input = input
     tracker = WindowTracker(pids: running.map(\.processIdentifier), desktop: desktop)
 
-    let filter = SCContentFilter(display: display, including: shared, exceptingWindows: [])
+    // The display less every other app's window, so the Take's windows show in their real order on the one
+    // Source, and no other app's does. Not a filter that includes the Apps: macOS then counts each of their
+    // windows as shared and draws its sharing capsule where the traffic lights are, on the screen and in the Source.
+    let others = otherWindows(content)
+    frames.sync { excluded = Set(others.map(\.windowID)) }
+    self.display = display
+    let filter = SCContentFilter(display: display, excludingWindows: others)
     let stream = SCStream(filter: filter, configuration: config, delegate: self)
     try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: frames)
     self.stream = stream
@@ -261,11 +267,46 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
       startedAt?.resume(returning: (Date().timeIntervalSince1970 - ago) * 1000)
       startedAt = nil
     }
-    guard input.isReadyForMoreMediaData, input.append(sample) else { dropped += 1; return }
     let t = CMTimeGetSeconds(CMTimeSubtract(time, firstTime!)), frameScale = (info[.scaleFactor] as? Double) ?? scale
+    if let others = tracker?.sample(t: t, pixels: pixels, scale: frameScale), !others.isSubset(of: excluded) {
+      excluded.formUnion(others)
+      refreshFilter()
+    }
+    // Until the stream leaves out another app's new window, about half a second, the Source holds its last frame.
+    if refreshing { return }
+    guard input.isReadyForMoreMediaData, input.append(sample) else { dropped += 1; return }
     times.append([(t * 1_000_000).rounded() / 1_000_000, frameScale])
     latest = pixels
-    tracker?.sample(t: t, pixels: pixels, scale: frameScale)
+  }
+
+  /** The windows of every app outside the Take, and windows of no app. */
+  private func otherWindows(_ content: SCShareableContent) -> [SCWindow] {
+    let pids = Set(running.map(\.processIdentifier))
+    return content.windows.filter { window in window.owningApplication.map { !pids.contains($0.processID) } ?? true }
+  }
+
+  /**
+   * Leaves out the windows another app opened over the Desktop since Capture started, such as an alert;
+   * until the stream takes the new filter, no frame is written. On the frames queue.
+   */
+  private func refreshFilter() {
+    guard !refreshing else { refreshAgain = true; return }
+    refreshing = true
+    Task { @MainActor [self] in
+      while true {
+        if let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false), let display, let stream {
+          let others = otherWindows(content)
+          try? await stream.updateContentFilter(SCContentFilter(display: display, excludingWindows: others))
+          frames.sync { excluded.formUnion(others.map(\.windowID)) }
+        }
+        guard frames.sync(execute: { () -> Bool in
+          let again = refreshAgain && !stopping
+          refreshAgain = false
+          if !again { refreshing = false }
+          return again
+        }) else { return }
+      }
+    }
   }
 
   func stream(_ stream: SCStream, didStopWithError error: Error) {
