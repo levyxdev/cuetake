@@ -29,8 +29,9 @@ const SCHEMA_VERSION = 5;
  * Scenario config: capture settings, validated, plus styling that seeds each Take's Edit, which is not
  * (ADR 0005). A Scenario opens a start page (`url`) or starts Apps (`app`: one App, a `.app` path or
  * bundle id with its arguments, or a list of them sharing one Desktop), never both (ADR 0009). A page
- * without a `viewport` is captured at 1440×900; for Apps, `viewport` sets the Desktop's size in points,
- * and without one Capture decides it from the screen (`desktopFor`, ADR 0013).
+ * without a `viewport` is captured at 1440×900; for Apps, the Scenario's `viewport` sets the Desktop's
+ * size in points, and otherwise Capture decides it from the screen (`desktopFor`, ADR 0013): a Look's
+ * viewport, shrunk to fit with its proportions, or the usable area.
  */
 const appSchema = z.object({ path: z.string().min(1), args: z.array(z.string()).default([]) }).strict();
 export const scenarioSchema = z.object({
@@ -221,15 +222,15 @@ async function capturePage(scenario, config, dir, { authState, headed, voiced })
  * Captures a Desktop of the Apps (ADR 0009) through the helper: source-0.mp4, capture.json and
  * poster.png in `dir`. The Desktop records at its display's scale, which `config.capture` then holds,
  * and at the size Capture decided (ADR 0013), which the Timeline holds as its viewport; the config keeps
- * the Scenario's own, if any.
+ * the viewport asked for, if any: the Scenario's own, or with `fit` the Look's, which the Desktop fits.
  * `prepare(page, { app })` gets the first App's first window, and every App by `app(name)`, before
  * Capture starts, to wait for what the demo needs and arrange the windows with `setFrame`.
  * Returns the Timeline, the Director's notes, the evidence, and the Apps the helper could not quit.
  */
-async function captureApp(scenario, config, dir, { voiced, useRunning }) {
+async function captureApp(scenario, config, dir, { voiced, useRunning, fit }) {
   const { fps } = config.capture, given = appsOf(config);
   process.stderr.write(`CueTake ${useRunning ? 'records' : 'starts'} ${given.map(app => app.path).join(', ')}${useRunning ? ', as the user runs it where it is running' : ` and records ${given.length > 1 ? 'them' : 'it'}`}. Leave the Mac alone until the Take ends: the Scenario moves the real pointer and acts on the real ${given.length > 1 ? 'Apps' : 'App'} and their data.\n`);
-  const desktop = await startDesktop({ apps: given, viewport: config.viewport, fps, source: join(dir, 'source-0.mp4'), poster: join(dir, 'poster.png'), useRunning });
+  const desktop = await startDesktop({ apps: given, viewport: config.viewport, fit, fps, source: join(dir, 'source-0.mp4'), poster: join(dir, 'poster.png'), useRunning });
   try {
     config.capture.resolutionScale = desktop.ready.scale;
     const viewport = { width: desktop.ready.desktop.width, height: desktop.ready.desktop.height };
@@ -291,14 +292,14 @@ export function atScenario(error, scenarioPath) {
 
 /**
  * The config a Scenario gives over a Look, before validation: every field the config names wins. The
- * Look's `viewport` sizes a page's viewport when the config names none, as a whole (ADR 0013); it never
- * sizes an App's Desktop, which only the Scenario's own viewport does. The config's `title` is the
- * Title's words, which sit in the Look's Title styling and never replace it (edit.js titleWith).
+ * Look's `viewport` sizes a page's viewport, or an App's Desktop, when the config names none, as a whole
+ * (ADR 0013). The config's `title` is the Title's words, which sit in the Look's Title styling and never
+ * replace it (edit.js titleWith).
  */
 export function scenarioOverLook(config, look) {
   const { viewport, styling } = lookParts(look);
   const { title, ...own } = config ?? {};
-  const merged = merge({ ...styling, ...(viewport && !config?.app && !config?.viewport && { viewport }) }, own);
+  const merged = merge({ ...styling, ...(viewport && !config?.viewport && { viewport }) }, own);
   return title === undefined && merged.title === undefined ? merged : { ...merged, title: titleWith(merged.title, title) };
 }
 
@@ -336,7 +337,7 @@ export async function recordScenario(scenarioPath, outputDir, options = {}) {
     // The Narration is voiced before Capture, so d.say can hold each Line for its audio (ADR 0006).
     const imported = options.narration ? await intoTakeNarration(options.narration, dir) : null;
     const voiced = imported && new Map(imported.narration.lines.map(line => [line.id, { ...line, duration: imported.durations[line.id] }]));
-    captured = config.app ? await captureApp(scenario, config, dir, { voiced, useRunning: options.useRunning }) : await capturePage(scenario, config, dir, { authState, headed: options.headed, voiced });
+    captured = config.app ? await captureApp(scenario, config, dir, { voiced, useRunning: options.useRunning, fit: !scenario.config?.viewport }) : await capturePage(scenario, config, dir, { authState, headed: options.headed, voiced });
     const { timeline, notes: { focus, wide }, evidence } = captured;
     await writeJson(join(dir, 'timeline.json'), timeline);
     let edit = createEdit(config, timeline, focus, wide);

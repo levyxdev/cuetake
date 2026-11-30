@@ -1072,7 +1072,7 @@ test('a Scenario\'s Title reaches the Edit kept apart from the Look\'s Title sty
   expect(editOf(page, { title: { css: 'brand.css', html: 'Other words' } }).title).toEqual({ css: 'brand.css' });
 });
 
-test('a Look names the viewport a page is captured at, unless the Scenario names its own', () => {
+test('a Look names the viewport a page is captured at, or an App\'s Desktop, unless the Scenario names its own', () => {
   const page = { name: 'demo', url: 'https://example.com' }, portrait = { viewport: { width: 1280, height: 960 }, output: { width: 2160, height: 3840 } };
   const config = scenarioSchema.parse(scenarioOverLook(page, portrait));
   expect(config.viewport).toEqual({ width: 1280, height: 960 });
@@ -1082,10 +1082,12 @@ test('a Look names the viewport a page is captured at, unless the Scenario names
   expect(scenarioSchema.safeParse(scenarioOverLook({ ...page, viewport: { width: 1920 } }, portrait)).success).toBe(false);
   expect(scenarioSchema.parse(scenarioOverLook(page, { output: portrait.output })).viewport).toEqual({ width: 1440, height: 900 });
   expect(scenarioSchema.parse(scenarioOverLook(page, null)).viewport).toEqual({ width: 1440, height: 900 });
-  // Only a Scenario's own viewport sizes an App's Desktop.
+  // A Look's viewport sizes an App's Desktop too, and the Scenario's own still wins.
   const app = { name: 'calc', app: { path: 'com.apple.calculator' } };
-  expect(scenarioOverLook(app, portrait)).not.toHaveProperty('viewport');
+  expect(scenarioSchema.parse(scenarioOverLook(app, portrait)).viewport).toEqual({ width: 1280, height: 960 });
   expect(scenarioOverLook(app, portrait).output).toEqual(portrait.output);
+  expect(scenarioOverLook({ ...app, viewport: { width: 1200, height: 760 } }, portrait).viewport).toEqual({ width: 1200, height: 760 });
+  expect(scenarioSchema.parse(scenarioOverLook(app, { output: portrait.output }))).not.toHaveProperty('viewport');
 });
 
 test('summaries name the chrome, Background layers and output size', () => {
@@ -1818,6 +1820,24 @@ test('a Take of Apps records the usable area, one App\'s smaller window, or the 
   expect(desktopFor({ usable, apps: 2, window: filled, viewport: { width: 1200, height: 760 } })).toEqual({ x: 156, y: 73, width: 1200, height: 760 });
   expect(() => desktopFor({ usable, apps: 1, window: filled, viewport: { width: 1600, height: 900 }, display: 'Built-in Retina Display' })).toThrow(
     'The Desktop, 1600×900 points, does not fit on Built-in Retina Display (1512×905 points free); use a smaller viewport, or name none so the Desktop takes the usable area');
+});
+
+test('a Look\'s viewport sizes the Desktop of a Take of Apps, fitted to the usable area with its proportions', () => {
+  const look = { width: 1280, height: 960 }, fit = true;
+  // This Mac's usable area holds the Look's viewport: a resizable App's window, made to fill the area, gets a Desktop that size, centered.
+  const usable = { width: 1710, height: 1014 }, filled = { x: 0, y: 0, ...usable };
+  expect(desktopFor({ usable, apps: 1, window: filled, viewport: look, fit })).toEqual({ x: 215, y: 27, width: 1280, height: 960 });
+  // A 13-inch MacBook Air's is about 900 points high: the Desktop is the largest size with the same proportions that fits.
+  const air = { width: 1470, height: 900 };
+  expect(desktopFor({ usable: air, apps: 1, window: { x: 0, y: 0, ...air }, viewport: look, fit })).toEqual({ x: 135, y: 0, width: 1200, height: 900 });
+  expect(desktopFor({ usable: { width: 1512, height: 905 }, apps: 1, window: { x: 0, y: 0, width: 1512, height: 905 }, viewport: look, fit })).toEqual({ x: 153, y: 0, width: 1207, height: 905 });
+  // A window that cannot grow to that size, as Calculator's, still gets a Desktop the size of the window.
+  expect(desktopFor({ usable, apps: 1, window: { x: 0, y: 0, width: 230, height: 408 }, viewport: look, fit })).toEqual({ x: 0, y: 0, width: 230, height: 408 });
+  expect(desktopFor({ usable, apps: 1, window: { x: 0, y: 0, width: 1710, height: 900 }, viewport: look, fit })).toEqual({ x: 0, y: 0, width: 1710, height: 900 });
+  // Several Apps share the Look's Desktop, where prepare arranges their windows.
+  expect(desktopFor({ usable: air, apps: 2, window: { x: 0, y: 0, width: 230, height: 408 }, viewport: look, fit })).toEqual({ x: 135, y: 0, width: 1200, height: 900 });
+  // The Scenario's own viewport is never fitted: one that does not fit is refused.
+  expect(() => desktopFor({ usable: air, apps: 1, window: { x: 0, y: 0, ...air }, viewport: look })).toThrow('The Desktop, 1280×960 points, does not fit on the display (1470×900 points free)');
 });
 
 test('verification warns when someone used the Mac during a Take of Apps, naming what and when', () => {

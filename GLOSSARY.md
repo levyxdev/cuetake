@@ -89,7 +89,7 @@ The pointer Render draws over the page or Desktop, following the Timeline's poin
 _Avoid_: mouse, pointer sprite
 
 **Look**:
-A named, reusable set of the Edit choices that do not depend on one Take (frame styling, how Tabs switch, cursor, click effects, keycap styling, Subtitle and Title styling, output size and quality, camera behavior), with the files they name, that a new or existing Take can adopt, together with the viewport a new Take of a page is captured at. A Look comes with CueTake or is saved in a Home; one in a project's Home hides one with the same name in the user's, which hides one that comes with CueTake.
+A named, reusable set of the Edit choices that do not depend on one Take (frame styling, how Tabs switch, cursor, click effects, keycap styling, Subtitle and Title styling, output size and quality, camera behavior), with the files they name, that a new or existing Take can adopt, together with the viewport a new Take is captured at, a page's or the size of an App's Desktop. A Look comes with CueTake or is saved in a Home; one in a project's Home hides one with the same name in the user's, which hides one that comes with CueTake.
 _Avoid_: style, theme, preset
 
 **Preview**:

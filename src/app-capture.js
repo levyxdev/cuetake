@@ -53,7 +53,8 @@ export async function appChecks() {
 
 /**
  * Starts `apps` ([{ path, args }], in order) on a Desktop the helper's usable area, the first window and
- * the Scenario's `viewport` ({ width, height } points, or none) decide (`desktopFor`, ADR 0013),
+ * the `viewport` ({ width, height } points, or none) decide (`desktopFor`, ADR 0013): the Scenario's,
+ * which must fit, or with `fit` a Look's, which the Desktop takes the proportions of where it does not,
  * recording at `fps` into `source` (an MP4) from `start()` on, and writing the last frame to `poster`.
  * Resolves once the first App's first window fills the Desktop as far as it can and every App shows a
  * window, the first App in front, with `ready` (the Apps, as [{ name, bundle, pid, running }], the scale,
@@ -72,7 +73,7 @@ export async function appChecks() {
  * is: then it is used as it runs (`running` in `ready`), never quit, and its windows are put back.
  * The helper's refusals (a running App, a missing grant) reject with its message.
  */
-export async function startDesktop({ apps, viewport, fps, source, poster, useRunning = false }) {
+export async function startDesktop({ apps, viewport, fit = false, fps, source, poster, useRunning = false }) {
   const path = await helper();
   if (!path) throw new Error(MISSING);
   const child = spawn(path, ['record'], { stdio: ['pipe', 'pipe', 'pipe'] });
@@ -109,7 +110,7 @@ export async function startDesktop({ apps, viewport, fps, source, poster, useRun
     const { usable, window, display } = await launched;
     let desktop;
     // A Desktop that cannot be placed closes stdin, so the helper quits the Apps it started before the Take fails.
-    try { desktop = desktopFor({ usable, apps: apps.length, window, viewport, display }); }
+    try { desktop = desktopFor({ usable, apps: apps.length, window, viewport, fit, display }); }
     catch (error) { child.stdin.end(); await closed; throw error; }
     send({ desktop });
     await ready;

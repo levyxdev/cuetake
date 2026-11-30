@@ -20,7 +20,7 @@ export function lookFromEdit(edit) {
   return { ...rest, output, frame: styling, camera, tabs, title: titleWith(edit.title) };
 }
 
-/** A Look as the `viewport` it captures a page at, for Capture, and the `styling` an Edit takes from it. */
+/** A Look as the `viewport` it captures a page or an App's Desktop at, for Capture, and the `styling` an Edit takes from it. */
 export function lookParts(look) {
   const { viewport, ...styling } = look ?? {};
   return { viewport, styling };

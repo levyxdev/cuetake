@@ -66,20 +66,25 @@ const inside = (w, viewport) => w.x >= 0 && w.y >= 0 && w.x + w.width <= viewpor
  * Where a Take of Apps' Desktop lies in `usable`, the size of the display's usable area (the screen less
  * the menu bar and the Dock), in points from its top-left corner (ADR 0013), from the number of `apps`
  * and the first App's first `window` after Capture made it fill that area. A `viewport` the Scenario
- * names sets the Desktop, centered, and must fit (on `display`). Otherwise several Apps keep the whole
- * area, where `prepare` arranges them; one App whose window stayed smaller, as a fixed-size window does,
- * gets a Desktop the size of that window, in whole points, so the Final frames it.
+ * names sets the Desktop, centered, and must fit (on `display`). A Look's viewport (`fit`) sets the
+ * Desktop's proportions: the largest size in whole points, up to the viewport's own, that fits, centered.
+ * Without either, the Desktop is the whole area. Several Apps keep that Desktop, where `prepare` arranges
+ * them; one App whose window stayed smaller than it, as a fixed-size window does, gets a Desktop the size
+ * of that window, in whole points, so the Final frames it.
  */
-export function desktopFor({ usable, apps, window, viewport, display = 'the display' }) {
-  if (viewport) {
+export function desktopFor({ usable, apps, window, viewport, fit = false, display = 'the display' }) {
+  const centered = ({ width, height }) => ({ x: Math.round((usable.width - width) / 2), y: Math.round((usable.height - height) / 2), width, height });
+  if (viewport && !fit) {
     if (viewport.width > usable.width || viewport.height > usable.height) throw new Error(`The Desktop, ${size(viewport)} points, does not fit on ${display} (${size(usable)} points free); use a smaller viewport, or name none so the Desktop takes the usable area`);
-    return { x: Math.round((usable.width - viewport.width) / 2), y: Math.round((usable.height - viewport.height) / 2), ...viewport };
+    return centered(viewport);
   }
-  const whole = { x: 0, y: 0, width: usable.width, height: usable.height };
-  if (apps > 1 || !window) return whole;
+  // Rounding a product no larger than a whole number of points never rounds past it.
+  const scale = viewport ? Math.min(1, usable.width / viewport.width, usable.height / viewport.height) : 1;
+  const area = viewport ? centered({ width: Math.round(viewport.width * scale), height: Math.round(viewport.height * scale) }) : { x: 0, y: 0, width: usable.width, height: usable.height };
+  if (apps > 1 || !window || (Math.round(window.width) >= area.width && Math.round(window.height) >= area.height)) return area;
   const left = Math.max(0, Math.round(window.x)), top = Math.max(0, Math.round(window.y));
   const right = Math.min(usable.width, Math.round(window.x + window.width)), bottom = Math.min(usable.height, Math.round(window.y + window.height));
-  return right > left && bottom > top ? { x: left, y: top, width: right - left, height: bottom - top } : whole;
+  return right > left && bottom > top ? { x: left, y: top, width: right - left, height: bottom - top } : area;
 }
 
 const OTHER_INPUT = { pointer: 'the pointer', key: 'a key', scroll: 'a scroll' };
