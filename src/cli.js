@@ -47,7 +47,8 @@ record captures, renders and verifies a new take in <home>/takes/<name>/<time>, 
   A Scenario naming an app instead of a url records a desktop App on macOS: its windows on a Desktop.
   An App the user already runs stops it; --use-running, with the user's consent, records it as it is,
   leaves it running and puts its windows back.
-  --look seeds the first Edit from a Look; fields the Scenario config names win.
+  --look seeds the first Edit from a Look and captures a page at the Look's viewport; fields the Scenario
+  config names win.
   --narration copies a Narration and its audio into the Take first: d.say(id) holds each Line for its audio.
 tree lists the Accessibility tree of a running App (bundle id, name or .app path) with the locator for each
   element, for writing a Scenario of the App. It only reads the App.

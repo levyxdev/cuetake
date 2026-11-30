@@ -18,7 +18,7 @@ CueTake is a local execution engine for AI agents. You direct the story; CueTake
 
 Cursor, click effect, camera and output all live in the Edit, so restyling never requires recording again ([takes.md](takes.md)). How the cursor moves is decided at Capture: when the user finds it too fast, too slow or wants it to feel different, change `director.speed` or `director.seed` in the Scenario config and record again ([scenarios.md](scenarios.md)).
 
-Defaults: CSS viewport 1440×900, 2× capture resolution, 60 fps target, and a 3840×2160 Final with the page in a light browser window over fluted glass lit in the page's brand color, a soft shadow, a 24 px white arrow that takes the shape the page asks for and presses on each click, keycaps at the bottom right for each keyboard combination, and an automatic camera that zooms in on each action and ends wide.
+Defaults: CSS viewport 1440×900 unless a Look names another, 2× capture resolution, 60 fps target, and a 3840×2160 Final with the page in a light browser window over fluted glass lit in the page's brand color, a soft shadow, a 24 px white arrow that takes the shape the page asks for and presses on each click, keycaps at the bottom right for each keyboard combination, and an automatic camera that zooms in on each action and ends wide.
 
 ## Styling with the user
 
@@ -30,7 +30,7 @@ The user never edits files or runs these commands; they say what they want and y
 4. When they are happy, run `look apply <file-or-name> <take>` (or edit `edit.json`), then `render`.
 5. Ask once whether to save the styling as a Look and what to call it, then run `look save <name> <take>`. It saves in the Home: a project's, which can be committed with the project, when this skill is installed in one; add `--global` only when they want it in every project, which saves it in the user Home. If the name exists, ask before passing `--replace`. Tell them how to reuse it: next time they can just ask for a recording "with <name>", and you pass `--look <name>` to `record`.
 
-When the user asks what styles they have, run `look list`: it shows each Look's scope, a one-line summary and the code files it runs, and marks a user Look hidden by a project one with the same name. A Look holds all styling (frame, cursor, click effect, output, camera settings) with the files it names; never camera targets, Masks, the address bar's url and its changes, or the frame rate, which belong to one take. With `record --look`, fields the Scenario config names still win.
+When the user asks what styles they have, run `look list`: it shows each Look's scope, a one-line summary and the code files it runs, and marks a user Look hidden by a project one with the same name. A Look holds all styling (frame, cursor, click effect, output, camera settings) with the files it names, and, saved from a Take of a page, the viewport it was captured at, so a page recorded with it is laid out the same ([styling.md](styling.md)); never camera targets, Masks, the address bar's url and its changes, or the frame rate, which belong to one take. With `record --look`, fields the Scenario config names still win.
 
 A Look you did not write in this conversation, such as one shared with the user, runs its code during Preview and Render. Read each file `look list` names, tell the user in a sentence what it draws, and ask before using it if the code sends page pixels anywhere or loads anything remote.
 

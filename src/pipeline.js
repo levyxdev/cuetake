@@ -284,13 +284,23 @@ export function atScenario(error, scenarioPath) {
   return error;
 }
 
+/**
+ * The config a Scenario gives over a Look, before validation: every field the config names wins. The
+ * Look's `viewport` sizes a page's viewport when the config names none, as a whole (ADR 0013); it never
+ * sizes an App's Desktop, which only the Scenario's own viewport does.
+ */
+export function scenarioOverLook(config, look) {
+  const { viewport, ...styling } = look ?? {};
+  return merge({ ...styling, ...(viewport && !config?.app && !config?.viewport && { viewport }) }, config);
+}
+
 /** New take directories are exclusive: reruns never overwrite a previous take. */
 export async function recordScenario(scenarioPath, outputDir, options = {}) {
   const scenario = await import(pathToFileURL(resolve(scenarioPath)).href);
-  // A Look sits under the Scenario: every field the config names wins over it. File refs resolve
-  // against the Look and the Scenario file, and the files are copied into the Take.
+  // A Look sits under the Scenario. File refs resolve against the Look and the Scenario file, and the
+  // files are copied into the Take.
   const look = options.look ? await loadLook(options.look) : null;
-  const given = merge(look ? resolvedLook(look) : {}, absolute(scenario.config, dirname(resolve(scenarioPath))));
+  const given = scenarioOverLook(absolute(scenario.config, dirname(resolve(scenarioPath))), look && resolvedLook(look));
   const config = scenarioSchema.parse(given);
   if (typeof scenario.run !== 'function') throw new Error('Scenario must export run(director)');
   if (config.app) refuseForApp(given, options);
@@ -421,10 +431,13 @@ export async function applyLookToTake(ref, directory) {
   return { look: look.name, edit: join(dir, 'edit.json'), summary: summarize(lookFromEdit(next)), next: `cuetake render ${dir}` };
 }
 
-/** Saves the Take's styling as a Look in the Home, or the user Home when `global`. */
+/**
+ * Saves the Take's styling as a Look in the Home, or the user Home when `global`. A Take of a page adds
+ * the viewport it was captured at, so the Look records the next page as this one; a Desktop is no viewport.
+ */
 export async function saveLookFromTake(name, directory, options) {
-  const dir = resolve(directory), { edit } = await loadTake(dir);
-  return saveLook(name, lookFromEdit(edit), { ...options, from: dir });
+  const dir = resolve(directory), { config, timeline, edit } = await loadTake(dir);
+  return saveLook(name, { ...lookFromEdit(edit), ...(config.url && { viewport: timeline.viewport }) }, { ...options, from: dir });
 }
 
 /** Writes subtitles.srt and subtitles.vtt for the cues Render drew from, or removes them for a Take without Lines. */

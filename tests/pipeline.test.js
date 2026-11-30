@@ -2,7 +2,7 @@ import { test, expect } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import pkg from '../package.json' with { type: 'json' };
-import { scenarioSchema, summarizeFrames, captureWarnings, timelineWarnings, captureScale, narrationSchema, timelineOf, desktopTimelineOf, appReport, recordScenario, atScenario } from '../src/pipeline.js';
+import { scenarioSchema, summarizeFrames, captureWarnings, timelineWarnings, captureScale, narrationSchema, timelineOf, desktopTimelineOf, appReport, recordScenario, atScenario, scenarioOverLook, saveLookFromTake } from '../src/pipeline.js';
 import { placeRecords } from '../src/probe.js';
 import { captureSeconds } from '../src/tab-capture.js';
 import { drawsWithGpu } from '../src/environment.js';
@@ -971,6 +971,8 @@ test('adopting a Look keeps camera targets, the frame rate and the address bar',
   expect(applyLook(edit, { cursor: { image: 'hand.png', hotspot: [4, 2] } }).cursor).toEqual({ image: 'hand.png', hotspot: [4, 2] });
   expect(edit.clickEffect).toBe(false);
   expect(applyLook(edit, { clickEffect: { draw: 'spark' } }).clickEffect).toEqual({ draw: 'spark' });
+  // A recorded page keeps its viewport: the Edit never holds one.
+  expect(applyLook(edit, { viewport: { width: 1280, height: 960 }, frame: { padding: 0.04 } })).not.toHaveProperty('viewport');
 });
 
 test('a Look carries how Tabs switch and popups animate, but not where this Take\'s popups sit', () => {
@@ -986,6 +988,22 @@ test('fields the Scenario config names win over a Look', () => {
   expect(config.frame).toMatchObject({ chrome: { draw: 'macos' }, radius: 4 });
   expect(config.cursor.size).toBe(32);
   expect(withDefaults({ frame: { chrome: false } }).frame).toMatchObject({ chrome: false, padding: 0.03 });
+});
+
+test('a Look names the viewport a page is captured at, unless the Scenario names its own', () => {
+  const page = { name: 'demo', url: 'https://example.com' }, portrait = { viewport: { width: 1280, height: 960 }, output: { width: 2160, height: 3840 } };
+  const config = scenarioSchema.parse(scenarioOverLook(page, portrait));
+  expect(config.viewport).toEqual({ width: 1280, height: 960 });
+  expect(config.output).toEqual({ width: 2160, height: 3840 });
+  // The Scenario's viewport replaces the Look's whole, never mixing a width with the Look's height.
+  expect(scenarioOverLook({ ...page, viewport: { width: 1920, height: 1080 } }, portrait).viewport).toEqual({ width: 1920, height: 1080 });
+  expect(scenarioSchema.safeParse(scenarioOverLook({ ...page, viewport: { width: 1920 } }, portrait)).success).toBe(false);
+  expect(scenarioSchema.parse(scenarioOverLook(page, { output: portrait.output })).viewport).toEqual({ width: 1440, height: 900 });
+  expect(scenarioSchema.parse(scenarioOverLook(page, null)).viewport).toEqual({ width: 1440, height: 900 });
+  // Only a Scenario's own viewport sizes an App's Desktop.
+  const app = { name: 'calc', app: { path: 'com.apple.calculator' } };
+  expect(scenarioOverLook(app, portrait)).not.toHaveProperty('viewport');
+  expect(scenarioOverLook(app, portrait).output).toEqual(portrait.output);
 });
 
 test('summaries name the chrome, Background layers and output size', () => {
@@ -1052,6 +1070,25 @@ test('a project Look hides a user Look with the same name; saving never overwrit
       expect((await listLooks()).map(({ name, scope }) => [name, scope])).toEqual([['brand', 'user'], ['calm', 'user'], ['minimal', 'user']]);
     });
   } finally { await fs.rm(project, { recursive: true, force: true }); await fs.rm(user, { recursive: true, force: true }); }
+});
+
+test('a Look saved from a Take of a page keeps the viewport it was captured at; one from a Take of Apps names none', async () => {
+  const project = await tmp('cuetake-project-'), user = await tmp('cuetake-user-'), page = await tmp('cuetake-take-'), apps = await tmp('cuetake-take-');
+  const writeTake = async (dir, config) => {
+    await fs.writeFile(join(dir, 'project.json'), JSON.stringify({ schemaVersion: 5, config }));
+    await fs.writeFile(join(dir, 'timeline.json'), JSON.stringify({ schemaVersion: 5, viewport: { width: 1280, height: 960 }, scale: 2, duration: 3, events: [] }));
+    await fs.writeFile(join(dir, 'edit.json'), JSON.stringify(takeEdit()));
+  };
+  try {
+    await withEnv({ CUETAKE_HOME: join(project, '.cuetake'), HOME: user }, async () => {
+      await writeTake(page, { name: 'demo', url: 'https://example.com', viewport: { width: 1280, height: 960 } });
+      await writeTake(apps, { name: 'calc', app: { path: 'com.apple.calculator' }, viewport: { width: 1280, height: 960 } });
+      await saveLookFromTake('portrait', page);
+      expect((await loadLook('portrait')).look.viewport).toEqual({ width: 1280, height: 960 });
+      await saveLookFromTake('calc', apps);
+      expect((await loadLook('calc')).look).not.toHaveProperty('viewport');
+    });
+  } finally { for (const dir of [project, user, page, apps]) await fs.rm(dir, { recursive: true, force: true }); }
 });
 
 test('a Look that names files is saved as a folder with copies of them, and lists its code', async () => {
