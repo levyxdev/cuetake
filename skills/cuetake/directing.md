@@ -40,7 +40,7 @@ The camera works like Screen Studio's auto zoom. It follows the clicks, typing a
 - Actions whose zoom windows sit within `chainGap` (2) seconds share one zoom segment: the camera stays zoomed and moves between them instead of zooming out and back in. A segment holds one zoom, the closest that fits every target in it.
 - Within a segment the camera centers on the first target, then stays still while later targets are already in view (with `padding`, 48 CSS px) and otherwise moves only far enough to bring them in.
 - It holds `hold` (1.5) seconds after the segment's last action (after typing ends, for typing), then returns to the wide shot.
-- While zoomed it follows the cursor only when it nears the edge, keeping it in the central 80% of the view, and stays where the cursor left it (`follow: false` turns this off). On a `d.focus` target it holds still instead, wherever the cursor rests, until the next action's target.
+- While zoomed it follows the cursor only when it nears the edge, keeping it in the central 80% of the view, and stays where the cursor left it (`follow: false` turns this off). It starts following only once the cursor reaches the target, so it never heads for where the cursor rested before. On a `d.focus` target it holds still instead, wherever the cursor rests, until the next action's target.
 - Movement eases in and out, settles in about `response` (0.6) seconds and never overshoots.
 - Every Final ends wide: the camera heads back `endWide` (1.5) seconds before the end.
 

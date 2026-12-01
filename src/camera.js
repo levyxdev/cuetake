@@ -68,8 +68,10 @@ const reach = (center, low, high, half) => clamp(center, high - half, low + half
  * Where the camera wants to be (center and zoom) before spring smoothing, asked frame by frame in time
  * order. It centers on a segment's first target, then moves only as far as each later target, with
  * `padding`, or the cursor needs to stay in view, so actions in one area play out under a still
- * camera. While a `still` target is the latest, as one the Scenario focused, the cursor never moves
- * it, so the view stays on that box wherever the cursor rests. `pointerAt(t)` may be null.
+ * camera. It follows the cursor only once the cursor has reached the latest target's box, with
+ * `padding`, so the camera never lurches toward where the cursor rested before; while a `still`
+ * target is the latest, as one the Scenario focused, it never follows, so the view stays on that box
+ * wherever the cursor rests. `pointerAt(t)` may be null.
  */
 export function intents(segments, viewport, camera, pointerAt) {
   let framing = null;
@@ -80,14 +82,16 @@ export function intents(segments, viewport, camera, pointerAt) {
     const shot = segment.shots.findLast(s => s.t - camera.lead <= t) ?? segment.shots[0];
     const { zoom } = segment, { box } = shot, pad = camera.padding;
     const half = { x: viewport.width / (2 * zoom), y: viewport.height / (2 * zoom) };
-    if (framing?.segment !== segment) framing = { segment, shot, x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    if (framing?.segment !== segment) framing = { segment, shot, x: box.x + box.width / 2, y: box.y + box.height / 2, reached: false };
     else if (framing.shot !== shot) {
-      framing.shot = shot;
+      Object.assign(framing, { shot, reached: false });
       framing.x = reach(framing.x, box.x - pad, box.x + box.width + pad, half.x);
       framing.y = reach(framing.y, box.y - pad, box.y + box.height + pad, half.y);
     }
     const pointer = camera.follow && !shot.still ? pointerAt?.(t) : null;
-    if (pointer) {
+    // The cursor is followed once it reaches the shot's box, not while it is still on its way from where it rested.
+    framing.reached ||= !!pointer && pointer.x >= box.x - pad && pointer.x <= box.x + box.width + pad && pointer.y >= box.y - pad && pointer.y <= box.y + box.height + pad;
+    if (pointer && framing.reached) {
       framing.x = clamp(framing.x, pointer.x - half.x * SAFE_AREA, pointer.x + half.x * SAFE_AREA);
       framing.y = clamp(framing.y, pointer.y - half.y * SAFE_AREA, pointer.y + half.y * SAFE_AREA);
     }

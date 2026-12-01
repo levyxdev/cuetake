@@ -334,16 +334,26 @@ test('while zoomed the camera follows the cursor to keep it in view', () => {
 });
 
 test('the camera holds still on a still target, wherever the cursor goes, and follows it again on the next action', () => {
-  // At 2× the view is 160 wide. The cursor rests at x 200, right of the focused box, as at the end of the
+  // At 2× the view is 160 wide. The cursor leaves the focused box for x 200, as for the end of the
   // paragraph it last touched, then clicks at 180 and moves on to 260.
-  const pointerAt = t => ({ x: t < 6.2 ? 200 : 260, y: 120 });
+  const pointerAt = t => ({ x: t < 2.5 ? 30 : t < 6.2 ? 200 : 260, y: 120 });
   const targets = [{ t: 2, box: small(20, 110), until: 4, still: true }, { t: 6, box: small(180, 110) }];
   const track = cameraTrack({ targets, viewport, camera, duration: 10, fps: 60, pointerAt });
   for (const t of [2.5, 3, 4, 5]) expect(centerAt(track, t).x).toBeCloseTo(80, 0);
   // The click chains into the segment; the camera reaches it, then follows the cursor again.
   expect(centerAt(track, 7.5).x).toBeGreaterThan(190);
   const followed = cameraTrack({ targets: targets.map(({ still, ...target }) => target), viewport, camera, duration: 10, fps: 60, pointerAt });
-  expect(centerAt(followed, 3).x).toBeGreaterThan(130);
+  expect(centerAt(followed, 3.5).x).toBeGreaterThan(130);
+});
+
+test('after a still target the camera follows the cursor only once it reaches the next target', () => {
+  // The cursor rests at x 300 through the focus, far outside the view, and reaches the click at 190 only at 5.95.
+  const pointerAt = t => ({ x: t < 5.95 ? 300 : 190, y: 120 });
+  const targets = [{ t: 2, box: small(20, 110), until: 4, still: true }, { t: 6, box: small(180, 110) }];
+  const track = cameraTrack({ targets, viewport, camera, duration: 10, fps: 60, pointerAt });
+  // From 5.4 the camera reaches the click's box (center 120), not the resting cursor (center 236).
+  expect(centerAt(track, 5.9).x).toBeLessThan(125);
+  expect(centerAt(track, 7).x).toBeCloseTo(126, 0);
 });
 
 test('a segment holds one zoom, the closest that fits all its targets', () => {
