@@ -259,16 +259,16 @@ test('the camera frames a popup as it opens and follows input in its Tab; Tabs s
       { type: 'front', t: 7, tab: 2 },
     ] };
   expect(cameraTargets(timeline, [{ t: 9, box, tab: 0 }])).toEqual([
-    { t: 1.5, box, tab: 1 }, { t: 3, box: { x: 0, y: 0, width: 500, height: 600 }, tab: 2 }, { t: 4, box, until: 5, tab: 2 }, { t: 9, box, tab: 0 },
+    { t: 1.5, box, tab: 1 }, { t: 3, box: { x: 0, y: 0, width: 500, height: 600 }, tab: 2 }, { t: 4, box, until: 5, tab: 2 }, { t: 9, box, tab: 0, still: true },
   ]);
   const edit = createEdit(scenarioSchema.parse({ name: 'demo', url: 'https://example.com' }), timeline, []);
   expect(edit.tabs).toEqual({ transition: 'cut', popupAnimation: { duration: 0.2, scale: 0.9 }, placement: [] });
 });
 
-test('an explicit focus replaces only the automatic targets inside its own span', () => {
+test('an explicit focus replaces only the automatic targets inside its own span, and holds the camera still', () => {
   const timeline = { events: [{ type: 'click', t: 1, x: 0, y: 0, box }, { type: 'click', t: 8, x: 0, y: 0, box }] };
   const focus = [{ t: 1.2, box: small(100, 100) }];
-  expect(cameraTargets(timeline, focus, [], camera)).toEqual([focus[0], { t: 8, box }]);
+  expect(cameraTargets(timeline, focus, [], camera)).toEqual([{ ...focus[0], still: true }, { t: 8, box }]);
 });
 
 test('each target zooms to fit its box with padding, capped, and boxes that would barely zoom stay wide', () => {
@@ -331,6 +331,19 @@ test('while zoomed the camera follows the cursor to keep it in view', () => {
   expect(centerAt(track, 4).x).toBeGreaterThan(200);
   const still = cameraTrack({ targets: [{ t: 2, box: small(20, 110), until: 4 }], viewport, camera: { ...camera, follow: false }, duration: 8, fps: 60, pointerAt });
   expect(centerAt(still, 4).x).toBeLessThan(100);
+});
+
+test('the camera holds still on a still target, wherever the cursor goes, and follows it again on the next action', () => {
+  // At 2× the view is 160 wide. The cursor rests at x 200, right of the focused box, as at the end of the
+  // paragraph it last touched, then clicks at 180 and moves on to 260.
+  const pointerAt = t => ({ x: t < 6.2 ? 200 : 260, y: 120 });
+  const targets = [{ t: 2, box: small(20, 110), until: 4, still: true }, { t: 6, box: small(180, 110) }];
+  const track = cameraTrack({ targets, viewport, camera, duration: 10, fps: 60, pointerAt });
+  for (const t of [2.5, 3, 4, 5]) expect(centerAt(track, t).x).toBeCloseTo(80, 0);
+  // The click chains into the segment; the camera reaches it, then follows the cursor again.
+  expect(centerAt(track, 7.5).x).toBeGreaterThan(190);
+  const followed = cameraTrack({ targets: targets.map(({ still, ...target }) => target), viewport, camera, duration: 10, fps: 60, pointerAt });
+  expect(centerAt(followed, 3).x).toBeGreaterThan(130);
 });
 
 test('a segment holds one zoom, the closest that fits all its targets', () => {
@@ -2007,7 +2020,7 @@ test('the Timeline of a Take of Apps has one Tab, its Desktop, with the windows 
   expect(timeline.events[3]).toEqual({ ...click, tab: 0 });
   // The first Edit of such a Take keeps the Director's camera target, Line and fast-forward.
   const edit = createEdit(scenarioSchema.parse({ name: 'notes', app: { path: 'com.apple.TextEdit' } }), timeline, notes.focus);
-  expect(edit.camera.targets).toEqual([notes.focus[0], { t: 3.2, box: click.box, tab: 0 }]);
+  expect(edit.camera.targets).toEqual([{ ...notes.focus[0], still: true }, { t: 3.2, box: click.box, tab: 0 }]);
   expect(edit.shortcuts).toMatchObject([{ t: 4, keys: ['Meta', 'S'] }]);
   expect(edit.narration.lines).toEqual([{ id: 'open', start: 0.5 }]);
   expect(edit.fastForward).toEqual([{ start: 2, end: 3, rate: 4 }]);
@@ -2025,7 +2038,7 @@ test('a Take of Apps draws the Cursor in the shape the helper saw, and the camer
   const app = scenarioSchema.parse({ name: 'notes', app: { path: 'com.apple.TextEdit' } });
   expect(createEdit(app, timeline, []).camera.targets).toEqual([{ t: 2, box: findField, tab: 0 }]);
   const chosen = { t: 2.2, box: { x: 0, y: 0, width: 400, height: 300 }, tab: 0 };
-  expect(createEdit(app, timeline, [chosen]).camera.targets).toEqual([chosen]);
+  expect(createEdit(app, timeline, [chosen]).camera.targets).toEqual([{ ...chosen, still: true }]);
   // A click that focuses what holds it, such as the text area around a link, already framed the camera there; the
   // larger focused box would only pull it back out. Focus that a press or another element brings stays a target.
   const link = { x: 40, y: 120, width: 60, height: 16 }, body = { x: 0, y: 100, width: 1200, height: 654 };

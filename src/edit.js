@@ -91,7 +91,8 @@ const FOCUS_AFTER_CLICK = 1;
  * pixels of its Tab, and each popup window's whole page as it first comes in front, except those
  * inside a `wide` window ({ start, end } seconds) from an action with `focus: false`, and focus a click
  * gave to what holds its target. Like a manual zoom in Screen Studio, an explicit focus
- * target replaces only the automatic targets inside its own span (from `lead` before it to `hold` after).
+ * target replaces only the automatic targets inside its own span (from `lead` before it to `hold` after),
+ * and is `still`: the camera holds on its box without following the cursor (camera.js).
  */
 export function cameraTargets(timeline, focus, wide = [], camera = {}) {
   const { lead, hold } = { ...DEFAULT_STYLE.camera, ...camera };
@@ -117,7 +118,7 @@ export function cameraTargets(timeline, focus, wide = [], camera = {}) {
     }
     return [];
   });
-  return [...automatic, ...focus].sort((a, b) => a.t - b.t);
+  return [...automatic, ...focus.map(target => ({ ...target, still: true }))].sort((a, b) => a.t - b.t);
 }
 
 /** What the address bar shows for a page address: its host, or the whole address when it has none. */

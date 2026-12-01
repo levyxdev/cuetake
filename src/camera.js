@@ -45,7 +45,7 @@ export function zoomSegments(targets, viewport, camera, duration, cuts = [], scr
   for (const target of targets.toSorted((a, b) => a.t - b.t)) {
     const zoom = target.zoom ?? fitZoom(target.box, viewport, camera);
     if (zoom < minZoom || target.t - lead >= last) continue;
-    const shot = { t: target.t, box: target.box, zoom };
+    const shot = { t: target.t, box: target.box, zoom, ...(target.still && { still: true }) };
     const scrolledBefore = scrolls.findLast(s => s.start - response <= target.t)?.end ?? -Infinity;
     const nextScroll = scrolls.find(s => s.start - response > target.t);
     const start = Math.max(0, target.t - lead, cutBefore(target.t), scrolledBefore);
@@ -68,7 +68,8 @@ const reach = (center, low, high, half) => clamp(center, high - half, low + half
  * Where the camera wants to be (center and zoom) before spring smoothing, asked frame by frame in time
  * order. It centers on a segment's first target, then moves only as far as each later target, with
  * `padding`, or the cursor needs to stay in view, so actions in one area play out under a still
- * camera. `pointerAt(t)` may be null.
+ * camera. While a `still` target is the latest, as one the Scenario focused, the cursor never moves
+ * it, so the view stays on that box wherever the cursor rests. `pointerAt(t)` may be null.
  */
 export function intents(segments, viewport, camera, pointerAt) {
   let framing = null;
@@ -85,7 +86,7 @@ export function intents(segments, viewport, camera, pointerAt) {
       framing.x = reach(framing.x, box.x - pad, box.x + box.width + pad, half.x);
       framing.y = reach(framing.y, box.y - pad, box.y + box.height + pad, half.y);
     }
-    const pointer = camera.follow ? pointerAt?.(t) : null;
+    const pointer = camera.follow && !shot.still ? pointerAt?.(t) : null;
     if (pointer) {
       framing.x = clamp(framing.x, pointer.x - half.x * SAFE_AREA, pointer.x + half.x * SAFE_AREA);
       framing.y = clamp(framing.y, pointer.y - half.y * SAFE_AREA, pointer.y + half.y * SAFE_AREA);
