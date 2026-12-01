@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import pkg from '../package.json' with { type: 'json' };
 import { scenarioSchema, summarizeFrames, captureWarnings, timelineWarnings, captureScale, narrationSchema, timelineOf, desktopTimelineOf, appReport, recordScenario, atScenario, scenarioOverLook, saveLookFromTake, applyLookToTake } from '../src/pipeline.js';
 import { placeRecords } from '../src/probe.js';
-import { captureSeconds } from '../src/tab-capture.js';
+import { captureSeconds, sourceStart } from '../src/tab-capture.js';
 import { drawsWithGpu } from '../src/environment.js';
 import { fitZoom, cropAround, zoomSegments, cameraTrack } from '../src/camera.js';
 import { cameraTargets, createEdit, DEFAULT_STYLE, withDefaults, addressBar, addressOf, merge } from '../src/edit.js';
@@ -57,6 +57,20 @@ test('does not count a page load as falling behind, since no document draws whil
   // Slow seconds away from the load still count.
   const [behind] = captureWarnings({ ...capture, pageFrames: [60, 8, 3, 60, 9, 7] }, 2);
   expect(behind).toContain('for 2 of 4 s (lowest 7)');
+});
+
+test('finds when the Source\'s first frame was captured, whichever frames the second reader saw', () => {
+  // Frames on the capture clock, which runs 1,000,000 ms behind the epoch; the recorder missed the first.
+  const captured = [100, 133.4, 190.2, 214.9, 260, 318.7, 349.1, 420.5], clock = 1_000_000;
+  const times = captured.slice(1).map(ms => Math.floor(ms - 133.4) / 1000);
+  // The reader saw that frame too, and the page held the first two back while the recorder started.
+  const read = captured.map((ms, i) => [ms, ms + clock + (i < 2 ? 70 : 3)]);
+  expect(sourceStart(read, times)).toBe(133.4 + clock + 3);
+  // A reader that dropped the recorder's first frame still finds it, to the Source's millisecond.
+  expect(Math.abs(sourceStart(read.filter(([ms]) => ms !== 133.4), times) - (133.4 + clock + 3))).toBeLessThan(1.5);
+  // A single Source frame, or a reader that saw none, gives no answer.
+  expect(sourceStart(read, [0])).toBeNull();
+  expect(sourceStart([], times)).toBeNull();
 });
 
 test('places animation frames and navigations in seconds since Capture started', () => {

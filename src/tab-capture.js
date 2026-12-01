@@ -1,4 +1,5 @@
 import { writeFile } from 'node:fs/promises';
+import { Input, BufferSource, ALL_FORMATS, EncodedPacketSink } from 'mediabunny';
 
 /** The title the demo page wears for an instant, so Chromium hands its tab to the recorder. */
 const CAPTURE_TITLE = '__cuetake_capture__';
@@ -130,6 +131,7 @@ export async function startTabCapture(page, recorder, options) {
           audio: false,
           selfBrowserSurface: 'exclude',
         });
+        let twin = null;
         try {
           const track = stream.getVideoTracks()[0];
           window.__cuetakeCaptureStage = 'applyConstraints';
@@ -158,6 +160,21 @@ export async function startTabCapture(page, recorder, options) {
           };
           recorder.ondataavailable = event => { if (event.data.size) state.chunks.push(event.data); };
           recorder.onerror = event => { state.error = event.error?.message || 'MediaRecorder error'; };
+          // A second reader on the track notes each frame's timestamp on the capture clock and when it
+          // reached this page, for sourceStart. Opened before start(), it reads the first recorded frame too.
+          twin = track.clone();
+          const reader = new MediaStreamTrackProcessor({ track: twin }).readable.getReader();
+          state.captured = [];
+          state.endReading = () => { reader.cancel().catch(() => {}); twin.stop(); };
+          (async () => {
+            while (state.captured.length < 600) {
+              const { value, done } = await reader.read();
+              if (done) return;
+              state.captured.push([value.timestamp / 1000, performance.timeOrigin + performance.now()]);
+              value.close();
+            }
+            state.endReading();
+          })().catch(() => {});
           window.__cuetakeCaptureStage = 'MediaRecorder start';
           await new Promise(resolve => {
             recorder.onstart = () => { state.startedAtMs = Date.now(); video.requestVideoFrameCallback(tick); resolve(); };
@@ -165,6 +182,7 @@ export async function startTabCapture(page, recorder, options) {
           });
           return { startedAt: new Date(state.startedAtMs).toISOString(), settings: state.settings };
         } catch (error) {
+          twin?.stop();
           stream.getTracks().forEach(track => track.stop());
           throw error;
         }
@@ -190,7 +208,7 @@ function stopListening(page) {
 }
 
 /**
- * Seconds since the tab's capture started of each animation frame's second, and of each navigation, from its
+ * Seconds since the tab's Source started of each animation frame's second, and of each navigation, from its
  * request until its document loaded (or Capture stopped), with when it committed, if it did. A navigation
  * noted before the capture started, such as a popup's first, has negative times.
  */
@@ -208,7 +226,50 @@ export function captureSeconds({ paints, navigations, startedAtMs }, stoppedAtMs
   };
 }
 
-/** Stops capturing the page's tab, or reads what it recorded until it closed, and writes the Source and its stats. */
+/** The times of the first `count` frames of the Source in `bytes`, in seconds. */
+async function packetTimes(bytes, count = 300) {
+  const track = await new Input({ formats: ALL_FORMATS, source: new BufferSource(bytes) }).getPrimaryVideoTrack();
+  const times = [];
+  if (!track) return times;
+  for await (const packet of new EncodedPacketSink(track).packets(undefined, undefined, { metadataOnly: true })) {
+    times.push(packet.timestamp);
+    if (times.length === count) break;
+  }
+  return times;
+}
+
+/**
+ * Epoch milliseconds when the Source's first frame was captured, from the frames a second reader on its
+ * track saw (`frames`, each [capture-clock ms, epoch ms it arrived]) and the Source's frame times (`times`,
+ * seconds). MediaRecorder times each frame by its capture timestamp less the first frame's, so the first
+ * frame's timestamp is the one that lands the most Source frames on frames the reader saw; it is not
+ * simply the reader's first, which the recorder may have missed or the reader may have dropped. The frame
+ * that reached the reader soonest after its capture maps the capture clock onto the epoch. Null when
+ * fewer than two Source frames line up.
+ */
+export function sourceStart(frames, times) {
+  const captured = frames.map(([ms]) => ms).sort((a, b) => a - b), due = times.map(s => (s - times[0]) * 1000);
+  // Whether the reader saw a frame at `ms`, give or take the Source's rounding to whole milliseconds.
+  const seen = ms => {
+    let low = 0, high = captured.length;
+    while (low < high) { const mid = (low + high) >> 1; if (captured[mid] < ms - 1.5) low = mid + 1; else high = mid; }
+    return low < captured.length && captured[low] <= ms + 1.5;
+  };
+  let first = null, best = 1;
+  for (const ms of captured.slice(0, 60)) for (const t of due.slice(0, 60)) {
+    const matched = due.filter(other => seen(ms - t + other)).length;
+    if (matched > best) { first = ms - t; best = matched; }
+  }
+  if (first === null) return null;
+  // The reader's own timestamp for that frame, when it saw it, is finer than the Source's milliseconds.
+  first = captured.find(ms => Math.abs(ms - first) <= 1.5) ?? first;
+  return first + Math.min(...frames.map(([ms, arrived]) => arrived - ms));
+}
+
+/**
+ * Stops capturing the page's tab, or reads what it recorded until it closed, and writes the Source and its
+ * stats, which count from the Source's first frame, captured at `startedAt`.
+ */
 export async function stopTabCapture(page, outputPath) {
   const state = captures.get(page);
   if (!state) throw new Error('This page is not being captured');
@@ -220,6 +281,7 @@ export async function stopTabCapture(page, outputPath) {
       const stoppedAtMs = state.endedAtMs ?? Date.now();
       if (state.recorder.state !== 'inactive') state.recorder.stop();
       await state.stopped;
+      state.endReading();
       state.stream.getTracks().forEach(track => track.stop());
       state.video.srcObject = null;
       if (state.error) throw new Error(state.error);
@@ -227,10 +289,17 @@ export async function stopTabCapture(page, outputPath) {
       let binary = '';
       for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i, i + 32768));
       delete window.__cuetakeCaptures[key];
-      return { data: btoa(binary), stoppedAtMs, stats: { settings: state.settings, duration: (stoppedAtMs - state.startedAtMs) / 1000, frames: state.frames } };
+      return { data: btoa(binary), stoppedAtMs, captured: state.captured, settings: state.settings, frames: state.frames };
     }, state.key);
-    const stats = { ...result.stats, ...captureSeconds(state, result.stoppedAtMs) };
-    await writeFile(outputPath, Buffer.from(result.data, 'base64'));
-    return stats;
+    const bytes = Buffer.from(result.data, 'base64');
+    await writeFile(outputPath, bytes);
+    // The Source starts at its first frame, not when Capture started (its recorder's start event, which
+    // comes once that frame is encoded); the stats count from the Source's start.
+    const startedAtMs = Math.round(sourceStart(result.captured, await packetTimes(bytes)) ?? state.startedAtMs), shift = state.startedAtMs - startedAtMs;
+    state.startedAtMs = startedAtMs;
+    return {
+      startedAt: new Date(startedAtMs).toISOString(), settings: result.settings, duration: (result.stoppedAtMs - startedAtMs) / 1000,
+      frames: result.frames.map(frame => ({ ...frame, timeMs: frame.timeMs + shift })), ...captureSeconds(state, result.stoppedAtMs),
+    };
   } finally { stopListening(page); }
 }

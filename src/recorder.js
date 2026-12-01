@@ -62,9 +62,9 @@ export async function beginCapture(sessionId) {
 
 /**
  * Stops recording every Tab and closes the session. Each recorded Tab's Source is written to
- * `recording-<session>-<tab>.webm` beside its stats; times are seconds since the first Tab began
- * recording, except in each Tab's stats, which count from its own start. `fronts` lists when each Tab
- * came in front.
+ * `recording-<session>-<tab>.webm` beside its stats; times are seconds since Capture started, when the
+ * first Tab began recording, except in each Tab's stats, which count from its Source's first frame, at
+ * the Tab's `start`. `fronts` lists when each Tab came in front.
  */
 export async function stopRecording(sessionId) {
   const session = sessions.get(sessionId);
@@ -75,8 +75,9 @@ export async function stopRecording(sessionId) {
   const startedAtMs = Date.parse(tabs[0].capture.startedAt), t = ms => ms === null ? null : Math.round(Math.max(0, ms - startedAtMs)) / 1000;
   const stopped = await Promise.all(tabs.map(async tab => {
     const webmPath = join(session.outputDir, `recording-${sessionId}-${tab.id}.webm`);
-    const stats = await stopTabCapture(tab.page, webmPath), start = t(Date.parse(tab.capture.startedAt));
-    // The stats count from the Tab's own start; its navigations join the Timeline from the start of Capture.
+    // The stats count from the start of the Tab's Source, its first frame, which `start` places on the
+    // Timeline; for the first Tab it may lie a little before or after the start of Capture.
+    const stats = await stopTabCapture(tab.page, webmPath), start = Math.round(Date.parse(stats.startedAt) - startedAtMs) / 1000;
     const at = s => Math.max(0, Math.round((s + start) * 1000) / 1000);
     const navigations = stats.navigations.filter(load => load.end + start >= 0).map(({ t, end, commit, ...load }) => ({ t: at(t), end: at(end), ...(commit !== undefined && { commit: at(commit) }), ...load }));
     return { id: tab.id, opener: tab.opener, opened: t(tab.openedMs), closed: t(tab.closedMs), viewport: tab.viewport, url: tab.id === 0 ? tab.capture.url : tab.url, start, webmPath, stats, navigations };

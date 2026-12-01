@@ -398,13 +398,15 @@ test('Capture keeps one Source and one Timeline through a full navigation and a 
     await recorded.mouse.move(200, 50, { steps: 4 });
     await recorded.waitForTimeout(500);
     const timeline = await collectTimeline(recorded, startedAtMs);
-    const { durationSeconds, tabs: [{ webmPath, navigations, stats: capture }] } = await stopRecording(sessionId);
+    const { durationSeconds, tabs: [{ webmPath, navigations, start, stats: capture }] } = await stopRecording(sessionId);
     // Both loads are noted, in order, each from its request until its document loaded.
     expect(navigations.map(n => new URL(n.url).pathname)).toEqual(['/next', '/next']);
     expect(navigations[0].t).toBeGreaterThan(0.4);
     for (const n of navigations) expect(n.end).toBeGreaterThanOrEqual(n.t);
     expect(navigations[1].t).toBeGreaterThan(navigations[0].end);
-    expect(capture.navigations).toEqual(navigations);
+    // The stats count from the Tab's Source, which its `start` places on the Timeline.
+    const at = s => Math.round((s + start) * 1000) / 1000;
+    expect(capture.navigations.map(({ t, end, commit, url }) => ({ t: at(t), end: at(end), commit: at(commit), url }))).toEqual(navigations);
     // Each took its address between its request and its load; the reload stays on /next.
     for (const n of navigations) expect(n.commit).toBeGreaterThanOrEqual(n.t);
     for (const n of navigations) expect(n.commit).toBeLessThanOrEqual(n.end);
@@ -424,6 +426,30 @@ test('Capture keeps one Source and one Timeline through a full navigation and a 
     expect(after[1]).toBeGreaterThan(150);
     expect(after[0]).toBeLessThan(80);
     expect(capture.pageFrames.length).toBeGreaterThan(0);
+  } finally { await cleanup(); await browser.close(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 60_000);
+
+test('the Tab\'s Source sits on the Timeline where its first frame was captured, so the page changes in it when the Timeline says', async () => {
+  // The page turns white, then black, noting each moment on the clock the Timeline counts from.
+  const server = await sites({ '/': '<body style="margin:0;background:#000"><script>window.flips = []; window.flip = color => requestAnimationFrame(now => { document.body.style.background = color; flips.push(performance.timeOrigin + now); });</script></body>' });
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-start-'));
+  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  try {
+    // The recorder's start event comes only once the first frame is encoded, longer after it at the larger scale.
+    const { sessionId } = await startRecording(`http://127.0.0.1:${server.port}/`, { width: 640, height: 400, resolutionScale: 2, fps: 60, outputDir: dir, deferCapture: true });
+    const recorded = getRecordingPage(sessionId), startedAtMs = Date.parse((await beginCapture(sessionId)).startedAt);
+    for (const color of ['#fff', '#000']) { await recorded.waitForTimeout(500); await recorded.evaluate(color => window.flip(color), color); }
+    await recorded.waitForTimeout(400);
+    const flips = await recorded.evaluate(() => window.flips);
+    const { tabs: [{ webmPath, start, stats }] } = await stopRecording(sessionId);
+    expect(start).toBe(Math.round(Date.parse(stats.startedAt) - startedAtMs) / 1000);
+    // Each change is in the Source within the 25 ms that painting and capturing it take, and not before.
+    for (const [i, ms] of flips.entries()) {
+      const at = (ms - startedAtMs) / 1000 - start, white = i === 0;
+      const [[before]] = await pixelsAt(browser, await extractFrame(webmPath, at - 0.02), [[320, 200]]);
+      const [[after]] = await pixelsAt(browser, await extractFrame(webmPath, at + 0.025), [[320, 200]]);
+      expect([before > 128, after > 128]).toEqual([!white, white]);
+    }
   } finally { await cleanup(); await browser.close(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 60_000);
 
