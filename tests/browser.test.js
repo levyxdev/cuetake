@@ -20,7 +20,8 @@ import { startRecording, getRecordingPage, beginCapture, stopRecording, cleanup 
 /** Preview tiles as composePreview takes them: Edits with their files served from `dir`. */
 const previewOf = (dir, tiles) => { const files = {}; return { files, tiles: tiles.map(([name, edit]) => ({ name, edit: forRender(edit, dir, files).edit })) }; };
 /** An Edit for a 320×240 viewport, with the page filling the output unless `over` adds a frame. */
-const bare = (over = {}) => withDefaults(merge({ output: { width: 320, height: 240, fps: 30 }, frame: { padding: 0, radius: 0, chrome: false, background: [], effects: [] } }, over));
+// Without styling, and without the Cursor's fade as the camera heads back wide at the end, unless a test asks for it.
+const bare = (over = {}) => withDefaults(merge({ output: { width: 320, height: 240, fps: 30 }, frame: { padding: 0, radius: 0, chrome: false, background: [], effects: [] }, camera: { endWide: 0 } }, over));
 
 test('local auth state restores cookie and localStorage without adding it to take artifacts', async () => {
   const directory = await fs.mkdtemp(join(tmpdir(), 'cuetake-auth-'));
@@ -934,6 +935,22 @@ test('Render draws a Desktop only inside the App windows showing, each clipped t
     expect(shownSquare[0]).toBeGreaterThan(180);
     expect(shownSquare[2]).toBeLessThan(80);
     expect(stillOutside[2]).toBeGreaterThan(200);
+  } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 60_000);
+
+test('Render fades the Cursor out where the Edit hides it, back in after, and out as the camera heads back wide', async () => {
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-hidden-'));
+  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  try {
+    const sourcePath = join(dir, 'source.webm'), outputPath = join(dir, 'final.mp4');
+    await fs.writeFile(sourcePath, await syntheticSource(browser, 2.5));
+    const timeline = { viewport: { width: 320, height: 240 }, duration: 2.5, pointer: [[0, 60, 60], [2.5, 60, 60]], events: [] };
+    await renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline, ...forRender(bare({ cursorHidden: [{ start: 0.5, end: 1.3 }], camera: { endWide: 0.6 } }), dir) });
+    const arrowAt = async t => Math.min(...(await pixelsAt(browser, await extractFrame(outputPath, t), [[67, 67]]))[0]);
+    expect(await arrowAt(0.3)).toBeGreaterThan(180);
+    expect(await arrowAt(0.9)).toBeLessThan(60);
+    expect(await arrowAt(1.6)).toBeGreaterThan(180);
+    expect(await arrowAt(2.4)).toBeLessThan(60);
   } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 60_000);
 
