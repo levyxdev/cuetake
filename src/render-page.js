@@ -22,7 +22,7 @@
  */
 import * as MB from '/mediabunny.js';
 import { cameraTrack } from '/camera.js';
-import { cursorTrack, drawnShape, pointerAt, presses, sparksAt } from '/cursor.js';
+import { cursorHiddenAt, cursorHiddenSpans, cursorTrack, drawnShape, pointerAt, presses, sparksAt } from '/cursor.js';
 import { layout, windowBox, unitOf, outputSize, cameraView, onScreen as screenAt, cueOnTop, previewSheet, brandColor } from '/stage.js';
 import { burnsIn, cuesFor, lineProblems } from '/narration.js';
 import { keycapTrack } from '/shortcuts.js';
@@ -781,6 +781,8 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
   const maskIssues = maskProblems(edit.masks, elements, tabs.map(tab => tab.id));
   if (maskIssues.length) throw new Error(`The masks cannot be drawn: ${maskIssues.join('; ')}`);
   const masks = maskTrack(edit.masks, elements, map);
+  // Where the Scenario hid the Cursor, and from when the camera heads back wide, in Final time.
+  const cursorHidden = cursorHiddenSpans(edit.cursorHidden, t => map.outputAt(t), { duration: map.duration, endWide: camera.endWide });
   const chrome = frame.chrome ? await loadChrome(frame.chrome, viewport.width) : null;
   const stage = layout(edit, viewport, chrome?.height ?? 0);
   const compositor = createCompositor(stage, brandOf(firstFrame));
@@ -923,11 +925,11 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
       const views = moments(t, span, span ? cameraMoved(startView, view) : 0, spacing).map(time => time === t ? view : viewAt(time));
       // The window's effects are drawn once, under the tab it shows first. Each window carries the masks on its Tab.
       const maskedNow = masks.at(t);
-      // The Cursor fades out as a spotlight fades in, so nothing but the light draws the eye.
-      const lit = Math.max(0, ...maskedNow.filter(mask => mask.effect === 'spotlight').map(mask => mask.opacity));
-      const cursorEnd = lit < 1 ? cursorAt(t, view) : null, cursorStart = span && cursorEnd && cursorAt(span.start, startView);
+      // The Cursor fades out as a spotlight fades in, so nothing but the light draws the eye, and where it is hidden.
+      const gone = Math.max(cursorHiddenAt(cursorHidden, t), ...maskedNow.filter(mask => mask.effect === 'spotlight').map(mask => mask.opacity));
+      const cursorEnd = gone < 1 ? cursorAt(t, view) : null, cursorStart = span && cursorEnd && cursorAt(span.start, startView);
       const cursors = moments(t, cursorStart ? span : null, cursorStart ? apart(onScreen(cursorStart.tip, startView), onScreen(cursorEnd.tip, view)) : 0, spacing)
-        .map(time => time === t ? cursorEnd : cursorAt(time, viewAt(time))).filter(Boolean).map(cursor => ({ ...cursor, opacity: 1 - lit }));
+        .map(time => time === t ? cursorEnd : cursorAt(time, viewAt(time))).filter(Boolean).map(cursor => ({ ...cursor, opacity: 1 - gone }));
       const shownNow = shownTabs.at(t).filter(({ tab }) => pages.has(tab)).flatMap((shownTab, i) => {
         const w = windowOf(shownTab, source, i === 0 || shownTab.popup);
         return (windows ? desktopWindows(w, source) : [w]).map(each => masked(each, shownTab.tab, maskedNow));

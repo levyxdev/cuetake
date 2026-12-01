@@ -55,6 +55,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     await helper.request({ move: { x: round(x), y: round(y) } });
   }
   async function glide(to, { size, duration, drag } = {}) {
+    clock.assertCursorShown();
     const path = reach(cursor, to, { size, duration, speed, drag, rand });
     const start = Date.now();
     for (let i = 1, t = 0; t < 1; i++) {
@@ -215,7 +216,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     /** The window in front, whichever App owns it, offering Accessibility locators. */
     get page() { return locators.page('front'); },
     app: locators.app,
-    wait, time, at: clock.at, focus: clock.focus, say: clock.say, fastForward: clock.fastForward,
+    wait, time, at: clock.at, focus: clock.focus, say: clock.say, fastForward: clock.fastForward, hideCursor: clock.hideCursor, showCursor: clock.showCursor,
     move: (x, y, duration) => glide({ x, y }, { duration }), hover, click, press, type, drag, mask, switchTo,
     async scroll() { throw new Error('d.scroll works only on pages for now, not in a Take of Apps'); },
   };

@@ -80,7 +80,7 @@ export function titleWith(title, words) {
 
 /** A complete Edit: the defaults under whatever `edit` names. */
 export function withDefaults(edit) {
-  return merge({ schemaVersion: EDIT_VERSION, ...DEFAULT_STYLE, output: { ...DEFAULT_STYLE.output, fps: 60 }, camera: { ...DEFAULT_STYLE.camera, targets: [], scrolls: [] }, tabs: { ...DEFAULT_STYLE.tabs, placement: [] }, shortcuts: [], fastForward: [], masks: [], narration: { volume: 1, lines: [] } }, edit);
+  return merge({ schemaVersion: EDIT_VERSION, ...DEFAULT_STYLE, output: { ...DEFAULT_STYLE.output, fps: 60 }, camera: { ...DEFAULT_STYLE.camera, targets: [], scrolls: [] }, tabs: { ...DEFAULT_STYLE.tabs, placement: [] }, shortcuts: [], fastForward: [], masks: [], cursorHidden: [], narration: { volume: 1, lines: [] } }, edit);
 }
 
 // Seconds after a click within which the App's focus moving to what holds its target counts as the click's.
@@ -152,7 +152,8 @@ export function addressBar(config, timeline) {
  * word timings stay in the Take's Narration, since they change only with new audio. The Shortcuts the
  * Timeline recorded are the ones shown, so one can be relabeled or removed without recording again, and
  * so are the waits the Scenario fast-forwarded (`d.fastForward`), so one can be retimed (time-map.js),
- * and the elements it masked (`d.mask`), so a mask can be retimed, restyled or removed (masks.js).
+ * the elements it masked (`d.mask`), so a mask can be retimed, restyled or removed (masks.js), and
+ * where it hid the Cursor (`d.hideCursor`), so a span can be retimed or removed (cursor.js).
  */
 export function createEdit(config, timeline, focus, wide = []) {
   return withDefaults({
@@ -163,6 +164,7 @@ export function createEdit(config, timeline, focus, wide = []) {
     camera: { ...config.camera, targets: cameraTargets(timeline, focus, wide, config.camera), scrolls: timeline.events.filter(event => event.type === 'scroll').map(({ t, end }) => ({ start: t, end })) }, tabs: config.tabs,
     shortcuts: timeline.events.filter(event => event.type === 'shortcut').map(({ t, keys }) => ({ t, keys })),
     fastForward: timeline.events.filter(event => event.type === 'fastForward').map(({ t, end, rate }) => ({ start: t, end, rate })),
+    cursorHidden: timeline.events.filter(event => event.type === 'cursorHidden').map(({ t, end }) => ({ start: t, ...(end !== undefined && { end }) })),
     masks: timeline.events.filter(event => event.type === 'mask').map(({ type, t, end, effect, element, ...params }) => ({ effect, element, start: t, ...(end !== null && end !== undefined && { end }), ...params })),
     narration: { lines: timeline.events.filter(event => event.type === 'say').map(event => ({ id: event.id, start: event.t })) },
     title: config.title,

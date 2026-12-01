@@ -62,6 +62,8 @@ Only `name` and `url` are required in config; a Scenario of a desktop App names 
 | `say(id, text?)` | Start a Narration Line. With `--narration` it waits until the Line's audio ends; without, `text` is required and it does not wait. Its `word(text)` waits until the voice reaches that text of the Line. See [narration.md](narration.md). |
 | `fastForward(wait, { rate=4 })` | Run `wait`, a function that waits on the page, such as `() => reply.waitFor()`, and return its result; the Final plays that span `rate` times faster. |
 | `mask(locator, { effect='blur', ... })` | Mask every element the locator matches, in any Tab, from now until the returned `end()` is called or the Take ends. `effect` is `'blur'`, `'cover'` or `'spotlight'`. See Masks below. |
+| `hideCursor()` | Fade the Cursor out of the Final from now until `showCursor()`, or to the end. While it is hidden, an action that moves the pointer (`move`, `hover`, `click`, `type`, `drag`, `scroll`, and `switchTo` a window of an App) fails the Take; `press` still works. When to hide it is in [directing.md](directing.md). |
+| `showCursor()` | Fade the Cursor back in where it rests. |
 | `switchTo(page)` | Bring a Tab back in front, such as the first page after a new tab opened over it. See Tabs below. In a Take of several Apps, bring a window in front; see Apps below. |
 | `time()` | Seconds elapsed since capture started. |
 
@@ -78,6 +80,8 @@ Capture records the cursor shape the page asks for (a hand over links, an I-beam
 The camera follows the clicks, typing and drags the page observed, in any frame; how it moves, and when to steer it with `focus`, is in [directing.md](directing.md), Camera.
 
 `fastForward` eases into and out of the faster speed inside the span; the page, the Cursor and click effects speed up with it, while the camera, keycaps and Subtitles keep their pace. To show viewers the speed-up, turn on the Edit's `fastForwardBadge` ([styling.md](styling.md)). A Line cannot play faster, so `say` inside `fastForward` fails the Take: say it before the wait. Each span is copied into `edit.json` as `fastForward: [{ "start": 3.2, "end": 9.8, "rate": 4 }]` (Source seconds), where it can be retimed or removed without recording again. What to fast-forward is in [directing.md](directing.md).
+
+Each span `hideCursor` starts is copied into `edit.json` as `cursorHidden: [{ "start": 12.3, "end": 15 }]` (Source seconds; without `end` it lasts to the end of the Take), where it can be retimed or removed, or a span added, without recording again. The Cursor fades out over 0.3 s of the Final after a span starts and back in over 0.3 s before it ends.
 
 ## Scrolling
 

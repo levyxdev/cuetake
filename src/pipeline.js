@@ -145,7 +145,7 @@ export function timelineOf(take, stopped, observed, notes, startedAtMs) {
     events: [
       ...[...observed].flatMap(([tab, seen]) => inTab(seen.events, tab)).filter(event => !selectedAll(event)),
       ...notes.focus.map(f => ({ type: 'focus', ...f })), ...notes.said.map(line => ({ type: 'say', ...line })), ...notes.forwarded.map(span => ({ type: 'fastForward', ...span })), ...(notes.masks ?? []).map(mask => ({ type: 'mask', ...mask })),
-      ...(notes.scrolls ?? []).map(span => ({ type: 'scroll', ...span })),
+      ...(notes.scrolls ?? []).map(span => ({ type: 'scroll', ...span })), ...(notes.hidden ?? []).map(span => ({ type: 'cursorHidden', ...span })),
       ...stopped.tabs.flatMap(tab => inTab(tab.navigations.map(load => ({ type: 'navigate', ...load })), tab.id)),
       ...stopped.fronts.filter(front => front.t > 0).map(front => ({ type: 'front', ...front })),
     ].sort((a, b) => a.t - b.t),
@@ -173,7 +173,7 @@ export function desktopTimelineOf({ apps, viewport, scale }, stopped, notes) {
     events: [
       ...notes.focus.map(f => ({ type: 'focus', ...f })), ...notes.said.map(line => ({ type: 'say', ...line })), ...notes.forwarded.map(span => ({ type: 'fastForward', ...span })),
       ...notes.events.map(event => ({ ...event, tab: 0 })), ...(stopped.focused ?? []).map(f => ({ type: 'focused', ...f, tab: 0 })),
-      ...(notes.masks ?? []).map(mask => ({ type: 'mask', ...mask })),
+      ...(notes.masks ?? []).map(mask => ({ type: 'mask', ...mask })), ...(notes.hidden ?? []).map(span => ({ type: 'cursorHidden', ...span })),
     ].sort((a, b) => a.t - b.t),
   };
 }

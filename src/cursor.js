@@ -12,6 +12,23 @@ function lastAt(list, t, time) {
   return found;
 }
 
+/** Seconds of the Final over which the Cursor fades out where it is hidden, and back in. */
+export const CURSOR_FADE = 0.3;
+
+/**
+ * The spans of the Final, in Final seconds, where the Cursor is hidden: each the Edit lists
+ * (`cursorHidden`, in Source seconds, moved by `outputAt`), open to the end when it has none, and one
+ * from `endWide` before the end, as the camera heads back wide.
+ */
+export function cursorHiddenSpans(cursorHidden, outputAt, { duration, endWide }) {
+  return [...cursorHidden.map(({ start, end }) => ({ start: outputAt(start), end: end === undefined ? Infinity : outputAt(end) })), { start: duration - endWide, end: Infinity }];
+}
+
+/** How hidden the Cursor is at Final time `t`, 0 shown to 1 gone: it fades out over `fade` after a span starts and back in over `fade` before it ends. */
+export function cursorHiddenAt(spans, t, fade = CURSOR_FADE) {
+  return Math.max(0, ...spans.map(({ start, end }) => Math.min(1, Math.max(0, Math.min((t - start) / fade, (end - t) / fade)))));
+}
+
 /** The pointer position at `t`, interpolated between samples; null before the first sample. */
 export function pointerAt(pointer, t) {
   const low = lastAt(pointer, t, sample => sample[0]);

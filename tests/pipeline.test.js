@@ -8,7 +8,7 @@ import { captureSeconds } from '../src/tab-capture.js';
 import { drawsWithGpu } from '../src/environment.js';
 import { fitZoom, cropAround, zoomSegments, cameraTrack } from '../src/camera.js';
 import { cameraTargets, createEdit, DEFAULT_STYLE, withDefaults, addressBar, addressOf, merge } from '../src/edit.js';
-import { pointerAt, presses, sparksAt, heldSpans, pressScale, shapeAt, drawnShape, cursorTrack } from '../src/cursor.js';
+import { pointerAt, presses, sparksAt, heldSpans, pressScale, shapeAt, drawnShape, cursorTrack, cursorHiddenSpans, cursorHiddenAt } from '../src/cursor.js';
 import { random, reachMs, reach, landing, pauseMs, typingDelays, scrollMs } from '../src/motion.js';
 import { atShortSide, layout, windowBox, cameraView, onScreen, cueOnTop, brandHue, brandColor, previewSheet } from '../src/stage.js';
 import { draw as drawSubtitles } from '../src/styles/subtitles.js';
@@ -269,6 +269,23 @@ test('an explicit focus replaces only the automatic targets inside its own span,
   const timeline = { events: [{ type: 'click', t: 1, x: 0, y: 0, box }, { type: 'click', t: 8, x: 0, y: 0, box }] };
   const focus = [{ t: 1.2, box: small(100, 100) }];
   expect(cameraTargets(timeline, focus, [], camera)).toEqual([{ ...focus[0], still: true }, { t: 8, box }]);
+});
+
+test('the Cursor fades out over 0.3 s where it is hidden, back in before it shows, and out as the Final ends wide', () => {
+  // A fast-forward doubles the pace from 5 s of Source on: Source 6 is Final 5.5.
+  const outputAt = t => t < 5 ? t : 5 + (t - 5) / 2;
+  const spans = cursorHiddenSpans([{ start: 2, end: 4 }, { start: 6 }], outputAt, { duration: 12, endWide: 1.5 });
+  expect(spans).toEqual([{ start: 2, end: 4 }, { start: 5.5, end: Infinity }, { start: 10.5, end: Infinity }]);
+  expect(cursorHiddenAt(spans, 1.9)).toBe(0);
+  expect(cursorHiddenAt(spans, 2.15)).toBeCloseTo(0.5, 9);
+  expect(cursorHiddenAt(spans, 3)).toBe(1);
+  expect(cursorHiddenAt(spans, 3.85)).toBeCloseTo(0.5, 9);
+  expect(cursorHiddenAt(spans, 4)).toBe(0);
+  expect(cursorHiddenAt(spans, 100)).toBe(1);
+  // Without hidden spans the Cursor still leaves as the camera heads back wide.
+  const ending = cursorHiddenSpans([], t => t, { duration: 12, endWide: 1.5 });
+  expect(cursorHiddenAt(ending, 10.4)).toBe(0);
+  expect(cursorHiddenAt(ending, 10.8)).toBe(1);
 });
 
 test('each target zooms to fit its box with padding, capped, and boxes that would barely zoom stay wide', () => {
@@ -1949,6 +1966,39 @@ test('the Director of a Take of Apps keeps time, says Lines, fast-forwards and f
   expect(notes.focus).toEqual([{ t: 1, box: { x: 10, y: 20, width: 300, height: 40 }, tab: 0 }]);
   expect(notes.said).toMatchObject([{ id: 'open', text: 'Open a document' }]);
   expect(notes.forwarded).toMatchObject([{ rate: 3 }]);
+});
+
+test('the Director hides and shows the Cursor, and refuses to move the pointer while it is hidden', async () => {
+  const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] };
+  const d = createAppDirector({ startedAt: Date.now(), helper: fakeHelper(textEdit()) }, notes);
+  expect(() => d.showCursor()).toThrow('d.showCursor was called while the Cursor shows; hide it first with d.hideCursor()');
+  d.hideCursor();
+  expect(() => d.hideCursor()).toThrow('d.hideCursor was called while the Cursor is already hidden, since 0.00 s; remove this call, or d.showCursor() before it');
+  await expect(d.move(10, 10)).rejects.toThrow('The pointer cannot move while the Cursor is hidden, since 0.00 s; call d.showCursor() first');
+  await expect(d.click({ x: 10, y: 10 })).rejects.toThrow('The pointer cannot move while the Cursor is hidden');
+  expect(notes.pointer).toEqual([]);
+  await d.wait(20);
+  d.showCursor();
+  await d.move(10, 10, 0);
+  d.hideCursor();
+  expect(notes.hidden).toEqual([{ t: expect.any(Number), end: expect.any(Number) }, { t: expect.any(Number) }]);
+  expect(notes.hidden[0].end).toBeGreaterThan(notes.hidden[0].t);
+});
+
+test('the first Edit hides the Cursor where the Scenario did, and a Look keeps that out', () => {
+  const notes = { focus: [], said: [], forwarded: [], pointer: [], events: [], hidden: [{ t: 2, end: 3 }, { t: 6 }] };
+  const timeline = desktopTimelineOf({ apps: [{ path: 'com.apple.TextEdit', args: [] }], viewport: desktopViewport, scale: 2 }, { duration: 8, windows: sidecarWindows }, notes);
+  expect(timeline.events).toEqual([{ type: 'cursorHidden', t: 2, end: 3 }, { type: 'cursorHidden', t: 6 }]);
+  const edit = createEdit(scenarioSchema.parse({ name: 'notes', app: { path: 'com.apple.TextEdit' } }), timeline, []);
+  expect(edit.cursorHidden).toEqual([{ start: 2, end: 3 }, { start: 6 }]);
+  expect(withDefaults({}).cursorHidden).toEqual([]);
+  expect(lookFromEdit(edit)).not.toHaveProperty('cursorHidden');
+  expect(applyLook(edit, lookFromEdit(withDefaults({}))).cursorHidden).toEqual(edit.cursorHidden);
+  // A Take of a page carries them the same way.
+  const stopped = { durationSeconds: 8, fronts: [], tabs: [{ id: 0, opener: null, opened: 0, closed: null, viewport: main, url: 'https://app.test/', start: 0, navigations: [] }] };
+  const observed = new Map([[0, { pointer: [], shapes: [], events: [], turned: [], unplaced: [] }]]);
+  const page = timelineOf({ url: 'https://app.test/', viewport: main, scale: 2 }, stopped, observed, notes, 50_000);
+  expect(createEdit(scenarioSchema.parse({ name: 'demo', url: 'https://app.test/' }), page, []).cursorHidden).toEqual(edit.cursorHidden);
 });
 
 test('the Director of a Take of Apps refuses a focus on anything but a box of finite numbers, at the call', () => {

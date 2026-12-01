@@ -194,11 +194,13 @@ function notBox(value) {
 export const options = (value, key) => typeof value === 'number' ? { [key]: value } : value ?? {};
 
 /**
- * The Director's clock, shared by pages and Apps: waits, camera focus targets, Lines and fast-forwarded
- * waits, timed from `startedAt` (epoch ms) and noted in `notes`. `front()` is the Tab a focus target is
- * in. `state.waited` turns true once the Scenario first waits.
+ * The Director's clock, shared by pages and Apps: waits, camera focus targets, Lines, fast-forwarded
+ * waits and where the Cursor is hidden (`hidden`, { t, end? }), timed from `startedAt` (epoch ms) and
+ * noted in `notes`. `front()` is the Tab a focus target is in. `state.waited` turns true once the
+ * Scenario first waits.
  */
-export function clockOf({ startedAt, voiced = null }, { focus: focusTargets, said, forwarded }, front) {
+export function clockOf({ startedAt, voiced = null }, notes, front) {
+  const { focus: focusTargets, said, forwarded } = notes, hidden = notes.hidden ??= [];
   const state = { waited: false, forwarding: null };
   // Node's clock, not a page's, since the page in front may close mid-wait.
   const wait = ms => { state.waited = true; return new Promise(resolve => setTimeout(resolve, Math.max(0, ms))); };
@@ -258,7 +260,23 @@ export function clockOf({ startedAt, voiced = null }, { focus: focusTargets, sai
     }
     return Object.assign(voiced ? at(t + line.duration) : Promise.resolve(), { word });
   }
-  return { state, wait, time, at, focus, fastForward, say };
+  /** The span the Cursor is hidden in now, if any. */
+  const hiding = () => hidden.at(-1)?.end === undefined ? hidden.at(-1) : null;
+  /** Hides the Cursor in the Final from now until `showCursor`, or to the end. */
+  function hideCursor() {
+    if (hiding()) throw new Error(`d.hideCursor was called while the Cursor is already hidden, since ${hiding().t.toFixed(2)} s; remove this call, or d.showCursor() before it`);
+    hidden.push({ t: time() });
+  }
+  /** Shows the Cursor again where it rests. */
+  function showCursor() {
+    if (!hiding()) throw new Error('d.showCursor was called while the Cursor shows; hide it first with d.hideCursor()');
+    hiding().end = time();
+  }
+  /** Refuses to move the pointer while the Cursor is hidden: the viewer would see the page react to nothing. */
+  function assertCursorShown() {
+    if (hiding()) throw new Error(`The pointer cannot move while the Cursor is hidden, since ${hiding().t.toFixed(2)} s; call d.showCursor() first`);
+  }
+  return { state, wait, time, at, focus, fastForward, say, hideCursor, showCursor, assertCursorShown };
 }
 
 /**
@@ -278,7 +296,7 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
   Object.assign(notes, { elements, masks, scrolls, replaced });
   let cursor = { x: 0, y: 0, tab: tabs.front.id };
   const rand = random(seed);
-  const clock = clockOf({ startedAt, voiced }, notes, () => tabs.front.id), { wait, time, focus, fastForward, say } = clock;
+  const clock = clockOf({ startedAt, voiced }, notes, () => tabs.front.id), { wait, time, focus, fastForward, say, hideCursor, showCursor } = clock;
   const pause = name => wait(pauseMs(name, speed, rand));
   /** Moves the front Tab's mouse; where its page cannot see the pointer, the Director notes the path itself. */
   async function point(front, x, y) {
@@ -301,6 +319,7 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
     return front;
   }
   async function glide(to, { size, duration, drag } = {}) {
+    clock.assertCursorShown();
     const front = await inFront();
     const path = reach(cursor, to, { size, duration, speed, drag, rand });
     // Progress follows the clock, so a page slow to take each move cannot stretch the move.
@@ -485,6 +504,8 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
    */
   async function scroll(locator, opts) {
     const { duration, block = 'start', inline = 'nearest' } = options(opts, 'duration');
+    // A scroll may move the pointer onto a container, so it needs the Cursor shown, whether or not it does.
+    clock.assertCursorShown();
     for (const [name, value] of [['block', block], ['inline', inline]]) if (!ALIGNS.includes(value)) throw new Error(`d.scroll needs ${name} ${ALIGNS.map(a => `'${a}'`).join(', ')}, not '${value}'`);
     const target = await located(locator, 'Scroll'), times = new Map(), sent = new Map(), start = time();
     // Each failure names the call, so a Scenario with many scrolls says which one failed and when.
@@ -539,6 +560,6 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
   return {
     /** The Tab in front. */
     get page() { return tabs.front.page; },
-    wait, time, at: clock.at, move, hover, click, press, type, drag, scroll, focus, say, fastForward, mask, switchTo,
+    wait, time, at: clock.at, move, hover, click, press, type, drag, scroll, focus, say, fastForward, mask, switchTo, hideCursor, showCursor,
   };
 }

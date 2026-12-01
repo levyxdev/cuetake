@@ -7,7 +7,7 @@ import { absolute, bundle, codeRefs, fileRefs } from './styles.js';
 
 /**
  * A Look is the part of an Edit that does not depend on one Take: everything except camera targets and scrolls,
- * the address bar's url and its changes, the Title's words, where popups sit, the frame rate, the Shortcuts, the fast-forwards, the masks and the Narration's Lines. A
+ * the address bar's url and its changes, the Title's words, where popups sit, the frame rate, the Shortcuts, the fast-forwards, the masks, where the Cursor is hidden and the Narration's Lines. A
  * Look may also name the `viewport` a page is captured at, which `record --look` reads and the Edit never holds. A
  * Look sets only what it names, and is not validated.
  */
@@ -15,7 +15,7 @@ export const mergeLook = merge;
 
 /** The Look an Edit carries. */
 export function lookFromEdit(edit) {
-  const { schemaVersion, narration, shortcuts, fastForward, masks, output: { fps, ...output } = {}, frame, camera: { targets, scrolls, ...camera } = {}, tabs: { placement, ...tabs } = {}, ...rest } = edit;
+  const { schemaVersion, narration, shortcuts, fastForward, masks, cursorHidden, output: { fps, ...output } = {}, frame, camera: { targets, scrolls, ...camera } = {}, tabs: { placement, ...tabs } = {}, ...rest } = edit;
   const { url, urls, ...styling } = frame ?? {};
   return { ...rest, output, frame: styling, camera, tabs, title: titleWith(edit.title) };
 }
@@ -28,7 +28,7 @@ export function lookParts(look) {
 
 /**
  * The Edit with a Look adopted. Camera targets, the frame rate, the Shortcuts, the fast-forwards, the
- * masks, the Lines and where popups sit stay; the address bar keeps its url and changes, else shows `host`,
+ * masks, where the Cursor is hidden, the Lines and where popups sit stay; the address bar keeps its url and changes, else shows `host`,
  * and the Title keeps its words.
  * The Look's viewport is for Capture: a recorded page keeps its own, and the window is fitted again (ADR 0013).
  */
