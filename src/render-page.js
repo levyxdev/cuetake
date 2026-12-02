@@ -31,7 +31,7 @@ import { inWindow, tabTrack, windowMaps } from '/tabs.js';
 import { cropAt, exposure, moments, shutterOf } from '/shutter.js';
 import { mergedPast, maskProblems, maskTrack } from '/masks.js';
 import { drawnWindows, windowsAt } from '/desktop.js';
-import { SOUND_FADE, heardInFinal, soundProblems } from '/sound.js';
+import { SOUND_FADE, audioPowers, heardInFinal, soundProblems } from '/sound.js';
 
 const VERTEX = `#version 300 es
 in vec2 p; void main() { gl_Position = vec4(p, 0, 1); }`;
@@ -1201,7 +1201,8 @@ async function decodeAudioTrack(track) {
 
 /**
  * Reads a Final's container metadata and decodes every frame and audio packet. `lines` ([{ id, url,
- * audio }]) are decoded too, giving each Line's duration or the reason it cannot be read.
+ * audio }]) are decoded too, giving each Line's duration or the reason it cannot be read. `powers` are
+ * the levels of its audio as a viewer hears it (sound.js audioPowers), null without an audio track.
  */
 window.cuetakeInspect = async (url, lines = []) => {
   const input = new MB.Input({ formats: MB.ALL_FORMATS, source: new MB.UrlSource(url) });
@@ -1217,11 +1218,15 @@ window.cuetakeInspect = async (url, lines = []) => {
     audio = { codec: await audioTrack.getCodecParameterString(), sampleRate: audioTrack.sampleRate, channels: audioTrack.numberOfChannels, duration: await audioTrack.computeDuration() };
     try { audio = { ...audio, ...await decodeAudioTrack(audioTrack) }; } catch (error) { audio.error = error.message; }
   }
+  // Decoded whole, as a player does, so the encoder's priming is skipped and each sample sits at its time in the Final.
+  const powers = audio && !audio.error ? await fetch(url).then(response => response.arrayBuffer())
+    .then(bytes => new OfflineAudioContext(1, 1, SAMPLE_RATE).decodeAudioData(bytes))
+    .then(buffer => audioPowers(buffer.getChannelData(0), buffer.sampleRate), () => null) : null;
   const measured = await Promise.all(lines.map(line => decodeLines([line]).then(([buffer]) => ({ id: line.id, duration: buffer.duration }), error => ({ id: line.id, error: error.message }))));
   return {
     codec: await track.getCodecParameterString(), width: track.displayWidth, height: track.displayHeight,
     duration: await track.computeDuration(), fps: +stats.averagePacketRate.toFixed(3), packets: stats.packetCount, decodedFrames: frames,
-    audio, lines: measured,
+    audio, lines: measured, powers,
   };
 };
 

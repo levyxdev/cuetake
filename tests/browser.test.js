@@ -1507,6 +1507,7 @@ test('a Take hears the page only where the Scenario unmuted it, and where its Ed
     // The page plays from the first click on, heard only from the unmute to the mute; the next page plays unheard.
     await fs.writeFile(join(dir, 'tone.mjs'), `export const config = ${JSON.stringify(config)};
 export async function run(d) {
+  await d.wait(500);
   await d.click('#play');
   await d.wait(700);
   d.unmute();
@@ -1532,6 +1533,8 @@ export async function run(d) {
     // A Final without Lines still has audio as long as its video, which verify checked.
     expect(verification.media.audio).toMatchObject({ channels: 1, sampleRate: 48000 });
     expect(Math.abs(verification.media.audio.duration - verification.media.duration)).toBeLessThan(0.05);
+    // verify finds the span loud, and has no Lines to compare it with.
+    expect(verification.warnings.filter(warning => warning.includes('Sound'))).toEqual([]);
     const length = verification.media.duration;
     const [unheard, heard, after] = await audioLevels(browser, final, [[first + 0.3, start - 0.1], [start + 0.1, end - 0.1], [end + 0.1, length - 0.05]]);
     expect(unheard).toBeLessThan(0.001);
@@ -1554,6 +1557,13 @@ export async function run(d) {
     expect(half).toBeGreaterThan(0.12); expect(half).toBeLessThan(heard * 0.6);
     expect(early).toBeGreaterThan(0.12);
     expect(next).toBeGreaterThan(0.12);
+
+    // A span where the page played nothing yet, before the first click, is named as nearly silent; the loud one is not.
+    await fs.writeFile(join(take, 'edit.json'), JSON.stringify({ ...edit, sound: { volume: 1, heard: [{ start: 0.1, end: first - 0.2 }, { start, end }] } }));
+    await renderTake(take);
+    expect((await verifyTake(take)).warnings.filter(warning => warning.includes('Sound'))).toEqual([
+      `The span of Sound from 0.10 s (0.10 to ${(first - 0.2).toFixed(2)} s of the Final) is nearly silent: the page's sound may have been blocked or never started. Start it with a click in the Scenario before d.unmute(), or move or remove the span in sound.heard.`,
+    ]);
 
     // Without a span the Final has no audio, as before Sound; verify then refuses an Edit that hears Sound.
     await fs.writeFile(join(take, 'edit.json'), JSON.stringify({ ...edit, sound: { volume: 1, heard: [] } }));

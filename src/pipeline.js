@@ -22,6 +22,7 @@ import { absolute, BUILTINS, bundle, forRender } from './styles.js';
 import { burnsIn, cuesFor, isCjk, lineProblems, phraseProblem, toSrt, toVtt, withRows } from './narration.js';
 import { linesInFinal, timeMap } from './time-map.js';
 import { maskWarnings } from './masks.js';
+import { heardInFinal, soundWarnings } from './sound.js';
 import pkg from '../package.json' with { type: 'json' };
 
 const SCHEMA_VERSION = 5;
@@ -577,10 +578,14 @@ export async function verifyTake(directory) {
   if (problems.length) throw new Error(`Final failed verification: ${problems.join('; ')}`);
   const capture = await readJson(join(dir, 'capture.json')), several = capture.tabs.length > 1;
   const tabOf = id => timeline.tabs.find(tab => tab.id === id);
-  const { lines, ...final } = media;
+  const { lines, powers, ...final } = media;
+  // Where the Final plays Sound and Lines, for verify to measure each where it alone plays.
+  const heard = heardInFinal(edit.sound.heard, map, project.duration);
+  const spokenInFinal = spoken ? linesInFinal(spoken.lines.map(line => ({ ...line, duration: lines.find(measured => measured.id === line.id).duration })), map).lines : [];
   const verification = {
     passed: true, checkedAt: new Date().toISOString(), media: final,
-    warnings: [...capture.tabs.flatMap(stats => captureWarnings(stats, config.capture.resolutionScale, several ? tabOf(stats.tab) : null)), ...timelineWarnings(timeline), ...maskWarnings(edit.masks, timeline.elements), ...(timeline.windows ? desktopWarnings(timeline, capture.tabs[0]) : [])],
+    warnings: [...capture.tabs.flatMap(stats => captureWarnings(stats, config.capture.resolutionScale, several ? tabOf(stats.tab) : null)), ...timelineWarnings(timeline), ...maskWarnings(edit.masks, timeline.elements), ...(timeline.windows ? desktopWarnings(timeline, capture.tabs[0]) : []),
+      ...(heard.length && powers ? soundWarnings({ volume: edit.sound.volume, heard, lines: spokenInFinal, powers }) : [])],
     sources: capture.tabs.map(stats => ({ tab: stats.tab, settings: stats.settings, ...summarizeFrames(stats.frames, stats.duration), ...(stats.pageFrames && { pageFramesPerSecond: stats.pageFrames }) })), fullDecode: 'passed',
     ...(spoken && { narration: { lines: spoken.lines.map(({ id, start }) => ({ id, start, duration: lines.find(line => line.id === id).duration })), subtitles: SUBTITLE_FILES.map(([name]) => name), burned: burnsIn(edit.subtitles) } }),
   };
