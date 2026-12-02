@@ -21,8 +21,8 @@ import { ensureHome } from './home.js';
 import { absolute, BUILTINS, bundle, forRender } from './styles.js';
 import { burnsIn, cuesFor, heardProblems, isCjk, lineProblems, phraseProblem, toSrt, toVtt, withRows } from './narration.js';
 import { linesInFinal, timeMap } from './time-map.js';
-import { soundProblems } from './sound.js';
 import { maskWarnings } from './masks.js';
+import { heardInFinal, soundProblems, soundWarnings } from './sound.js';
 import pkg from '../package.json' with { type: 'json' };
 
 const SCHEMA_VERSION = 5;
@@ -517,14 +517,12 @@ async function narrationProblems(dir, edit, narration, media, map, end) {
 }
 
 /**
- * What Render refuses in the Edit's Sound: a span it cannot play, or one heard under a Line, placed by
- * its measured duration, or in a fast-forward of a Take `duration` Source seconds long.
+ * What Render refuses in the Edit's Sound: a span it cannot play, or one heard under a placed Line
+ * (`lines`, in Final time) or in a fast-forward of a Take `duration` Source seconds long.
  */
-function heardInFinalProblems(edit, narration, media, map, duration) {
+function heardInFinalProblems(edit, lines, map, duration) {
   const problems = soundProblems(edit.sound);
   if (problems.length) return problems;
-  const measured = new Map(media.lines.map(line => [line.id, line.duration]));
-  const lines = narration ? linesInFinal(narration.lines.filter(line => measured.get(line.id) !== undefined).map(line => ({ ...line, duration: measured.get(line.id) })), map).lines : [];
   return heardProblems(edit.sound.heard, { lines, fastForward: edit.fastForward, map, duration });
 }
 
@@ -580,21 +578,27 @@ export async function verifyTake(directory) {
   const media = await inspectFinal(join(dir, 'final.mp4'), spoken?.lines ?? []);
   const { fps } = edit.output, map = timeMap(edit.fastForward, project.duration);
   const expected = { ...outputSize(edit), fps, frames: Math.round(map.duration * fps) };
+  // Each Line in Final time, as long as its measured audio; one whose audio does not decode is left out.
+  const measured = new Map(media.lines.map(line => [line.id, line.duration]));
+  const spokenInFinal = spoken ? linesInFinal(spoken.lines.filter(line => measured.get(line.id) !== undefined).map(line => ({ ...line, duration: measured.get(line.id) })), map).lines : [];
   const problems = [
     media.width !== expected.width || media.height !== expected.height ? `size ${media.width}×${media.height}, expected ${expected.width}×${expected.height}` : null,
     Math.abs(media.fps - expected.fps) > 0.01 ? `${media.fps} fps, expected ${expected.fps}` : null,
     media.packets !== expected.frames ? `${media.packets} frames, expected ${expected.frames}` : null,
     media.decodedFrames !== media.packets ? `only ${media.decodedFrames} of ${media.packets} frames decoded` : null,
     ...(spoken ? await narrationProblems(dir, edit, spoken, media, map, expected.frames / fps) : edit.sound.heard.length ? audioProblems(media, 'hears Sound') : []),
-    ...heardInFinalProblems(edit, spoken, media, map, project.duration),
+    ...heardInFinalProblems(edit, spokenInFinal, map, project.duration),
   ].filter(Boolean);
   if (problems.length) throw new Error(`Final failed verification: ${problems.join('; ')}`);
   const capture = await readJson(join(dir, 'capture.json')), several = capture.tabs.length > 1;
   const tabOf = id => timeline.tabs.find(tab => tab.id === id);
-  const { lines, ...final } = media;
+  const { lines, powers, ...final } = media;
+  // Where the Final plays Sound and Lines, for verify to measure each where it alone plays.
+  const heard = heardInFinal(edit.sound.heard, map, project.duration);
   const verification = {
     passed: true, checkedAt: new Date().toISOString(), media: final,
-    warnings: [...capture.tabs.flatMap(stats => captureWarnings(stats, config.capture.resolutionScale, several ? tabOf(stats.tab) : null)), ...timelineWarnings(timeline), ...maskWarnings(edit.masks, timeline.elements), ...(timeline.windows ? desktopWarnings(timeline, capture.tabs[0]) : [])],
+    warnings: [...capture.tabs.flatMap(stats => captureWarnings(stats, config.capture.resolutionScale, several ? tabOf(stats.tab) : null)), ...timelineWarnings(timeline), ...maskWarnings(edit.masks, timeline.elements), ...(timeline.windows ? desktopWarnings(timeline, capture.tabs[0]) : []),
+      ...(heard.length && powers ? soundWarnings({ volume: edit.sound.volume, heard, lines: spokenInFinal, powers }) : [])],
     sources: capture.tabs.map(stats => ({ tab: stats.tab, settings: stats.settings, ...summarizeFrames(stats.frames, stats.duration), ...(stats.pageFrames && { pageFramesPerSecond: stats.pageFrames }) })), fullDecode: 'passed',
     ...(spoken && { narration: { lines: spoken.lines.map(({ id, start }) => ({ id, start, duration: lines.find(line => line.id === id).duration })), subtitles: SUBTITLE_FILES.map(([name]) => name), burned: burnsIn(edit.subtitles) } }),
   };

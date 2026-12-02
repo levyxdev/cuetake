@@ -24,7 +24,7 @@ import { shortcutKeys, keycapShows, keycapTrack } from '../src/shortcuts.js';
 import { timeMap, fastForwardProblems, retimed, linesInFinal, badgeAt } from '../src/time-map.js';
 import { windowMaps, tabTrack, inWindow, carried, seenBy } from '../src/tabs.js';
 import { maskTrack, maskProblems, maskWarnings, mergedPast } from '../src/masks.js';
-import { soundProblems, heardInFinal } from '../src/sound.js';
+import { soundProblems, heardInFinal, audioPowers, soundWarnings } from '../src/sound.js';
 import { windowsAt, drawnWindows, desktopWarnings, titleBarSpot, desktopFor } from '../src/desktop.js';
 import { createAppDirector } from '../src/app-director.js';
 import { macKeys } from '../src/mac-keys.js';
@@ -2085,6 +2085,39 @@ test('Sound is heard in Final time, each span to its end or the end of the Take'
   expect(open.end - open.start).toBeCloseTo(1, 9);
   // A span past the Take plays to its end; one after it, not at all.
   expect(heardInFinal([{ start: 1, end: 30 }, { start: 12 }], timeMap([], 10), 10)).toEqual([{ start: 1, end: 10, from: 1 }]);
+});
+
+/** A mono 48 kHz track `seconds` long, silent but for a 440 Hz tone of amplitude `amplitude` over each [from, to] of `tones`. */
+function track(seconds, tones) {
+  const rate = 48000, samples = new Float32Array(Math.round(seconds * rate));
+  for (const [from, to, amplitude] of tones) for (let i = Math.round(from * rate); i < Math.round(to * rate); i++) samples[i] = amplitude * Math.sin(2 * Math.PI * 440 * i / rate);
+  return audioPowers(samples, rate);
+}
+
+test('verify warns about a heard span that is nearly silent, naming it, and not about one the page plays in', () => {
+  // The page plays from 2 to 4 s of the Final; the span from 5 s hears nothing, as when its sound was blocked.
+  const powers = track(8, [[2, 4, 0.5]]);
+  const heard = [{ start: 2, end: 4, from: 2 }, { start: 5, end: 7, from: 9.5 }];
+  expect(soundWarnings({ volume: 1, heard, lines: [], powers })).toEqual([
+    "The span of Sound from 9.50 s (5.00 to 7.00 s of the Final) is nearly silent: the page's sound may have been blocked or never started. Start it with a click in the Scenario before d.unmute(), or move or remove the span in sound.heard.",
+  ]);
+  // A Take that hears no Sound gets no warning about it.
+  expect(soundWarnings({ volume: 1, heard: [], lines: [{ id: 'a', start: 1, duration: 2 }], powers })).toEqual([]);
+});
+
+test('verify reports how much louder or quieter the heard Sound is than the Lines, and the volume that would match them', () => {
+  // Sound at half of full scale from 2 to 4 s; Lines at a quarter, 6 dB quieter, with a pause in the second.
+  const powers = track(10, [[2, 4, 0.5], [0.5, 1.5, 0.25], [4.5, 5.5, 0.25], [6, 7, 0.25]]);
+  const lines = [{ id: 'a', start: 0.5, duration: 1 }, { id: 'b', start: 4.5, duration: 2.5 }];
+  const heard = [{ start: 2, end: 4, from: 2 }];
+  const louder = 'The Sound in the heard spans is 6.0 dB louder than the Lines; sound.volume 0.4 would make it as loud as them.';
+  expect(soundWarnings({ volume: 0.8, heard, lines, powers })).toEqual([louder]);
+  // A silent span counts toward neither level; it only warns.
+  expect(soundWarnings({ volume: 0.8, heard: [...heard, { start: 7.5, end: 9, from: 7.5 }], lines, powers })[1]).toBe(louder);
+  const quiet = track(10, [[2, 4, 0.125], [0.5, 1.5, 0.25]]);
+  expect(soundWarnings({ volume: 1, heard, lines: lines.slice(0, 1), powers: quiet })).toEqual(['The Sound in the heard spans is 6.0 dB quieter than the Lines; sound.volume 2 would make it as loud as them.']);
+  // Without Lines there is nothing to compare it with.
+  expect(soundWarnings({ volume: 1, heard, lines: [], powers })).toEqual([]);
 });
 
 test('the Director of a Take of Apps refuses a focus on anything but a box of finite numbers, at the call', () => {

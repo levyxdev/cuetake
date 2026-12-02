@@ -40,3 +40,56 @@ export function heardInFinal(heard, map, duration) {
   return heard.filter(span => span.start < duration).sort((a, b) => a.start - b.start)
     .map(span => ({ start: map.outputAt(span.start), end: map.outputAt(Math.min(span.end ?? duration, duration)), from: span.start }));
 }
+
+/** Seconds of the Final over which verify measures the audio's level. */
+export const LEVEL_BLOCK = 0.1;
+/** The level in dB of full scale below which a span of Sound counts as nearly silent, at its loudest moment. */
+const SILENT_DB = -50;
+const decibels = power => 10 * Math.log10(power);
+
+/** The mean square of each LEVEL_BLOCK of mono `samples` at `sampleRate`, for verify to measure the Final's audio by. */
+export function audioPowers(samples, sampleRate) {
+  const size = Math.round(LEVEL_BLOCK * sampleRate), powers = [];
+  for (let at = 0; at < samples.length; at += size) {
+    const block = samples.subarray(at, at + size);
+    powers.push(block.reduce((sum, v) => sum + v * v, 0) / block.length);
+  }
+  return powers;
+}
+
+/** The powers of the blocks whose middle lies in a span of `spans` ([{ start, end }] in Final seconds). */
+const powersIn = (powers, spans) => powers.filter((_, i) => spans.some(({ start, end }) => (i + 0.5) * LEVEL_BLOCK >= start && (i + 0.5) * LEVEL_BLOCK < end));
+
+/**
+ * The level in dB of `powers` while they sound, gated as EBU R128 gates loudness: blocks under -70 dB, then
+ * those 10 dB under the mean of the rest, are left out, so pauses between words or sounds do not lower it.
+ * Null when nothing sounds.
+ */
+function level(powers) {
+  const mean = list => list.reduce((sum, p) => sum + p, 0) / list.length;
+  const sounding = powers.filter(p => decibels(p) >= -70);
+  if (!sounding.length) return null;
+  const gate = mean(sounding) / 10;
+  return decibels(mean(sounding.filter(p => p >= gate)));
+}
+
+/**
+ * What verify warns about the Sound the Final plays, from its audio's `powers` (audioPowers): each span of
+ * `heard` (heardInFinal) that is nearly silent, and how much louder or quieter than the Lines (`lines`, in
+ * Final time with their durations) the Sound is at `volume`. Spans of Sound and Lines never overlap, so each
+ * is measured where it alone plays. Never a reason to fail the Take.
+ */
+export function soundWarnings({ volume, heard, lines, powers }) {
+  const warnings = [];
+  for (const span of heard) {
+    const loudest = Math.max(...powersIn(powers, [span]));
+    if (!(decibels(loudest) >= SILENT_DB)) warnings.push(`The span of Sound from ${span.from.toFixed(2)} s (${span.start.toFixed(2)} to ${span.end.toFixed(2)} s of the Final) is nearly silent: the page's sound may have been blocked or never started. Start it with a click in the Scenario before d.unmute(), or move or remove the span in sound.heard.`);
+  }
+  const sound = heard.length ? level(powersIn(powers, heard)) : null;
+  const spoken = level(powersIn(powers, lines.map(({ start, duration }) => ({ start, end: start + duration }))));
+  if (sound !== null && spoken !== null) {
+    const difference = sound - spoken, matching = +(volume * 10 ** (-difference / 20)).toFixed(2);
+    warnings.push(`The Sound in the heard spans is ${Math.abs(difference).toFixed(1)} dB ${difference >= 0 ? 'louder' : 'quieter'} than the Lines; sound.volume ${matching} would make it as loud as them.`);
+  }
+  return warnings;
+}

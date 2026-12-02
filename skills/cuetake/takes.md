@@ -17,7 +17,7 @@ Read this after `record` finishes, to find a file in a Take or to change a Take 
   preview.png        Preview: the current Edit beside candidate Looks, from the last `preview`
   final.mp4          Final: H.264 camera composition
   render.json        Encoder, rate control and GPU used by the last Render, the frames each Mask was drawn on, and where Sound is heard; its times are seconds of the Final
-  verification.json Output metadata, decode result, capture observations per Tab, and warnings when the browser fell behind, iframe input could not be placed exactly, a Mask found no element, or, for an App, someone used the Mac during the Take
+  verification.json Output metadata, decode result, capture observations per Tab, and warnings when the browser fell behind, iframe input could not be placed exactly, a Mask found no element, a span of Sound is nearly silent, how loud the Sound is against the Lines, or, for an App, someone used the Mac during the Take
 ```
 
 A copied scenario snapshot may import helper modules from its original project. It is a record of the scenario, not a bundled runnable archive. The Scenario itself stays in the Home's `scenarios/` folder.

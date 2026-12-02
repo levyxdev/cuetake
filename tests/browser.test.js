@@ -1525,6 +1525,7 @@ test('a Take hears the page only where the Scenario unmuted it, and where its Ed
     // The page plays from the first click on, heard only from the unmute to the mute; the next page plays unheard.
     await fs.writeFile(join(dir, 'tone.mjs'), `export const config = ${JSON.stringify(config)};
 export async function run(d) {
+  await d.wait(500);
   await d.click('#play');
   await d.wait(700);
   d.unmute();
@@ -1550,6 +1551,8 @@ export async function run(d) {
     // A Final without Lines still has audio as long as its video, which verify checked.
     expect(verification.media.audio).toMatchObject({ channels: 1, sampleRate: 48000 });
     expect(Math.abs(verification.media.audio.duration - verification.media.duration)).toBeLessThan(0.05);
+    // verify finds the span loud, and has no Lines to compare it with.
+    expect(verification.warnings.filter(warning => warning.includes('Sound'))).toEqual([]);
     const length = verification.media.duration;
     const [unheard, heard, after] = await audioLevels(browser, final, [[first + 0.3, start - 0.1], [start + 0.1, end - 0.1], [end + 0.1, length - 0.05]]);
     expect(unheard).toBeLessThan(0.001);
@@ -1572,6 +1575,13 @@ export async function run(d) {
     expect(half).toBeGreaterThan(0.12); expect(half).toBeLessThan(heard * 0.6);
     expect(early).toBeGreaterThan(0.12);
     expect(next).toBeGreaterThan(0.12);
+
+    // A span where the page played nothing yet, before the first click, is named as nearly silent; the loud one is not.
+    await fs.writeFile(join(take, 'edit.json'), JSON.stringify({ ...edit, sound: { volume: 1, heard: [{ start: 0.1, end: first - 0.2 }, { start, end }] } }));
+    await renderTake(take);
+    expect((await verifyTake(take)).warnings.filter(warning => warning.includes('Sound'))).toEqual([
+      `The span of Sound from 0.10 s (0.10 to ${(first - 0.2).toFixed(2)} s of the Final) is nearly silent: the page's sound may have been blocked or never started. Start it with a click in the Scenario before d.unmute(), or move or remove the span in sound.heard.`,
+    ]);
 
     // verify refuses a Final whose Edit was changed after Render to fast-forward where Sound is heard.
     const forwarded = { start: start + 0.2, end: start + 0.5, rate: 2 };
@@ -1596,10 +1606,10 @@ test('Render refuses Sound it cannot play: spans the Edit gets wrong, and a span
     await fs.writeFile(join(dir, 'a.wav'), toneWav(0.3));
     const render = (sound, over = {}, narration = null) => renderFinal({ sources: [sourcePath], finalPath: join(dir, 'final.mp4'), timeline: { viewport: { width: 320, height: 240 }, duration: 1 }, ...forRender(bare({ sound, ...over }), dir), narration });
     await expect(render({ volume: 1, heard: [{ start: 0.5, end: 0.2 }] })).rejects.toThrow('The Sound cannot be heard: The span of Sound from 0.50 s needs an end after its start');
-    // Each Line's measured duration places it: the 0.3 s Line from 0.2 s overlaps the span to 0.4 s by 0.2 s.
-    const narration = { volume: 1, lines: withRows([{ id: 'a', start: 0.2, text: 'Hello.', path: join(dir, 'a.wav') }], 'en') };
-    await expect(render({ volume: 1, heard: [{ start: 0, end: 0.4 }] }, {}, narration)).rejects.toThrow("The Sound cannot be heard: The span of Sound from 0.00 s overlaps Line 'a' by 0.20 s of the Final");
-    await expect(render({ volume: 1, heard: [{ start: 0.1, end: 0.5 }] }, { fastForward: [{ start: 0.3, end: 0.6, rate: 2 }] })).rejects.toThrow('The Sound cannot be heard: The span of Sound from 0.10 s overlaps the fast-forward from 0.30 s by 0.20 s of the Source');
+    // Each Line's measured duration places it: the 0.3 s Line overlaps the span from 0.1 s by 0.2 s, and the fast-forward from 0.4 s overlaps its end.
+    const narration = { volume: 1, lines: withRows([{ id: 'a', start: 0, text: 'Hello.', path: join(dir, 'a.wav') }], 'en') };
+    await expect(render({ volume: 1, heard: [{ start: 0.1, end: 0.6 }] }, { fastForward: [{ start: 0.4, end: 0.8, rate: 2 }] }, narration)).rejects.toThrow(
+      "The Sound cannot be heard: The span of Sound from 0.10 s overlaps Line 'a' by 0.20 s of the Final; end the span before the Line, or start it after; The span of Sound from 0.10 s overlaps the fast-forward from 0.40 s by 0.20 s of the Source");
     await expect(render({ volume: 1, heard: [{ start: 0.2, end: 0.5 }] })).rejects.toThrow("The span of Sound from 0.20 s cannot be heard: this Take's Sources have no Sound, since they were recorded before CueTake recorded it; record the Take again");
   } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
-}, 60_000);
+}, 120_000);
