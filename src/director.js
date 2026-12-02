@@ -286,7 +286,11 @@ export function clockOf({ startedAt, voiced = null }, notes, front) {
   function unmute() {
     if (state.forwarding) throw new Error(`d.unmute was called inside the d.fastForward from ${state.forwarding.t.toFixed(2)} s, which the Final plays faster than Sound can play; unmute after the wait`);
     if (hearing()) throw new Error(`d.unmute was called while the page is already heard, since ${hearing().t.toFixed(2)} s; remove this call, or d.mute() before it`);
-    heard.push({ t: time() });
+    // Only a voiced Line has a known end; without a Narration, Render refuses a span over a Line instead. A timer
+    // may fire a millisecond early, so an awaited say ends a little before its Line.
+    const now = time(), speaking = voiced && said.map(line => ({ id: line.id, end: line.t + voiced.get(line.id).duration })).find(line => line.end > now + 0.01);
+    if (speaking) throw new Error(`d.unmute was called while Line '${speaking.id}' is said, until ${speaking.end.toFixed(2)} s; await its d.say() before unmuting`);
+    heard.push({ t: now });
   }
   /** Ends the span the page is heard in. */
   function mute() {

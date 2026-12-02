@@ -27,6 +27,7 @@ import { maskTrack, maskProblems, maskWarnings, mergedPast } from '../src/masks.
 import { soundProblems, heardInFinal, audioPowers, soundWarnings } from '../src/sound.js';
 import { windowsAt, drawnWindows, desktopWarnings, titleBarSpot, desktopFor } from '../src/desktop.js';
 import { createAppDirector } from '../src/app-director.js';
+import { clockOf } from '../src/director.js';
 import { macKeys } from '../src/mac-keys.js';
 import { treeLines, appLocators } from '../src/app-locators.js';
 import fs from 'node:fs/promises';
@@ -2157,6 +2158,16 @@ test('the Director of a Take of Apps refuses a focus on anything but a box of fi
 });
 
 const quickBuild = { ...build, duration: 0.5, words: [{ text: 'First', start: 0, end: 0.05 }, { text: 'to-spec,', start: 0.1, end: 0.2 }, { text: 'then', start: 0.22, end: 0.27 }, { text: 'TDD.', start: 0.3, end: 0.4 }] };
+
+test('the Director refuses to unmute while a voiced Line the Scenario did not wait for is still said', async () => {
+  const notes = { focus: [], said: [], forwarded: [] };
+  const clock = clockOf({ startedAt: Date.now(), voiced: new Map([['build', quickBuild]]) }, notes, () => 0);
+  const line = clock.say('build');
+  expect(() => clock.unmute()).toThrow(/^d\.unmute was called while Line 'build' is said, until 0\.5\d s; await its d\.say\(\) before unmuting$/);
+  await line;
+  clock.unmute();
+  expect(notes.heard).toEqual([{ t: expect.any(Number) }]);
+});
 
 test('a voiced Line resolves each of its words as the voice reaches it, and still ends with the Line', async () => {
   const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] };
