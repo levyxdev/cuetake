@@ -1570,8 +1570,13 @@ test('Render refuses Sound it cannot play: spans the Edit gets wrong, and a span
   try {
     const sourcePath = join(dir, 'source.webm');
     await fs.writeFile(sourcePath, await syntheticSource(browser, 0.6));
-    const render = sound => renderFinal({ sources: [sourcePath], finalPath: join(dir, 'final.mp4'), timeline: { viewport: { width: 320, height: 240 }, duration: 1 }, ...forRender(bare({ sound }), dir) });
+    await fs.writeFile(join(dir, 'a.wav'), toneWav(0.3));
+    const render = (sound, over = {}, narration = null) => renderFinal({ sources: [sourcePath], finalPath: join(dir, 'final.mp4'), timeline: { viewport: { width: 320, height: 240 }, duration: 1 }, ...forRender(bare({ sound, ...over }), dir), narration });
     await expect(render({ volume: 1, heard: [{ start: 0.5, end: 0.2 }] })).rejects.toThrow('The Sound cannot be heard: The span of Sound from 0.50 s needs an end after its start');
+    // Each Line's measured duration places it: the 0.3 s Line from 0.2 s overlaps the span to 0.4 s by 0.2 s.
+    const narration = { volume: 1, lines: withRows([{ id: 'a', start: 0.2, text: 'Hello.', path: join(dir, 'a.wav') }], 'en') };
+    await expect(render({ volume: 1, heard: [{ start: 0, end: 0.4 }] }, {}, narration)).rejects.toThrow("The Sound cannot be heard: The span of Sound from 0.00 s overlaps Line 'a' by 0.20 s of the Final");
+    await expect(render({ volume: 1, heard: [{ start: 0.1, end: 0.5 }] }, { fastForward: [{ start: 0.3, end: 0.6, rate: 2 }] })).rejects.toThrow('The Sound cannot be heard: The span of Sound from 0.10 s overlaps the fast-forward from 0.30 s by 0.20 s of the Source');
     await expect(render({ volume: 1, heard: [{ start: 0.2, end: 0.5 }] })).rejects.toThrow("The span of Sound from 0.20 s cannot be heard: this Take's Sources have no Sound, since they were recorded before CueTake recorded it; record the Take again");
   } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 60_000);

@@ -24,7 +24,7 @@ import * as MB from '/mediabunny.js';
 import { cameraTrack } from '/camera.js';
 import { cursorHiddenAt, cursorHiddenSpans, cursorTrack, drawnShape, pointerAt, presses, sparksAt } from '/cursor.js';
 import { layout, windowBox, unitOf, outputSize, cameraView, onScreen as screenAt, cueOnTop, previewSheet, brandColor } from '/stage.js';
-import { burnsIn, cuesFor, lineProblems } from '/narration.js';
+import { burnsIn, cuesFor, heardProblems, lineProblems } from '/narration.js';
 import { keycapTrack } from '/shortcuts.js';
 import { badgeAt, linesInFinal, retimed, timeMap } from '/time-map.js';
 import { inWindow, tabTrack, windowMaps } from '/tabs.js';
@@ -1068,8 +1068,9 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
   const map = timeMap(edit.fastForward, duration);
   const frameCount = Math.round(map.duration * fps), seconds = frameCount / fps;
   const voice = await prepareNarration(narration, edit.subtitles, seconds, map);
-  // Sound is heard only in the spans the Edit names, each moved into Final time.
+  // Sound is heard only in the spans the Edit names, each moved into Final time, and never under a Line or in a fast-forward.
   const soundIssues = soundProblems(edit.sound);
+  if (!soundIssues.length) soundIssues.push(...heardProblems(edit.sound.heard, { lines: voice?.placed ?? [], fastForward: edit.fastForward, map, duration }));
   if (soundIssues.length) throw new Error(`The Sound cannot be heard: ${soundIssues.join('; ')}`);
   const recordedSound = await decodeSound(sourceUrls, tabs, new Map([...sources].map(([tab, source]) => [tab, source.origin])), edit.sound, Boolean(windows));
   const sound = recordedSound && { volume: edit.sound.volume, tabs: recordedSound, heard: heardInFinal(edit.sound.heard, map, duration) };
