@@ -646,7 +646,7 @@ async function prepareNarration(narration, subtitles, seconds, map) {
 }
 
 /** Why a span of Sound cannot be heard in a Take whose Sources have no audio track. */
-const SOURCES_HAVE_NO_SOUND = "this Take's Sources have no Sound, since they were recorded before CueTake recorded it; record the Take again";
+const SOURCES_HAVE_NO_SOUND = 'this Take\'s Sources have no Sound, since they were recorded before CueTake recorded it, or the browser gave Capture no audio track (capture.json then notes "audio": null); record the Take again';
 const APPS_HAVE_NO_SOUND = 'the Sound of Apps is not recorded yet, so a Take of Apps has none; remove the span from sound.heard';
 
 /**

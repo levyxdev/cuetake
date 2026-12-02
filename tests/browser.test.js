@@ -16,6 +16,8 @@ import { layout, previewSheet, outputSize } from '../src/stage.js';
 import { forRender } from '../src/styles.js';
 import { withRows } from '../src/narration.js';
 import { startRecording, getRecordingPage, beginCapture, stopRecording, cleanup } from '../src/recorder.js';
+import { openRecorder, startTabCapture, stopTabCapture, captureArgs } from '../src/tab-capture.js';
+import { Input, BufferSource, ALL_FORMATS } from 'mediabunny';
 
 /** Preview tiles as composePreview takes them: Edits with their files served from `dir`. */
 const previewOf = (dir, tiles) => { const files = {}; return { files, tiles: tiles.map(([name, edit]) => ({ name, edit: forRender(edit, dir, files).edit })) }; };
@@ -487,6 +489,34 @@ test('Capture records the Tab\'s Sound unprocessed into its Source, on the Sourc
     expect(onset - at).toBeGreaterThan(0);
     expect(onset - at).toBeLessThan(0.2);
   } finally { await cleanup(); await browser.close(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 60_000);
+
+test('Capture records the picture alone when tab capture gives no audio track, noting that the Source has no Sound', async () => {
+  const server = await sites({ '/': tonePage() });
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-unsounded-'));
+  const browser = await chromium.launch({ headless: true, channel: 'chromium', ignoreDefaultArgs: ['--mute-audio'], args: captureArgs });
+  try {
+    const page = await (await browser.newContext({ viewport: { width: 640, height: 400 } })).newPage();
+    await page.goto(`http://127.0.0.1:${server.port}/`);
+    const recorder = await openRecorder(page);
+    // As a browser that cannot capture a tab's audio does.
+    await recorder.evaluate(() => {
+      const capture = navigator.mediaDevices.getDisplayMedia.bind(navigator.mediaDevices);
+      navigator.mediaDevices.getDisplayMedia = async constraints => {
+        const stream = await capture(constraints);
+        for (const track of stream.getAudioTracks()) { track.stop(); stream.removeTrack(track); }
+        return stream;
+      };
+    });
+    expect((await startTabCapture(page, recorder, { width: 640, height: 400, fps: 30, bitrate: 4_000_000 })).audio).toBeNull();
+    await page.waitForTimeout(600);
+    const stats = await stopTabCapture(page, join(dir, 'source.webm'));
+    expect(stats.audio).toBeNull();
+    expect(stats.frames.length).toBeGreaterThan(0);
+    const source = new Input({ formats: ALL_FORMATS, source: new BufferSource(await fs.readFile(join(dir, 'source.webm'))) });
+    expect(await source.getPrimaryVideoTrack()).not.toBeNull();
+    expect(await source.getPrimaryAudioTrack()).toBeNull();
+  } finally { await browser.close(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 60_000);
 
 test('Capture records each Tab the demo opens; the Director acts only in the one in front and carries its cursor into a popup', async () => {
@@ -1610,6 +1640,6 @@ test('Render refuses Sound it cannot play: spans the Edit gets wrong, and a span
     const narration = { volume: 1, lines: withRows([{ id: 'a', start: 0, text: 'Hello.', path: join(dir, 'a.wav') }], 'en') };
     await expect(render({ volume: 1, heard: [{ start: 0.1, end: 0.6 }] }, { fastForward: [{ start: 0.4, end: 0.8, rate: 2 }] }, narration)).rejects.toThrow(
       "The Sound cannot be heard: The span of Sound from 0.10 s overlaps Line 'a' by 0.20 s of the Final; end the span before the Line, or start it after; The span of Sound from 0.10 s overlaps the fast-forward from 0.40 s by 0.20 s of the Source");
-    await expect(render({ volume: 1, heard: [{ start: 0.2, end: 0.5 }] })).rejects.toThrow("The span of Sound from 0.20 s cannot be heard: this Take's Sources have no Sound, since they were recorded before CueTake recorded it; record the Take again");
+    await expect(render({ volume: 1, heard: [{ start: 0.2, end: 0.5 }] })).rejects.toThrow("The span of Sound from 0.20 s cannot be heard: this Take's Sources have no Sound, since they were recorded before CueTake recorded it, or the browser gave Capture no audio track (capture.json then notes \"audio\": null); record the Take again");
   } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 120_000);

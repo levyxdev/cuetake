@@ -146,12 +146,12 @@ export async function startTabCapture(page, recorder, options) {
           await video.play();
           window.__cuetakeCaptureStage = 'first frame';
           await firstFrame;
+          // A browser that gives no audio track still records the picture; `audio` null notes the Source has no Sound.
           const sound = stream.getAudioTracks()[0];
-          if (!sound) throw new Error('Tab capture gave no audio track, so the Source would have no Sound');
-          const mimeType = 'video/webm;codecs=vp9,opus';
-          if (!MediaRecorder.isTypeSupported(mimeType)) throw new Error('VP9 and Opus tab capture unavailable');
-          const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: bitrate, audioBitsPerSecond: 128_000 });
-          const state = { stream, video, recorder, chunks: [], frames: [], settings: track.getSettings(), audio: sound.getSettings(), error: null, endedAtMs: null };
+          const mimeType = sound ? 'video/webm;codecs=vp9,opus' : 'video/webm;codecs=vp9';
+          if (!MediaRecorder.isTypeSupported(mimeType)) throw new Error(`Tab capture unavailable: this browser cannot record ${mimeType}`);
+          const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: bitrate, ...(sound && { audioBitsPerSecond: 128_000 }) });
+          const state = { stream, video, recorder, chunks: [], frames: [], settings: track.getSettings(), audio: sound?.getSettings() ?? null, error: null, endedAtMs: null };
           (window.__cuetakeCaptures ??= {})[key] = state;
           // A tab that closes ends its stream, and with it the recording.
           state.stopped = new Promise(resolve => { recorder.onstop = resolve; });
