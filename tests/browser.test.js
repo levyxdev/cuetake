@@ -1555,6 +1555,11 @@ export async function run(d) {
     expect(early).toBeGreaterThan(0.12);
     expect(next).toBeGreaterThan(0.12);
 
+    // verify refuses a Final whose Edit was changed after Render to fast-forward where Sound is heard.
+    const forwarded = { start: start + 0.2, end: start + 0.5, rate: 2 };
+    await fs.writeFile(join(take, 'edit.json'), JSON.stringify({ ...edit, fastForward: [forwarded] }));
+    await expect(verifyTake(take)).rejects.toThrow(`The span of Sound from ${start.toFixed(2)} s overlaps the fast-forward from ${forwarded.start.toFixed(2)} s by 0.30 s of the Source`);
+
     // Without a span the Final has no audio, as before Sound; verify then refuses an Edit that hears Sound.
     await fs.writeFile(join(take, 'edit.json'), JSON.stringify({ ...edit, sound: { volume: 1, heard: [] } }));
     await renderTake(take);

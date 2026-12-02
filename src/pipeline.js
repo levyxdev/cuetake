@@ -19,8 +19,9 @@ import { createEdit, evenSize, merge, titleWith, withDefaults } from './edit.js'
 import { loadLook, lookParts, resolvedLook, applyLook, lookFromEdit, saveLook, summarize } from './look.js';
 import { ensureHome } from './home.js';
 import { absolute, BUILTINS, bundle, forRender } from './styles.js';
-import { burnsIn, cuesFor, isCjk, lineProblems, phraseProblem, toSrt, toVtt, withRows } from './narration.js';
+import { burnsIn, cuesFor, heardProblems, isCjk, lineProblems, phraseProblem, toSrt, toVtt, withRows } from './narration.js';
 import { linesInFinal, timeMap } from './time-map.js';
+import { soundProblems } from './sound.js';
 import { maskWarnings } from './masks.js';
 import pkg from '../package.json' with { type: 'json' };
 
@@ -515,6 +516,18 @@ async function narrationProblems(dir, edit, narration, media, map, end) {
   return problems;
 }
 
+/**
+ * What Render refuses in the Edit's Sound: a span it cannot play, or one heard under a Line, placed by
+ * its measured duration, or in a fast-forward of a Take `duration` Source seconds long.
+ */
+function heardInFinalProblems(edit, narration, media, map, duration) {
+  const problems = soundProblems(edit.sound);
+  if (problems.length) return problems;
+  const measured = new Map(media.lines.map(line => [line.id, line.duration]));
+  const lines = narration ? linesInFinal(narration.lines.filter(line => measured.get(line.id) !== undefined).map(line => ({ ...line, duration: measured.get(line.id) })), map).lines : [];
+  return heardProblems(edit.sound.heard, { lines, fastForward: edit.fastForward, map, duration });
+}
+
 export function summarizeFrames(frames, duration) {
   const intervals = frames.slice(1).map((f, i) => f.timeMs - frames[i].timeMs);
   const sorted = intervals.toSorted((a, b) => a - b);
@@ -573,6 +586,7 @@ export async function verifyTake(directory) {
     media.packets !== expected.frames ? `${media.packets} frames, expected ${expected.frames}` : null,
     media.decodedFrames !== media.packets ? `only ${media.decodedFrames} of ${media.packets} frames decoded` : null,
     ...(spoken ? await narrationProblems(dir, edit, spoken, media, map, expected.frames / fps) : edit.sound.heard.length ? audioProblems(media, 'hears Sound') : []),
+    ...heardInFinalProblems(edit, spoken, media, map, project.duration),
   ].filter(Boolean);
   if (problems.length) throw new Error(`Final failed verification: ${problems.join('; ')}`);
   const capture = await readJson(join(dir, 'capture.json')), several = capture.tabs.length > 1;
