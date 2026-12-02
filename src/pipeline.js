@@ -475,15 +475,25 @@ export async function renderTake(directory) {
 }
 
 /**
+ * What stops the Final from playing what the Edit has it play aloud (`plays`, such as 'places Lines'):
+ * no audio track, one that does not decode, or one not as long as the video.
+ */
+function audioProblems(media, plays) {
+  if (!media.audio) return [`no audio track, though the Edit ${plays}`];
+  return [
+    media.audio.error && `the audio track does not decode: ${media.audio.error}`,
+    Math.abs(media.audio.duration - media.duration) > 0.1 && `audio lasts ${media.audio.duration.toFixed(3)} s, video ${media.duration.toFixed(3)} s`,
+  ].filter(Boolean);
+}
+
+/**
  * What stops the Final from playing the Narration as placed: a missing or undecodable audio track or
  * Line, Lines that do not fit, subtitle files that do not match the Lines, and burned-in Subtitles
  * Render did not draw for a Line.
  */
 async function narrationProblems(dir, edit, narration, media, map, end) {
-  const problems = [], fps = edit.output.fps;
-  if (!media.audio) return ['no audio track, though the Edit places Lines'];
-  if (media.audio.error) problems.push(`the audio track does not decode: ${media.audio.error}`);
-  if (Math.abs(media.audio.duration - media.duration) > 0.1) problems.push(`audio lasts ${media.audio.duration.toFixed(3)} s, video ${media.duration.toFixed(3)} s`);
+  const problems = audioProblems(media, 'places Lines'), fps = edit.output.fps;
+  if (!media.audio) return problems;
   const measured = new Map(media.lines.map(line => [line.id, line]));
   for (const line of media.lines) if (line.error) problems.push(line.error);
   if (problems.length) return problems;
@@ -562,7 +572,7 @@ export async function verifyTake(directory) {
     Math.abs(media.fps - expected.fps) > 0.01 ? `${media.fps} fps, expected ${expected.fps}` : null,
     media.packets !== expected.frames ? `${media.packets} frames, expected ${expected.frames}` : null,
     media.decodedFrames !== media.packets ? `only ${media.decodedFrames} of ${media.packets} frames decoded` : null,
-    ...(spoken ? await narrationProblems(dir, edit, spoken, media, map, expected.frames / fps) : []),
+    ...(spoken ? await narrationProblems(dir, edit, spoken, media, map, expected.frames / fps) : edit.sound.heard.length ? audioProblems(media, 'hears Sound') : []),
   ].filter(Boolean);
   if (problems.length) throw new Error(`Final failed verification: ${problems.join('; ')}`);
   const capture = await readJson(join(dir, 'capture.json')), several = capture.tabs.length > 1;

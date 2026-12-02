@@ -2057,12 +2057,12 @@ test('the Sound an Edit hears is refused for a span that starts before the Take,
 test('Sound is heard in Final time, each span to its end or the end of the Take', () => {
   const map = timeMap([{ start: 4, end: 6, rate: 4 }], 10);
   const [before, after, open] = heardInFinal([{ start: 1, end: 3 }, { start: 7, end: 8 }, { start: 9 }], map, 10);
-  expect(before).toEqual({ start: 1, end: 3 });
+  expect(before).toEqual({ start: 1, end: 3, from: 1 });
   expect(after.start).toBeCloseTo(map.outputAt(7), 9);
   expect(after.end - after.start).toBeCloseTo(1, 9);
   expect(open.end - open.start).toBeCloseTo(1, 9);
   // A span past the Take plays to its end; one after it, not at all.
-  expect(heardInFinal([{ start: 1, end: 30 }, { start: 12 }], timeMap([], 10), 10)).toEqual([{ start: 1, end: 10 }]);
+  expect(heardInFinal([{ start: 1, end: 30 }, { start: 12 }], timeMap([], 10), 10)).toEqual([{ start: 1, end: 10, from: 1 }]);
 });
 
 test('the Director of a Take of Apps refuses a focus on anything but a box of finite numbers, at the call', () => {

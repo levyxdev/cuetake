@@ -65,8 +65,8 @@ A Look is a take's reusable styling, with the files it draws with. Looks are sav
   each Look runs. apply rewrites edit.json and copies files into styles/.
 styles lists the built-in shaders and drawing code, with their files and starting parameters.
 Styling is agent-written code and is not validated; the render page has no network.
-Scenario files are trusted JavaScript. Recording runs locally and captures no page audio; Narration is
-  voiced beforehand by a speech tool of your choice.
+Scenario files are trusted JavaScript. Recording runs locally and records each page's Sound, which the
+  Final plays only where the Scenario unmutes it; Narration is voiced beforehand by a speech tool of your choice.
 `;
 try {
   const { values, positionals } = parseArgs({ args: process.argv.slice(2), allowPositionals: true, options: { out: { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'auth-profile': { type: 'string' }, headed: { type: 'boolean' }, look: { type: 'string', multiple: true }, narration: { type: 'string' }, at: { type: 'string' }, global: { type: 'boolean' }, replace: { type: 'boolean' }, auth: { type: 'boolean' }, looks: { type: 'boolean' }, takes: { type: 'boolean' }, scenarios: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, 'use-running': { type: 'boolean' } } });

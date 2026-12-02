@@ -33,12 +33,10 @@ export function soundProblems({ volume, heard } = {}) {
 
 /**
  * The spans of `heard` in Final time, by the time map `map` of a Take `duration` Source seconds long,
- * in order: each lasts as long as in the Source, since it never overlaps a fast-forward, to its end or
- * the end of the Take. A span that starts after the Take is left out.
+ * in order, each to its end or the end of the Take, with the Source time it starts `from`; one that never
+ * overlaps a fast-forward lasts as long as in the Source. A span that starts after the Take is left out.
  */
 export function heardInFinal(heard, map, duration) {
-  return heard.filter(span => span.start < duration).sort((a, b) => a.start - b.start).map(span => {
-    const start = map.outputAt(span.start);
-    return { start, end: start + Math.min(span.end ?? duration, duration) - span.start };
-  });
+  return heard.filter(span => span.start < duration).sort((a, b) => a.start - b.start)
+    .map(span => ({ start: map.outputAt(span.start), end: map.outputAt(Math.min(span.end ?? duration, duration)), from: span.start }));
 }

@@ -9,7 +9,7 @@ import { saveAuthState, resolveAuthProfile } from '../src/auth.js';
 import { installProbe, collectTimeline } from '../src/probe.js';
 import { createDirector } from '../src/director.js';
 import { followTabs } from '../src/follow-tabs.js';
-import { timelineOf } from '../src/pipeline.js';
+import { timelineOf, recordScenario, renderTake, verifyTake } from '../src/pipeline.js';
 import { renderFinal, inspectFinal, extractFrame, composePreview } from '../src/render.js';
 import { merge, withDefaults } from '../src/edit.js';
 import { layout, previewSheet, outputSize } from '../src/stage.js';
@@ -1492,5 +1492,86 @@ test('Render refuses Lines that overlap or run past the end, naming them, and au
     const line = (id, start, file = 'a.wav') => ({ id, start, text: 'Hello.', path: join(dir, file) });
     await expect(render([line('a', 0), line('b', 0.5)])).rejects.toThrow("Line 'a' overlaps 'b' by 0.30 s; Line 'b' runs 0.30 s past the end of the Final");
     await expect(render([line('a', 0, 'bad.wav')])).rejects.toThrow("Line 'a': its audio bad.wav is not a format the browser decodes");
+  } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 60_000);
+
+test('a Take hears the page only where the Scenario unmuted it, and where its Edit adds a span after, through a full navigation', async () => {
+  const server = await sites({ '/': tonePage(), '/next': tonePage('rgb(30,60,30)') });
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-heard-'));
+  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  try {
+    const config = {
+      name: 'tone', url: `http://127.0.0.1:${server.port}/`, viewport: { width: 640, height: 400 }, capture: { fps: 30, resolutionScale: 1 },
+      output: { width: 640, height: 400 }, frame: { padding: 0, radius: 0, chrome: false, background: [], effects: [] }, camera: { endWide: 0 },
+    };
+    // The page plays from the first click on, heard only from the unmute to the mute; the next page plays unheard.
+    await fs.writeFile(join(dir, 'tone.mjs'), `export const config = ${JSON.stringify(config)};
+export async function run(d) {
+  await d.click('#play');
+  await d.wait(700);
+  d.unmute();
+  await d.wait(1000);
+  d.mute();
+  await d.wait(300);
+  await d.page.goto(new URL('/next', d.page.url()).href);
+  await d.click('#play');
+  await d.wait(1200);
+}
+`);
+    const take = join(dir, 'take');
+    const { verification } = await recordScenario(join(dir, 'tone.mjs'), take);
+    const read = name => fs.readFile(join(take, name), 'utf8').then(JSON.parse);
+    const [timeline, edit, render] = await Promise.all(['timeline.json', 'edit.json', 'render.json'].map(read));
+    const [first, second] = timeline.events.filter(event => event.type === 'click').map(event => event.t);
+    expect(timeline.events.filter(event => event.type === 'soundHeard')).toEqual([{ type: 'soundHeard', t: expect.any(Number), end: expect.any(Number) }]);
+    expect(edit.sound).toEqual({ volume: 1, heard: [{ start: expect.any(Number), end: expect.any(Number) }] });
+    const [{ start, end }] = edit.sound.heard, final = join(take, 'final.mp4');
+    expect(end - start).toBeGreaterThan(0.95);
+    // Nothing fast-forwards, so the span sits at the same place in the Final.
+    expect(render.sound).toEqual({ volume: 1, heard: [{ start, end }] });
+    // A Final without Lines still has audio as long as its video, which verify checked.
+    expect(verification.media.audio).toMatchObject({ channels: 1, sampleRate: 48000 });
+    expect(Math.abs(verification.media.audio.duration - verification.media.duration)).toBeLessThan(0.05);
+    const length = verification.media.duration;
+    const [unheard, heard, after] = await audioLevels(browser, final, [[first + 0.3, start - 0.1], [start + 0.1, end - 0.1], [end + 0.1, length - 0.05]]);
+    expect(unheard).toBeLessThan(0.001);
+    expect(heard).toBeGreaterThan(0.25);
+    expect(after).toBeLessThan(0.001);
+    const [fadesIn] = await audioOnsets(browser, final, [start - 0.3]);
+    expect(Math.abs(fadesIn - start)).toBeLessThan(0.05);
+
+    // The page's Sound was recorded where no span hears it: spans added to the Edit hear it without recording again,
+    // from the first click on and on the next page, after the navigation.
+    await fs.writeFile(join(take, 'edit.json'), JSON.stringify({ ...edit, sound: { volume: 0.5, heard: [{ start: first - 0.2, end: start - 0.3 }, { start, end }, { start: second - 0.2 }] } }));
+    await renderTake(take);
+    expect((await read('render.json')).sound.heard).toEqual([{ start: first - 0.2, end: start - 0.3 }, { start, end }, { start: second - 0.2, end: expect.closeTo(timeline.duration, 2) }]);
+    const [played, playedNext] = await audioOnsets(browser, final, [first - 0.15, second - 0.15]);
+    expect(played - first).toBeGreaterThan(0);
+    expect(played - first).toBeLessThan(0.2);
+    expect(playedNext - second).toBeGreaterThan(0);
+    expect(playedNext - second).toBeLessThan(0.2);
+    const [early, half, next] = await audioLevels(browser, final, [[first + 0.25, start - 0.4], [start + 0.1, end - 0.1], [second + 0.3, length - 0.1]]);
+    expect(half).toBeGreaterThan(0.12); expect(half).toBeLessThan(heard * 0.6);
+    expect(early).toBeGreaterThan(0.12);
+    expect(next).toBeGreaterThan(0.12);
+
+    // Without a span the Final has no audio, as before Sound; verify then refuses an Edit that hears Sound.
+    await fs.writeFile(join(take, 'edit.json'), JSON.stringify({ ...edit, sound: { volume: 1, heard: [] } }));
+    await renderTake(take);
+    expect((await inspectFinal(final)).audio).toBeNull();
+    await fs.writeFile(join(take, 'edit.json'), JSON.stringify(edit));
+    await expect(verifyTake(take)).rejects.toThrow('no audio track, though the Edit hears Sound');
+  } finally { await browser.close(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 120_000);
+
+test('Render refuses Sound it cannot play: spans the Edit gets wrong, and a span in a Take whose Sources have no Sound', async () => {
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-unheard-'));
+  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  try {
+    const sourcePath = join(dir, 'source.webm');
+    await fs.writeFile(sourcePath, await syntheticSource(browser, 0.6));
+    const render = sound => renderFinal({ sources: [sourcePath], finalPath: join(dir, 'final.mp4'), timeline: { viewport: { width: 320, height: 240 }, duration: 1 }, ...forRender(bare({ sound }), dir) });
+    await expect(render({ volume: 1, heard: [{ start: 0.5, end: 0.2 }] })).rejects.toThrow('The Sound cannot be heard: The span of Sound from 0.50 s needs an end after its start');
+    await expect(render({ volume: 1, heard: [{ start: 0.2, end: 0.5 }] })).rejects.toThrow("The span of Sound from 0.20 s cannot be heard: this Take's Sources have no Sound, since they were recorded before CueTake recorded it; record the Take again");
   } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 60_000);
