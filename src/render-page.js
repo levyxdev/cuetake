@@ -24,7 +24,7 @@ import * as MB from '/mediabunny.js';
 import { cameraTrack } from '/camera.js';
 import { cursorHiddenAt, cursorHiddenSpans, cursorTrack, drawnShape, pointerAt, presses, sparksAt } from '/cursor.js';
 import { layout, windowBox, unitOf, outputSize, cameraView, onScreen as screenAt, cueOnTop, previewSheet, brandColor } from '/stage.js';
-import { burnsIn, cuesFor, heardProblems, lineProblems } from '/narration.js';
+import { burnsIn, cuesFor, lineProblems } from '/narration.js';
 import { keycapTrack } from '/shortcuts.js';
 import { badgeAt, linesInFinal, retimed, timeMap } from '/time-map.js';
 import { inWindow, tabTrack, windowMaps } from '/tabs.js';
@@ -645,24 +645,26 @@ async function prepareNarration(narration, subtitles, seconds, map) {
   return { placed, buffers, cues: cuesFor(placed, subtitles, seconds) };
 }
 
+/** Why a span of Sound cannot be heard in a Take whose Sources have no audio track. */
+const SOURCES_HAVE_NO_SOUND = "this Take's Sources have no Sound, since they were recorded before CueTake recorded it; record the Take again";
+const APPS_HAVE_NO_SOUND = 'the Sound of Apps is not recorded yet, so a Take of Apps has none; remove the span from sound.heard';
+
 /**
- * The Sound each Tab's Source recorded (`sources`, [{ tab, url }]), for the spans of `sound.heard`, each Tab's
- * as one AudioBuffer from its Source's first frame, `origin` seconds into its file, placed on the Timeline at
- * the Tab's `start`. Null without a span; a Take whose Sources have no audio track is refused, naming the span.
+ * The Sound each opened Source recorded (`sources`, openSources), for the spans `heard`, each Tab's as one
+ * AudioBuffer from its Source's first frame, `origin` seconds into its file, placed on the Timeline at the
+ * Tab's `start`. Null without a span; a Take whose Sources have no audio track is refused, naming the span
+ * and why it has none (`missing`).
  */
-async function decodeSound(sources, tabs, origins, sound, desktop) {
-  if (!sound.heard.length) return null;
+async function decodeSound(sources, heard, missing) {
+  if (!heard.length) return null;
   const decoded = [];
-  for (const { tab, url } of sources) {
-    if (!origins.has(tab)) continue;
+  for (const { url, origin, start } of sources.values()) {
     const track = await new MB.Input({ formats: MB.ALL_FORMATS, source: new MB.UrlSource(url) }).getPrimaryAudioTrack();
     if (!track) {
-      const span = sound.heard.toSorted((a, b) => a.start - b.start)[0];
-      throw new Error(`The span of Sound from ${span.start.toFixed(2)} s cannot be heard: ${desktop
-        ? 'the Sound of Apps is not recorded yet, so a Take of Apps has none; remove the span from sound.heard'
-        : "this Take's Sources have no Sound, since they were recorded before CueTake recorded it; record the Take again"}`);
+      const span = heard.toSorted((a, b) => a.start - b.start)[0];
+      throw new Error(`The span of Sound from ${span.start.toFixed(2)} s cannot be heard: ${missing}`);
     }
-    const origin = origins.get(tab), chunks = [];
+    const chunks = [];
     for await (const { buffer, timestamp } of new MB.AudioBufferSink(track).buffers()) chunks.push({ buffer, at: timestamp - origin });
     if (!chunks.length) continue;
     const { sampleRate, numberOfChannels } = chunks[0].buffer, end = Math.max(...chunks.map(({ buffer, at }) => at + buffer.duration));
@@ -674,7 +676,7 @@ async function decodeSound(sources, tabs, origins, sound, desktop) {
         whole.copyToChannel(samples, channel, offset + skip);
       }
     }
-    decoded.push({ buffer: whole, start: tabs.find(t => t.id === tab)?.start ?? 0 });
+    decoded.push({ buffer: whole, start });
   }
   return decoded;
 }
@@ -696,12 +698,12 @@ function mixAudio({ voice, volume, sound }, seconds) {
     gain.gain.setValueAtTime(0, start).linearRampToValueAtTime(sound.volume, start + fade).setValueAtTime(sound.volume, end - fade).linearRampToValueAtTime(0, end);
     gain.connect(context.destination);
     for (const tab of sound.tabs) {
-      // The Tab's Source from Source time `from`, or from its start when it opened inside the span.
-      const into = from - tab.start, late = Math.max(0, -into);
-      if (end - start <= late || into + late >= tab.buffer.duration) continue;
+      // Where the span starts in the Tab's Sound; a Tab that opened inside the span joins it `delay` seconds in.
+      const offset = from - tab.start, delay = Math.max(0, -offset);
+      if (end - start <= delay || offset + delay >= tab.buffer.duration) continue;
       const source = new AudioBufferSourceNode(context, { buffer: tab.buffer });
       source.connect(gain);
-      source.start(start + late, into + late, end - start - late);
+      source.start(start + delay, offset + delay, end - start - delay);
     }
   }
   return context.startRendering();
@@ -1044,7 +1046,7 @@ async function openSources(sources, tabs) {
     if (!current) { reader.close(); continue; }
     const start = tabs.find(t => t.id === tab)?.start ?? 0, state = { current, next: await reader.next(), origin: current.timestamp };
     opened.set(tab, {
-      reader, size: { width: track.codedWidth, height: track.codedHeight }, first: current, origin: current.timestamp / 1e6,
+      url, start, reader, size: { width: track.codedWidth, height: track.codedHeight }, first: current, origin: current.timestamp / 1e6,
       async at(seconds) {
         const due = state.origin + Math.round((seconds - start) * 1e6);
         while (state.next && state.next.timestamp <= due) {
@@ -1069,11 +1071,11 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
   const frameCount = Math.round(map.duration * fps), seconds = frameCount / fps;
   const voice = await prepareNarration(narration, edit.subtitles, seconds, map);
   // Sound is heard only in the spans the Edit names, each moved into Final time, and never under a Line or in a fast-forward.
-  const soundIssues = soundProblems(edit.sound);
-  if (!soundIssues.length) soundIssues.push(...heardProblems(edit.sound.heard, { lines: voice?.placed ?? [], fastForward: edit.fastForward, map, duration }));
+  const take = { map, duration };
+  const soundIssues = soundProblems(edit.sound, { ...take, lines: voice?.placed ?? [], fastForward: edit.fastForward });
   if (soundIssues.length) throw new Error(`The Sound cannot be heard: ${soundIssues.join('; ')}`);
-  const recordedSound = await decodeSound(sourceUrls, tabs, new Map([...sources].map(([tab, source]) => [tab, source.origin])), edit.sound, Boolean(windows));
-  const sound = recordedSound && { volume: edit.sound.volume, tabs: recordedSound, heard: heardInFinal(edit.sound.heard, map, duration) };
+  const tabSounds = await decodeSound(sources, edit.sound.heard, windows ? APPS_HAVE_NO_SOUND : SOURCES_HAVE_NO_SOUND);
+  const sound = tabSounds && { volume: edit.sound.volume, tabs: tabSounds, heard: heardInFinal(edit.sound.heard, take) };
   const output = new MB.Output({ format: new MB.Mp4OutputFormat({ fastStart: 'reserve' }), target: new MB.StreamTarget(uploadStream(finalUrl), { chunked: true }) });
   const packets = new MB.EncodedVideoPacketSource('avc');
   output.addVideoTrack(packets, { frameRate: fps, maximumPacketCount: frameCount });

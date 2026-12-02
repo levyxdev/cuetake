@@ -9,36 +9,68 @@
 /** Seconds of the Final over which a span of Sound fades in at its start and out at its end. */
 export const SOUND_FADE = 0.05;
 const EPSILON = 0.005;
+const seconds = s => `${s.toFixed(2)} s`;
+const named = span => `The span of Sound ${typeof span?.start === 'number' ? `from ${seconds(span.start)}` : JSON.stringify(span)}`;
 
-/** What stops the Edit's Sound from playing: a bad volume, or a span that starts before the Take, ends before it starts or overlaps another. */
-export function soundProblems({ volume, heard } = {}) {
+/**
+ * What stops the Edit's `sound` from being heard as placed, which Render and verify both refuse: first
+ * what is wrong in `sound` itself (formatProblems), then, if nothing is, where its spans fall in the Take
+ * (overlapProblems). `take` is `{ map, duration, lines, fastForward }`: the Take's time map and its length
+ * in Source seconds, its placed Lines in Final time, and its fast-forwards in Source time.
+ */
+export function soundProblems(sound, take) {
+  const problems = formatProblems(sound);
+  return problems.length ? problems : overlapProblems(sound.heard, take);
+}
+
+/** A bad volume, or a span that starts before the Take, ends before it starts or overlaps another. */
+function formatProblems({ volume, heard } = {}) {
   const problems = [];
   if (!(typeof volume === 'number' && volume >= 0)) problems.push(`sound.volume is ${JSON.stringify(volume)}; use a number of 0 or more, 1 as recorded`);
   if (!Array.isArray(heard)) return [...problems, `sound.heard is ${JSON.stringify(heard)}; use a list of spans such as { "start": 2, "end": 5 } in seconds`];
-  const name = span => `The span of Sound ${typeof span?.start === 'number' ? `from ${span.start.toFixed(2)} s` : JSON.stringify(span)}`;
   const timed = [];
   for (const span of heard) {
-    if (!(typeof span?.start === 'number' && Number.isFinite(span.start))) { problems.push(`${name(span)} needs a start in seconds`); continue; }
-    if (span.start < 0) problems.push(`${name(span)} starts before the Take; give it a start of 0 s or later`);
-    if (span.end !== undefined && !(typeof span.end === 'number' && span.end > span.start)) { problems.push(`${name(span)} needs an end after its start, in seconds, or none to last to the end`); continue; }
+    if (!(typeof span?.start === 'number' && Number.isFinite(span.start))) { problems.push(`${named(span)} needs a start in seconds`); continue; }
+    if (span.start < 0) problems.push(`${named(span)} starts before the Take; give it a start of 0 s or later`);
+    if (span.end !== undefined && !(typeof span.end === 'number' && span.end > span.start)) { problems.push(`${named(span)} needs an end after its start, in seconds, or none to last to the end`); continue; }
     timed.push(span);
   }
   const sorted = timed.sort((a, b) => a.start - b.start);
   for (const [i, span] of sorted.entries()) {
     const next = sorted[i + 1];
-    if (next && next.start < (span.end ?? Infinity) - EPSILON) problems.push(`${name(span)} overlaps the one from ${next.start.toFixed(2)} s`);
+    if (next && next.start < (span.end ?? Infinity) - EPSILON) problems.push(`${named(span)} overlaps the one from ${seconds(next.start)}`);
+  }
+  return problems;
+}
+
+/** Each span of `heard` that overlaps a placed Line, in Final time, or a fast-forward, in Source time, with the seconds involved. */
+function overlapProblems(heard, { lines, fastForward, ...take }) {
+  const problems = [];
+  for (const span of heardInFinal(heard, take)) {
+    const name = named({ start: span.from });
+    for (const line of [...lines].sort((a, b) => a.start - b.start)) {
+      const overlap = Math.min(span.end, line.start + line.duration) - Math.max(span.start, line.start);
+      if (overlap > EPSILON) problems.push(`${name} overlaps Line '${line.id}' by ${seconds(overlap)} of the Final; end the span before the Line, or start it after`);
+    }
+    for (const forward of [...fastForward].sort((a, b) => a.start - b.start)) {
+      const overlap = Math.min(span.until, forward.end) - Math.max(span.from, forward.start);
+      if (overlap > EPSILON) problems.push(`${name} overlaps the fast-forward from ${seconds(forward.start)} by ${seconds(overlap)} of the Source; end the span before the fast-forward, or start it after`);
+    }
   }
   return problems;
 }
 
 /**
- * The spans of `heard` in Final time, by the time map `map` of a Take `duration` Source seconds long,
- * in order, each to its end or the end of the Take, with the Source time it starts `from`; one that never
- * overlaps a fast-forward lasts as long as in the Source. A span that starts after the Take is left out.
+ * The spans of `heard` in Final time, by the time map `map` of a Take `duration` Source seconds long, in
+ * order, each to its end or the end of the Take, with the Source seconds it starts `from` and lasts
+ * `until`; one that never overlaps a fast-forward lasts as long as in the Source. A span that starts
+ * after the Take is left out.
  */
-export function heardInFinal(heard, map, duration) {
-  return heard.filter(span => span.start < duration).sort((a, b) => a.start - b.start)
-    .map(span => ({ start: map.outputAt(span.start), end: map.outputAt(Math.min(span.end ?? duration, duration)), from: span.start }));
+export function heardInFinal(heard, { map, duration }) {
+  return heard.filter(span => span.start < duration).sort((a, b) => a.start - b.start).map(span => {
+    const until = Math.min(span.end ?? duration, duration);
+    return { start: map.outputAt(span.start), end: map.outputAt(until), from: span.start, until };
+  });
 }
 
 /** Seconds of the Final over which verify measures the audio's level. */

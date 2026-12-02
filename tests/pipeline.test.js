@@ -19,7 +19,7 @@ import { bundle, codeRefs, forRender, BUILTIN_DIR, BUILTINS } from '../src/style
 import { npxFolders, uninstall } from '../src/uninstall.js';
 import { ensureHome } from '../src/home.js';
 import { serveRange } from '../src/render.js';
-import { subtitleRows, subtitleCues, withRows, lineProblems, heardProblems, toSrt, toVtt, wordInLine } from '../src/narration.js';
+import { subtitleRows, subtitleCues, withRows, lineProblems, toSrt, toVtt, wordInLine } from '../src/narration.js';
 import { shortcutKeys, keycapShows, keycapTrack } from '../src/shortcuts.js';
 import { timeMap, fastForwardProblems, retimed, linesInFinal, badgeAt } from '../src/time-map.js';
 import { windowMaps, tabTrack, inWindow, carried, seenBy } from '../src/tabs.js';
@@ -1657,23 +1657,23 @@ test('Lines that overlap, start early or run past the end are named with the sec
 test('a span of Sound that overlaps a Line in the Final is named with the seconds involved; one that only touches it is not', () => {
   const take = { fastForward: [], map: timeMap([], 10), duration: 10 };
   const lines = [{ id: 'early', start: 0, duration: 1.5 }, { id: 'a', start: 3, duration: 2 }, { id: 'after', start: 4.5, duration: 1 }, { id: 'c', start: 8, duration: 1 }];
-  expect(heardProblems([{ start: 2, end: 4.5 }, { start: 6 }], { ...take, lines })).toEqual([
+  expect(soundProblems({ volume: 1, heard: [{ start: 2, end: 4.5 }, { start: 6 }] }, { ...take, lines })).toEqual([
     "The span of Sound from 2.00 s overlaps Line 'a' by 1.50 s of the Final; end the span before the Line, or start it after",
     "The span of Sound from 6.00 s overlaps Line 'c' by 1.00 s of the Final; end the span before the Line, or start it after",
   ]);
   // Lines are placed in Final time, so the span is moved there too: earlier, by what a fast-forward before it saves.
   const fastForward = [{ start: 4, end: 6, rate: 4 }], map = timeMap(fastForward, 10);
-  expect(heardProblems([{ start: 8, end: 9 }], { fastForward, map, duration: 10, lines: [{ id: 'late', start: map.outputAt(8) - 0.5, duration: 0.75 }] }))
+  expect(soundProblems({ volume: 1, heard: [{ start: 8, end: 9 }] }, { fastForward, map, duration: 10, lines: [{ id: 'late', start: map.outputAt(8) - 0.5, duration: 0.75 }] }))
     .toEqual(["The span of Sound from 8.00 s overlaps Line 'late' by 0.25 s of the Final; end the span before the Line, or start it after"]);
   // A span that starts after the Take is never heard.
-  expect(heardProblems([{ start: 12 }], { ...take, lines: [{ id: 'end', start: 9.5, duration: 1 }] })).toEqual([]);
+  expect(soundProblems({ volume: 1, heard: [{ start: 12 }] }, { ...take, lines: [{ id: 'end', start: 9.5, duration: 1 }] })).toEqual([]);
 });
 
 test('a span of Sound that overlaps a Fast-forward in the Source is named with the seconds involved; one that only touches it is not', () => {
   const fastForward = [{ start: 5, end: 7, rate: 4 }], take = { fastForward, map: timeMap(fastForward, 10), duration: 10, lines: [] };
-  expect(heardProblems([{ start: 1, end: 5 }, { start: 7, end: 8 }], take)).toEqual([]);
-  expect(heardProblems([{ start: 6.5, end: 8 }], take)).toEqual(['The span of Sound from 6.50 s overlaps the fast-forward from 5.00 s by 0.50 s of the Source; end the span before the fast-forward, or start it after']);
-  expect(heardProblems([{ start: 4 }], take)).toEqual(['The span of Sound from 4.00 s overlaps the fast-forward from 5.00 s by 2.00 s of the Source; end the span before the fast-forward, or start it after']);
+  expect(soundProblems({ volume: 1, heard: [{ start: 1, end: 5 }, { start: 7, end: 8 }] }, take)).toEqual([]);
+  expect(soundProblems({ volume: 1, heard: [{ start: 6.5, end: 8 }] }, take)).toEqual(['The span of Sound from 6.50 s overlaps the fast-forward from 5.00 s by 0.50 s of the Source; end the span before the fast-forward, or start it after']);
+  expect(soundProblems({ volume: 1, heard: [{ start: 4 }] }, take)).toEqual(['The span of Sound from 4.00 s overlaps the fast-forward from 5.00 s by 2.00 s of the Source; end the span before the fast-forward, or start it after']);
 });
 
 test('subtitle files time each cue to the millisecond', () => {
@@ -2062,29 +2062,30 @@ test('the first Edit hears Sound where the Scenario unmuted it, at volume 1, and
 });
 
 test('the Sound an Edit hears is refused for a span that starts before the Take, ends before it starts or overlaps another, and a bad volume', () => {
-  expect(soundProblems({ volume: 1, heard: [{ start: 0, end: 2 }, { start: 2, end: 3 }, { start: 5 }] })).toEqual([]);
-  expect(soundProblems({ volume: 0.5, heard: [] })).toEqual([]);
-  expect(soundProblems({ volume: 1, heard: [{ start: -0.5, end: 1 }] })).toEqual(['The span of Sound from -0.50 s starts before the Take; give it a start of 0 s or later']);
-  expect(soundProblems({ volume: 1, heard: [{ start: 2, end: 2 }, { start: 4, end: 3 }] })).toEqual([
+  const take = { map: timeMap([], 10), duration: 10, lines: [], fastForward: [] };
+  expect(soundProblems({ volume: 1, heard: [{ start: 0, end: 2 }, { start: 2, end: 3 }, { start: 5 }] }, take)).toEqual([]);
+  expect(soundProblems({ volume: 0.5, heard: [] }, take)).toEqual([]);
+  expect(soundProblems({ volume: 1, heard: [{ start: -0.5, end: 1 }] }, take)).toEqual(['The span of Sound from -0.50 s starts before the Take; give it a start of 0 s or later']);
+  expect(soundProblems({ volume: 1, heard: [{ start: 2, end: 2 }, { start: 4, end: 3 }] }, take)).toEqual([
     'The span of Sound from 2.00 s needs an end after its start, in seconds, or none to last to the end',
     'The span of Sound from 4.00 s needs an end after its start, in seconds, or none to last to the end',
   ]);
-  expect(soundProblems({ volume: 1, heard: [{ start: 4 }, { start: 1, end: 4.5 }] })).toEqual(['The span of Sound from 1.00 s overlaps the one from 4.00 s']);
-  expect(soundProblems({ volume: 1, heard: [{ start: 1 }, { start: 3, end: 4 }] })).toEqual(['The span of Sound from 1.00 s overlaps the one from 3.00 s']);
-  expect(soundProblems({ volume: 1, heard: [{ end: 4 }] })).toEqual(['The span of Sound {"end":4} needs a start in seconds']);
-  for (const volume of [-1, 'loud', null]) expect(soundProblems({ volume, heard: [] })).toEqual([`sound.volume is ${JSON.stringify(volume)}; use a number of 0 or more, 1 as recorded`]);
-  expect(soundProblems({ volume: 1, heard: 'all' })).toEqual(['sound.heard is "all"; use a list of spans such as { "start": 2, "end": 5 } in seconds']);
+  expect(soundProblems({ volume: 1, heard: [{ start: 4 }, { start: 1, end: 4.5 }] }, take)).toEqual(['The span of Sound from 1.00 s overlaps the one from 4.00 s']);
+  expect(soundProblems({ volume: 1, heard: [{ start: 1 }, { start: 3, end: 4 }] }, take)).toEqual(['The span of Sound from 1.00 s overlaps the one from 3.00 s']);
+  expect(soundProblems({ volume: 1, heard: [{ end: 4 }] }, take)).toEqual(['The span of Sound {"end":4} needs a start in seconds']);
+  for (const volume of [-1, 'loud', null]) expect(soundProblems({ volume, heard: [] }, take)).toEqual([`sound.volume is ${JSON.stringify(volume)}; use a number of 0 or more, 1 as recorded`]);
+  expect(soundProblems({ volume: 1, heard: 'all' }, take)).toEqual(['sound.heard is "all"; use a list of spans such as { "start": 2, "end": 5 } in seconds']);
 });
 
 test('Sound is heard in Final time, each span to its end or the end of the Take', () => {
   const map = timeMap([{ start: 4, end: 6, rate: 4 }], 10);
-  const [before, after, open] = heardInFinal([{ start: 1, end: 3 }, { start: 7, end: 8 }, { start: 9 }], map, 10);
-  expect(before).toEqual({ start: 1, end: 3, from: 1 });
+  const [before, after, open] = heardInFinal([{ start: 1, end: 3 }, { start: 7, end: 8 }, { start: 9 }], { map, duration: 10 });
+  expect(before).toEqual({ start: 1, end: 3, from: 1, until: 3 });
   expect(after.start).toBeCloseTo(map.outputAt(7), 9);
   expect(after.end - after.start).toBeCloseTo(1, 9);
   expect(open.end - open.start).toBeCloseTo(1, 9);
   // A span past the Take plays to its end; one after it, not at all.
-  expect(heardInFinal([{ start: 1, end: 30 }, { start: 12 }], timeMap([], 10), 10)).toEqual([{ start: 1, end: 10, from: 1 }]);
+  expect(heardInFinal([{ start: 1, end: 30 }, { start: 12 }], { map: timeMap([], 10), duration: 10 })).toEqual([{ start: 1, end: 10, from: 1, until: 10 }]);
 });
 
 /** A mono 48 kHz track `seconds` long, silent but for a 440 Hz tone of amplitude `amplitude` over each [from, to] of `tones`. */
