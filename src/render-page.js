@@ -1305,7 +1305,10 @@ async function pngBase64(canvas) {
   return btoa(binary);
 }
 
-/** One Final frame at `seconds`, as a base64 PNG. */
+/**
+ * One frame of a Final, or of a Source, at `seconds`, as a base64 PNG. A Final's MP4 seeks to any frame; a
+ * Source with Sound needs sampleAt.
+ */
 window.cuetakeFrame = async (url, seconds) => {
   const input = new MB.Input({ formats: MB.ALL_FORMATS, source: new MB.UrlSource(url) });
   const sample = await sampleAt(new MB.VideoSampleSink(await input.getPrimaryVideoTrack()), seconds);

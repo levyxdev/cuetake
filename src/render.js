@@ -200,7 +200,7 @@ export function measureLines(lines) {
   return withRenderPage({ files }, page => page.evaluate(lines => window.cuetakeMeasure(lines), served));
 }
 
-/** A PNG of the Final at `seconds`, for agents to look at without FFmpeg. */
+/** A PNG of the Final, or of a Source, at `seconds`, for agents to look at without FFmpeg. */
 export async function extractFrame(path, seconds) {
   const png = await withRenderPage({ files: { final: path } }, page => page.evaluate(([url, at]) => window.cuetakeFrame(url, at), [`${ORIGIN}/files/final`, seconds]));
   return Buffer.from(png, 'base64');
