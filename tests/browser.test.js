@@ -453,6 +453,42 @@ test('the Tab\'s Source sits on the Timeline where its first frame was captured,
   } finally { await cleanup(); await browser.close(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 60_000);
 
+/** A page that plays a 440 Hz tone at half of full scale from a click anywhere on it until `stop()`. */
+const tonePage = (color = 'rgb(30,30,30)') => `<body style="margin:0;background:${color}"><button id="play" style="position:fixed;inset:0;opacity:0">Play</button><script>
+  document.querySelector('#play').onclick = () => {
+    const context = new AudioContext(), tone = new OscillatorNode(context, { frequency: 440 });
+    tone.connect(new GainNode(context, { gain: 0.5 })).connect(context.destination);
+    tone.start();
+    window.played = performance.timeOrigin + performance.now();
+    window.stop = () => tone.stop();
+  };
+</script></body>`;
+
+test('Capture records the Tab\'s Sound unprocessed into its Source, on the Source\'s clock, asking Chromium not to play it aloud', async () => {
+  const server = await sites({ '/': tonePage() });
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-sound-'));
+  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  try {
+    const { sessionId } = await startRecording(`http://127.0.0.1:${server.port}/`, { width: 640, height: 400, resolutionScale: 1, fps: 30, outputDir: dir, deferCapture: true });
+    const recorded = getRecordingPage(sessionId);
+    await beginCapture(sessionId);
+    await recorded.waitForTimeout(600);
+    await recorded.mouse.click(320, 200);
+    await recorded.waitForTimeout(800);
+    const played = await recorded.evaluate(() => window.played);
+    const { tabs: [{ webmPath, stats }] } = await stopRecording(sessionId);
+    expect(stats.audio).toMatchObject({ echoCancellation: false, noiseSuppression: false, autoGainControl: false, suppressLocalAudioPlayback: true });
+    // The tone starts in the Source just after the page started it, once its audio output plays it.
+    const at = (played - Date.parse(stats.startedAt)) / 1000;
+    const [before, after] = await audioLevels(browser, webmPath, [[at - 0.4, at - 0.1], [at + 0.15, at + 0.6]]);
+    expect(before).toBeLessThan(0.01);
+    expect(after).toBeGreaterThan(0.2);
+    const [onset] = await audioOnsets(browser, webmPath, [at - 0.3]);
+    expect(onset - at).toBeGreaterThan(0);
+    expect(onset - at).toBeLessThan(0.2);
+  } finally { await cleanup(); await browser.close(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 60_000);
+
 test('Capture records each Tab the demo opens; the Director acts only in the one in front and carries its cursor into a popup', async () => {
   const button = (id, onclick) => `<button id="${id}" onclick="${onclick}" style="position:fixed;left:40px;top:40px;width:120px;height:40px">${id}</button>`;
   const server = await sites({

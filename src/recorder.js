@@ -13,9 +13,10 @@ export async function startRecording(url, options = {}) {
   const width = options.width || 1440, height = options.height || 900;
   const resolutionScale = options.resolutionScale || 2;
   // Headless by default. Chromium's new headless mode (channel 'chromium') supports tab capture,
-  // but only captures at device scale when the scale is also forced on the browser.
+  // but only captures at device scale when the scale is also forced on the browser. Under Playwright's
+  // --mute-audio tab capture records silence; suppressLocalAudioPlayback keeps the speakers quiet instead.
   browser ||= await chromium.launch({
-    headless: !options.headed, channel: 'chromium',
+    headless: !options.headed, channel: 'chromium', ignoreDefaultArgs: ['--mute-audio'],
     args: [...captureArgs, '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', ...(options.headed ? [] : [`--force-device-scale-factor=${resolutionScale}`])],
   });
   const { outputDir } = options;

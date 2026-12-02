@@ -1173,6 +1173,18 @@ window.cuetakeMeasure = async lines => {
 };
 
 /**
+ * The latest frame of `sink`'s track at or before `seconds`, or null before its first. Mediabunny looks for
+ * a frame's key frame from the cluster that frame is in onwards; a Source with Sound has clusters that start
+ * on audio and hold only delta frames, where it finds none, so the track is then decoded from its first key frame.
+ */
+async function sampleAt(sink, seconds) {
+  const sample = await sink.getSample(seconds);
+  if (sample) return sample;
+  for await (const found of sink.samples(seconds, seconds + 1e-6)) if (found.timestamp <= seconds) return found; else found.close();
+  return null;
+}
+
+/**
  * A Preview as a base64 PNG: each tile's Edit composed by the same scene as Render, over the Sources at
  * `at` seconds with the Final's camera, or (`at` null) over the last moment with the camera wide.
  */
@@ -1185,7 +1197,7 @@ window.cuetakePreview = async ({ sources: sourceUrls, duration, viewport, pointe
     const sink = new MB.VideoSampleSink(track), origin = await track.getFirstTimestamp(), start = tabs.find(other => other.id === tab)?.start ?? 0;
     const first = await sink.getSample(origin);
     if (!first) continue;
-    const latest = await sink.getSample(origin + Math.max(0, source - start)) ?? first;
+    const latest = await sampleAt(sink, origin + Math.max(0, source - start)) ?? first;
     samples.push(first, latest);
     frames.set(tab, { size: { width: track.codedWidth, height: track.codedHeight }, first: first.toVideoFrame(), now: latest.toVideoFrame() });
   }
@@ -1228,7 +1240,11 @@ async function pngBase64(canvas) {
 /** One Final frame at `seconds`, as a base64 PNG. */
 window.cuetakeFrame = async (url, seconds) => {
   const input = new MB.Input({ formats: MB.ALL_FORMATS, source: new MB.UrlSource(url) });
-  const wrapped = await new MB.CanvasSink(await input.getPrimaryVideoTrack()).getCanvas(seconds);
-  if (!wrapped) throw new Error(`No frame at ${seconds} s`);
-  return pngBase64(wrapped.canvas);
+  const sample = await sampleAt(new MB.VideoSampleSink(await input.getPrimaryVideoTrack()), seconds);
+  if (!sample) throw new Error(`No frame at ${seconds} s`);
+  try {
+    const canvas = new OffscreenCanvas(sample.displayWidth, sample.displayHeight);
+    sample.draw(canvas.getContext('2d'), 0, 0);
+    return pngBase64(canvas);
+  } finally { sample.close(); }
 };
