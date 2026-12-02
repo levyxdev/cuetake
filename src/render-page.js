@@ -23,7 +23,7 @@
 import * as MB from '/mediabunny.js';
 import { cameraTrack } from '/camera.js';
 import { cursorHiddenAt, cursorHiddenSpans, cursorTrack, drawnShape, pointerAt, presses, sparksAt } from '/cursor.js';
-import { layout, windowBox, unitOf, outputSize, cameraView, onScreen as screenAt, cueOnTop, previewSheet, brandColor } from '/stage.js';
+import { layout, windowBox, pageBox, unitOf, outputSize, cameraView, onScreen as screenAt, cueOnTop, previewSheet, brandColor } from '/stage.js';
 import { burnsIn, cuesFor, lineProblems } from '/narration.js';
 import { keycapTrack } from '/shortcuts.js';
 import { badgeAt, linesInFinal, retimed, timeMap } from '/time-map.js';
@@ -569,17 +569,17 @@ async function loadClickEffect(item, cursor) {
 
 /**
  * Drawing code over the whole Final in 1080p pixels, outside the camera, such as Subtitles and keycaps:
- * `draw(ctx, { width, height, window, ...what, params, files })`, with the window's box at zoom 1
- * (windowBox). `canvas(what)` rasterizes it at the size of the `stage`.
+ * `draw(ctx, { width, height, window, page, ...what, params, files })`, with the boxes at zoom 1 of the
+ * window and of the page below its chrome (windowBox, pageBox). `canvas(what)` rasterizes it at the size of the `stage`.
  */
 async function loadScreenDrawing(item, name, stage) {
   if (item.kind !== 'draw') throw fail(item, `${name} are drawing code`);
-  const module = await loadModule(item), files = await loadFiles(item), params = paramsOf(item), box = windowBox(stage);
+  const module = await loadModule(item), files = await loadFiles(item), params = paramsOf(item), box = windowBox(stage), page = pageBox(stage);
   return {
     canvas(what) {
       const { width, height } = stage, unit = unitOf(stage), ctx = canvas2d(width, height);
       ctx.scale(unit, unit);
-      try { module.draw(ctx, { width: width / unit, height: height / unit, window: box, ...what, params, files }); } catch (error) { throw fail(item, error); }
+      try { module.draw(ctx, { width: width / unit, height: height / unit, window: box, page, ...what, params, files }); } catch (error) { throw fail(item, error); }
       return ctx.canvas;
     },
   };

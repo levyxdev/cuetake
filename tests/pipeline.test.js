@@ -592,6 +592,7 @@ test('fast-forwards that overlap, are empty or slow down are named, and stop the
     'The fast-forward from 3.00 s needs a start before its end, in seconds', 'The fast-forward from 5.00 s needs a rate of at least 1',
   ]);
   expect(fastForwardProblems([{ start: 1, end: 2, rate: 2 }, { start: 2, end: 3, rate: 3 }])).toEqual([]);
+  expect(fastForwardProblems([{ start: 1, end: 2, rate: 2, badge: 'false' }, { start: 3, end: 4, rate: 2, badge: false }])).toEqual(['The fast-forward from 1.00 s needs badge true or false, not "false"']);
   expect(() => timeMap([{ start: 1, end: 2 }], 5)).toThrow('The fast-forward spans do not fit: The fast-forward from 1.00 s needs a rate of at least 1');
 });
 
@@ -629,10 +630,17 @@ test('a fast-forward badge shows only while the Final fast-forwards, fading in a
   expect(badgeAt(timeMap([], 10), 3)).toBeNull();
 });
 
-test('the fast-forward badge is off by default; Render reads the built-in with its parameters, and a Look keeps it', () => {
-  expect(withDefaults({}).fastForwardBadge).toBe(false);
-  const { edit } = forRender(withDefaults({ fastForwardBadge: { draw: 'fast-forward', y: 0.2 } }), tmpdir());
-  expect(edit.fastForwardBadge).toMatchObject({ kind: 'draw', ref: 'fast-forward', x: 0.5, y: 0.2, fontSize: 44, url: expect.stringMatching(/^\/files\//) });
+test('a fast-forward with badge false shows no badge, while the others keep theirs', () => {
+  const map = timeMap([{ start: 2, end: 6, rate: 4, badge: false }, { start: 7, end: 9, rate: 2 }], 10), [quiet, shown] = map.spans;
+  expect(badgeAt(map, (quiet.start + quiet.end) / 2)).toBeNull();
+  expect(badgeAt(map, (shown.start + shown.end) / 2)).toEqual({ index: 1, rate: 2, opacity: 1 });
+});
+
+test('the fast-forward badge is on by default; Render reads the built-in with its parameters, and a Look keeps it', () => {
+  expect(withDefaults({}).fastForwardBadge).toEqual({ draw: 'fast-forward' });
+  expect(withDefaults({ fastForwardBadge: false }).fastForwardBadge).toBe(false);
+  const { edit } = forRender(withDefaults({ fastForwardBadge: { draw: 'fast-forward', inset: 40 } }), tmpdir());
+  expect(edit.fastForwardBadge).toMatchObject({ kind: 'draw', ref: 'fast-forward', inset: 40, fontSize: 30, color: '#ffffff', background: ['#7c5cff', '#ff5c9a'], url: expect.stringMatching(/^\/files\//) });
   const take = withDefaults({ fastForwardBadge: { draw: 'fast-forward' }, fastForward: [{ start: 1, end: 2, rate: 4 }] });
   expect(lookFromEdit(take).fastForwardBadge).toEqual({ draw: 'fast-forward' });
   expect(applyLook(withDefaults({}), lookFromEdit(take)).fastForwardBadge).toEqual({ draw: 'fast-forward' });
@@ -2010,6 +2018,18 @@ test('the Director of a Take of Apps keeps time, says Lines, fast-forwards and f
   expect(notes.focus).toEqual([{ t: 1, box: { x: 10, y: 20, width: 300, height: 40 }, tab: 0 }]);
   expect(notes.said).toMatchObject([{ id: 'open', text: 'Open a document' }]);
   expect(notes.forwarded).toMatchObject([{ rate: 3 }]);
+});
+
+test('a wait fast-forwarded with badge false keeps the badge off in the first Edit', async () => {
+  const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] };
+  const d = createAppDirector({ startedAt: Date.now(), helper: fakeHelper(textEdit()) }, notes);
+  await d.fastForward(async () => {}, { rate: 2, badge: false });
+  await d.fastForward(async () => {});
+  const timeline = desktopTimelineOf({ apps: [{ path: 'com.apple.TextEdit', args: [] }], viewport: desktopViewport, scale: 2 }, { duration: 1, windows: sidecarWindows }, notes);
+  const edit = createEdit(scenarioSchema.parse({ name: 'notes', app: { path: 'com.apple.TextEdit' } }), timeline, []);
+  expect(edit.fastForward).toMatchObject([{ rate: 2, badge: false }, { rate: 4 }]);
+  expect(edit.fastForward[1]).not.toHaveProperty('badge');
+  await expect(d.fastForward(async () => {}, { badge: 'no' })).rejects.toThrow("d.fastForward's badge is true or false, not 'no'");
 });
 
 test('the Director hides and shows the Cursor, and refuses to move the pointer while it is hidden', async () => {

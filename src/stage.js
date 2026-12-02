@@ -37,14 +37,20 @@ export function layout(edit, viewport, chrome = 0) {
   };
 }
 
+/** A stage box in 1080p pixels, as drawing code over the whole Final receives it. */
+function inUnits(stage, { x, y, w, h }) {
+  const unit = unitOf(stage);
+  return { x: x / unit, y: y / unit, width: w / unit, height: h / unit };
+}
+
 /**
  * The window's box at camera zoom 1, chrome included, in 1080p pixels, as drawing code over the whole
  * Final (Subtitles, keycaps) receives it to place itself by the window.
  */
-export function windowBox(stage) {
-  const unit = unitOf(stage), { x, y, w, h } = stage.window;
-  return { x: x / unit, y: y / unit, width: w / unit, height: h / unit };
-}
+export const windowBox = stage => inUnits(stage, stage.window);
+
+/** The page's box below the chrome at camera zoom 1, in 1080p pixels, as drawing code over the whole Final receives it. */
+export const pageBox = stage => inUnits(stage, stage.page);
 
 /** Where stage point `p` shows in the Final, in output pixels, under the camera `view`. */
 export const onScreen = (p, view, stage) => [(p[0] - view.x) * view.zoom + stage.width / 2, (p[1] - view.y) * view.zoom + stage.height / 2];

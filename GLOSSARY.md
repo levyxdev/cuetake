@@ -73,7 +73,7 @@ The editable choices that turn a Source and Timeline into a Final: camera, curso
 _Avoid_: camera edit, render config, project settings
 
 **Fast-forward**:
-A span of a Take, marked by the Scenario as a wait the viewer need not sit through, that the Final plays faster at its rate.
+A span of a Take the viewer need not sit through, that the Final plays faster at its rate: a wait the Scenario marked, or a span written into the Edit.
 _Avoid_: speed-up, timelapse, idle skip
 
 **Mask**:

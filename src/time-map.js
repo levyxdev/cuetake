@@ -3,7 +3,7 @@
  * no imports.
  *
  * Every time in the Timeline and the Edit is Source time: seconds since Capture started. The Edit's
- * `fastForward` spans (`{ start, end, rate }`, Source seconds) play `rate` times faster in the Final;
+ * `fastForward` spans (`{ start, end, rate, badge? }`, Source seconds) play `rate` times faster in the Final;
  * the rest plays as recorded. A span eases to its rate and back inside itself, over about `EASE`
  * seconds of the Final each way, so the page never jumps to speed and the moments around the span stay
  * as recorded.
@@ -16,13 +16,14 @@ const EPSILON = 0.005;
 // A ramp's speed rises from 1 to `rate` as smoothstep(u); `rise(u)` is that share integrated over u.
 const rise = u => u * u * u - u * u * u * u / 2;
 
-/** What stops the spans from playing: a rate below 1, an empty span, or spans that overlap. Each problem names its span. */
+/** What stops the spans from playing: a rate below 1, an empty span, a badge neither true nor false, or spans that overlap. Each problem names its span. */
 export function fastForwardProblems(spans = []) {
   const problems = [], sorted = [...spans].sort((a, b) => a.start - b.start);
   const name = span => `The fast-forward ${typeof span.start === 'number' ? `from ${span.start.toFixed(2)} s` : JSON.stringify(span)}`;
   for (const [i, span] of sorted.entries()) {
     if (!(typeof span.start === 'number' && typeof span.end === 'number' && span.end > span.start)) problems.push(`${name(span)} needs a start before its end, in seconds`);
     if (!(typeof span.rate === 'number' && span.rate >= 1)) problems.push(`${name(span)} needs a rate of at least 1`);
+    if (span.badge !== undefined && typeof span.badge !== 'boolean') problems.push(`${name(span)} needs badge true or false, not ${JSON.stringify(span.badge)}`);
     const next = sorted[i + 1];
     if (next && next.start < span.end - EPSILON) problems.push(`${name(span)} overlaps the one from ${next.start.toFixed(2)} s`);
   }
@@ -32,7 +33,7 @@ export function fastForwardProblems(spans = []) {
 /**
  * The map for a Source `duration` seconds long: the Final's `duration`, `sourceAt(t)` for a moment of
  * the Final, `outputAt(s)` for a moment of the Source, and each span's place in the Final as
- * `spans: [{ start, end, rate }]`. Spans are clipped to the Source; invalid ones stop it.
+ * `spans: [{ start, end, rate, badge? }]`, `badge: false` on one that shows no badge. Spans are clipped to the Source; invalid ones stop it.
  */
 export function timeMap(spans = [], duration) {
   const problems = fastForwardProblems(spans);
@@ -43,14 +44,14 @@ export function timeMap(spans = [], duration) {
   const add = (seconds, source, at, rate = 1) => { if (seconds > 0) pieces.push({ t, s, seconds, at, rate }); t += seconds; s += source; };
   const shown = [];
   const clipped = spans.map(span => ({ ...span, start: Math.max(0, span.start), end: Math.min(duration, span.end) })).filter(span => span.end > span.start);
-  for (const { start, end, rate } of clipped.sort((a, b) => a.start - b.start)) {
+  for (const { start, end, rate, badge } of clipped.sort((a, b) => a.start - b.start)) {
     add(start - s, start - s, u => u);
     const from = t, length = end - start, ease = Math.min(EASE, length / (1 + rate)), steady = length - ease * (1 + rate);
     add(ease, ease * (1 + rate) / 2, u => u + (rate - 1) * ease * rise(u / ease), null);
     add(steady / rate, steady, u => u * rate, rate);
     add(ease, ease * (1 + rate) / 2, u => rate * u - (rate - 1) * ease * rise(u / ease), null);
     s = end; // no drift from the ramps' arithmetic
-    shown.push({ start: from, end: t, rate });
+    shown.push({ start: from, end: t, rate, ...(badge === false && { badge }) });
   }
   add(Math.max(0, duration - s), Math.max(0, duration - s), u => u);
   if (!pieces.length) pieces.push({ t: 0, s: 0, seconds: 0, at: u => u, rate: 1 });
@@ -75,10 +76,10 @@ export function timeMap(spans = [], duration) {
   };
 }
 
-/** The fast-forward badge at Final time `t`: the index of the span showing, its rate and the badge's opacity, or null. */
+/** The fast-forward badge at Final time `t`: the index of the span showing, its rate and the badge's opacity, or null, as in a span with `badge: false`. */
 export function badgeAt(map, t) {
   const index = map.spans.findIndex(span => t >= span.start && t < span.end);
-  if (index < 0) return null;
+  if (index < 0 || map.spans[index].badge === false) return null;
   const { start, end, rate } = map.spans[index];
   return { index, rate, opacity: Math.max(0, Math.min(1, (t - start) / BADGE_IN, (end - t) / BADGE_OUT)) };
 }
