@@ -487,7 +487,7 @@ test('Capture records the Tab\'s Sound unprocessed into its Source, on the Sourc
     expect(after).toBeGreaterThan(0.2);
     const [onset] = await audioOnsets(browser, webmPath, [at - 0.3]);
     expect(onset - at).toBeGreaterThan(0);
-    expect(onset - at).toBeLessThan(0.2);
+    expect(onset - at).toBeLessThanOrEqual(0.15);
   } finally { await cleanup(); await browser.close(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 60_000);
 
@@ -1571,7 +1571,8 @@ export async function run(d) {
     const { verification } = await recordScenario(join(dir, 'tone.mjs'), take);
     const read = name => fs.readFile(join(take, name), 'utf8').then(JSON.parse);
     const [timeline, edit, render] = await Promise.all(['timeline.json', 'edit.json', 'render.json'].map(read));
-    const [first, second] = timeline.events.filter(event => event.type === 'click').map(event => event.t);
+    // Each click presses at `t`; the page starts its tone at the release, `end`.
+    const clicks = timeline.events.filter(event => event.type === 'click'), [first, second] = clicks.map(event => event.t);
     expect(timeline.events.filter(event => event.type === 'soundHeard')).toEqual([{ type: 'soundHeard', t: expect.any(Number), end: expect.any(Number) }]);
     expect(edit.sound).toEqual({ volume: 1, heard: [{ start: expect.any(Number), end: expect.any(Number) }] });
     const [{ start, end }] = edit.sound.heard, final = join(take, 'final.mp4');
@@ -1596,11 +1597,12 @@ export async function run(d) {
     await fs.writeFile(join(take, 'edit.json'), JSON.stringify({ ...edit, sound: { volume: 0.5, heard: [{ start: first - 0.2, end: start - 0.3 }, { start, end }, { start: second - 0.2 }] } }));
     await renderTake(take);
     expect((await read('render.json')).sound.heard).toEqual([{ start: first - 0.2, end: start - 0.3 }, { start, end }, { start: second - 0.2, end: expect.closeTo(timeline.duration, 2) }]);
-    const [played, playedNext] = await audioOnsets(browser, final, [first - 0.15, second - 0.15]);
-    expect(played - first).toBeGreaterThan(0);
-    expect(played - first).toBeLessThan(0.2);
-    expect(playedNext - second).toBeGreaterThan(0);
-    expect(playedNext - second).toBeLessThan(0.2);
+    // The tone starts in the Final just after each release, once the page's audio output plays it.
+    const onsets = await audioOnsets(browser, final, [first - 0.15, second - 0.15]);
+    for (const [i, onset] of onsets.entries()) {
+      expect(onset - clicks[i].end).toBeGreaterThan(0);
+      expect(onset - clicks[i].end).toBeLessThanOrEqual(0.15);
+    }
     const [early, half, next] = await audioLevels(browser, final, [[first + 0.25, start - 0.4], [start + 0.1, end - 0.1], [second + 0.3, length - 0.1]]);
     expect(half).toBeGreaterThan(0.12); expect(half).toBeLessThan(heard * 0.6);
     expect(early).toBeGreaterThan(0.12);
