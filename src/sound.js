@@ -115,7 +115,7 @@ export function soundWarnings({ volume, heard, lines, powers }) {
   const warnings = [];
   for (const span of heard) {
     const loudest = Math.max(...powersIn(powers, [span]));
-    if (!(decibels(loudest) >= SILENT_DB)) warnings.push(`The span of Sound from ${span.from.toFixed(2)} s (${span.start.toFixed(2)} to ${span.end.toFixed(2)} s of the Final) is nearly silent: the page's sound may have been blocked or never started. Start it with a click in the Scenario before d.unmute(), or move or remove the span in sound.heard.`);
+    if (!(decibels(loudest) >= SILENT_DB)) warnings.push(`The span of Sound from ${span.from.toFixed(2)} s (${span.start.toFixed(2)} to ${span.end.toFixed(2)} s of the Final) is nearly silent: its Sound may have been blocked or never started. Start it with a click in the Scenario before d.unmute(), or move or remove the span in sound.heard.`);
   }
   const sound = heard.length ? level(powersIn(powers, heard)) : null;
   const spoken = level(powersIn(powers, lines.map(({ start, duration }) => ({ start, end: start + duration }))));

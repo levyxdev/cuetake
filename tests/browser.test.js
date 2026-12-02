@@ -658,7 +658,7 @@ test('the Director refuses a Line while the page is heard, and Sound heard in a 
     await expect(d.say('hello', 'Hello.')).rejects.toThrow(/^Line 'hello' is said while the page is heard, since 0\.1\d s; call d\.mute\(\) before it$/);
     await expect(d.fastForward(() => d.wait(10))).rejects.toThrow(/^d\.fastForward was called while the page is heard, since 0\.1\d s; call d\.mute\(\) before it$/);
     d.mute();
-    await expect(d.fastForward(async () => d.unmute())).rejects.toThrow(/^d\.unmute was called inside the d\.fastForward from 0\.1\d s, which the Final plays faster than the page sounds; unmute after the wait$/);
+    await expect(d.fastForward(async () => d.unmute())).rejects.toThrow(/^d\.unmute was called inside the d\.fastForward from 0\.1\d s, which the Final plays faster than Sound can play; unmute after the wait$/);
     expect(notes.said).toEqual([]);
     expect(notes.forwarded).toHaveLength(1);
     expect(notes.heard).toHaveLength(1);
@@ -1580,7 +1580,7 @@ export async function run(d) {
     await fs.writeFile(join(take, 'edit.json'), JSON.stringify({ ...edit, sound: { volume: 1, heard: [{ start: 0.1, end: first - 0.2 }, { start, end }] } }));
     await renderTake(take);
     expect((await verifyTake(take)).warnings.filter(warning => warning.includes('Sound'))).toEqual([
-      `The span of Sound from 0.10 s (0.10 to ${(first - 0.2).toFixed(2)} s of the Final) is nearly silent: the page's sound may have been blocked or never started. Start it with a click in the Scenario before d.unmute(), or move or remove the span in sound.heard.`,
+      `The span of Sound from 0.10 s (0.10 to ${(first - 0.2).toFixed(2)} s of the Final) is nearly silent: its Sound may have been blocked or never started. Start it with a click in the Scenario before d.unmute(), or move or remove the span in sound.heard.`,
     ]);
 
     // verify refuses a Final whose Edit was changed after Render to fast-forward where Sound is heard.

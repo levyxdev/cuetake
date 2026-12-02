@@ -2100,7 +2100,7 @@ test('verify warns about a heard span that is nearly silent, naming it, and not 
   const powers = track(8, [[2, 4, 0.5]]);
   const heard = [{ start: 2, end: 4, from: 2 }, { start: 5, end: 7, from: 9.5 }];
   expect(soundWarnings({ volume: 1, heard, lines: [], powers })).toEqual([
-    "The span of Sound from 9.50 s (5.00 to 7.00 s of the Final) is nearly silent: the page's sound may have been blocked or never started. Start it with a click in the Scenario before d.unmute(), or move or remove the span in sound.heard.",
+    "The span of Sound from 9.50 s (5.00 to 7.00 s of the Final) is nearly silent: its Sound may have been blocked or never started. Start it with a click in the Scenario before d.unmute(), or move or remove the span in sound.heard.",
   ]);
   // A Take that hears no Sound gets no warning about it.
   expect(soundWarnings({ volume: 1, heard: [], lines: [{ id: 'a', start: 1, duration: 2 }], powers })).toEqual([]);

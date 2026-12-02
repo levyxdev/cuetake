@@ -16,6 +16,6 @@ A demo of a product that speaks or plays media needs the viewer to hear it, so C
 - Capture turns off echo cancellation, noise suppression and automatic gain, which tab capture applies by default and which cut a test tone to a third of its level, distorted.
 - Every Tab's Sound is recorded, a Tab behind included, and a span plays the Sound of every Tab mixed, as a person at the computer would hear it.
 - The Final's audio stays one mono track: Lines and Sound are mixed together, each span of Sound fading in and out over 50 ms. One `sound.volume` sets its level; CueTake does not match its loudness to the Lines, and `verify` reports the difference.
-- `verify` warns about a span of `heard` that is nearly silent, as when the page's sound was blocked or never started.
+- `verify` warns about a span of `heard` that is nearly silent, as when its Sound was blocked or never started.
 - Subtitles show only the Narration, never Sound.
 - Sound of a desktop App is not recorded yet. ScreenCaptureKit filters audio by whole App, and how it treats the audio of a filter that excludes windows is undocumented; recording only the Take's Apps needs another filter or a Core Audio process tap, measured on a Mac.

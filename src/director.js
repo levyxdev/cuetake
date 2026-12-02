@@ -284,7 +284,7 @@ export function clockOf({ startedAt, voiced = null }, notes, front) {
   const hearing = () => heard.at(-1)?.end === undefined ? heard.at(-1) : null;
   /** Lets the viewer hear the Sound of every Tab from now until `mute`, or to the end, with no Line said or fast-forward in between. */
   function unmute() {
-    if (state.forwarding) throw new Error(`d.unmute was called inside the d.fastForward from ${state.forwarding.t.toFixed(2)} s, which the Final plays faster than the page sounds; unmute after the wait`);
+    if (state.forwarding) throw new Error(`d.unmute was called inside the d.fastForward from ${state.forwarding.t.toFixed(2)} s, which the Final plays faster than Sound can play; unmute after the wait`);
     if (hearing()) throw new Error(`d.unmute was called while the page is already heard, since ${hearing().t.toFixed(2)} s; remove this call, or d.mute() before it`);
     heard.push({ t: time() });
   }
