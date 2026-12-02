@@ -2000,6 +2000,14 @@ test('the Director hides and shows the Cursor, and refuses to move the pointer w
   expect(notes.hidden[0].end).toBeGreaterThan(notes.hidden[0].t);
 });
 
+test('the Director of a Take of Apps refuses to unmute, since the Sound of Apps is not recorded yet', () => {
+  const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] };
+  const d = createAppDirector({ startedAt: Date.now(), helper: fakeHelper(textEdit()) }, notes);
+  expect(() => d.unmute()).toThrow('d.unmute works only on pages for now: the Sound of Apps is not recorded yet, so a Take of Apps has none to hear');
+  expect(() => d.mute()).toThrow('d.mute works only on pages for now');
+  expect(notes.heard ?? []).toEqual([]);
+});
+
 test('the first Edit hides the Cursor where the Scenario did, and a Look keeps that out', () => {
   const notes = { focus: [], said: [], forwarded: [], pointer: [], events: [], hidden: [{ t: 2, end: 3 }, { t: 6 }] };
   const timeline = desktopTimelineOf({ apps: [{ path: 'com.apple.TextEdit', args: [] }], viewport: desktopViewport, scale: 2 }, { duration: 8, windows: sidecarWindows }, notes);

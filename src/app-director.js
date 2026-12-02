@@ -219,5 +219,8 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     wait, time, at: clock.at, focus: clock.focus, say: clock.say, fastForward: clock.fastForward, hideCursor: clock.hideCursor, showCursor: clock.showCursor,
     move: (x, y, duration) => glide({ x, y }, { duration }), hover, click, press, type, drag, mask, switchTo,
     async scroll() { throw new Error('d.scroll works only on pages for now, not in a Take of Apps'); },
+    // ScreenCaptureKit filters audio by whole App, so the Desktop's Source has no Sound yet (ADR 0014).
+    unmute() { throw new Error('d.unmute works only on pages for now: the Sound of Apps is not recorded yet, so a Take of Apps has none to hear'); },
+    mute() { throw new Error('d.mute works only on pages for now: the Sound of Apps is not recorded yet, so a Take of Apps has none to hear'); },
   };
 }

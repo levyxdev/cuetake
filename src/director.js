@@ -195,12 +195,13 @@ export const options = (value, key) => typeof value === 'number' ? { [key]: valu
 
 /**
  * The Director's clock, shared by pages and Apps: waits, camera focus targets, Lines, fast-forwarded
- * waits and where the Cursor is hidden (`hidden`, { t, end? }), timed from `startedAt` (epoch ms) and
+ * waits, where the Cursor is hidden (`hidden`, { t, end? }) and where the Sound is heard (`heard`,
+ * { t, end? }), timed from `startedAt` (epoch ms) and
  * noted in `notes`. `front()` is the Tab a focus target is in. `state.waited` turns true once the
  * Scenario first waits.
  */
 export function clockOf({ startedAt, voiced = null }, notes, front) {
-  const { focus: focusTargets, said, forwarded } = notes, hidden = notes.hidden ??= [];
+  const { focus: focusTargets, said, forwarded } = notes, hidden = notes.hidden ??= [], heard = notes.heard ??= [];
   const state = { waited: false, forwarding: null };
   // Node's clock, not a page's, since the page in front may close mid-wait.
   const wait = ms => { state.waited = true; return new Promise(resolve => setTimeout(resolve, Math.max(0, ms))); };
@@ -276,7 +277,19 @@ export function clockOf({ startedAt, voiced = null }, notes, front) {
   function assertCursorShown() {
     if (hiding()) throw new Error(`The pointer cannot move while the Cursor is hidden, since ${hiding().t.toFixed(2)} s; call d.showCursor() first`);
   }
-  return { state, wait, time, at, focus, fastForward, say, hideCursor, showCursor, assertCursorShown };
+  /** The span the page is heard in now, if any. */
+  const hearing = () => heard.at(-1)?.end === undefined ? heard.at(-1) : null;
+  /** Lets the viewer hear the Sound of every Tab from now until `mute`, or to the end. */
+  function unmute() {
+    if (hearing()) throw new Error(`d.unmute was called while the page is already heard, since ${hearing().t.toFixed(2)} s; remove this call, or d.mute() before it`);
+    heard.push({ t: time() });
+  }
+  /** Ends the span the page is heard in. */
+  function mute() {
+    if (!hearing()) throw new Error('d.mute was called while the page is not heard; unmute it first with d.unmute()');
+    hearing().end = time();
+  }
+  return { state, wait, time, at, focus, fastForward, say, hideCursor, showCursor, assertCursorShown, unmute, mute };
 }
 
 /**
@@ -560,6 +573,6 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
   return {
     /** The Tab in front. */
     get page() { return tabs.front.page; },
-    wait, time, at: clock.at, move, hover, click, press, type, drag, scroll, focus, say, fastForward, mask, switchTo, hideCursor, showCursor,
+    wait, time, at: clock.at, move, hover, click, press, type, drag, scroll, focus, say, fastForward, mask, switchTo, hideCursor, showCursor, unmute: clock.unmute, mute: clock.mute,
   };
 }

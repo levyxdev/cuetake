@@ -591,6 +591,26 @@ test('the Director marks a fast-forwarded wait, and refuses Lines and fast-forwa
   } finally { await browser.close(); }
 }, 30_000);
 
+test('the Director marks where the page is heard, one span at a time, open to the end when never muted', async () => {
+  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  try {
+    const page = await browser.newPage();
+    const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [] };
+    const d = createDirector(followTabs(page), { startedAt: Date.now(), fps: 60 }, notes);
+    expect(() => d.mute()).toThrow('d.mute was called while the page is not heard; unmute it first with d.unmute()');
+    await d.wait(100);
+    d.unmute();
+    expect(() => d.unmute()).toThrow(/^d\.unmute was called while the page is already heard, since 0\.1\d s; remove this call, or d\.mute\(\) before it$/);
+    await d.wait(200);
+    d.mute();
+    d.unmute();
+    expect(notes.heard).toEqual([{ t: expect.any(Number), end: expect.any(Number) }, { t: expect.any(Number) }]);
+    expect(notes.heard[0].t).toBeGreaterThanOrEqual(0.1);
+    expect(notes.heard[0].end - notes.heard[0].t).toBeGreaterThanOrEqual(0.19);
+    expect(notes.heard[1].t).toBeGreaterThanOrEqual(notes.heard[0].end);
+  } finally { await browser.close(); }
+}, 30_000);
+
 /** Notes each wheel event the page takes: when, by how much, and what it scrolled, as [ms, dx, dy, target id]. */
 const noteWheels = () => { window.wheels = []; addEventListener('wheel', e => wheels.push([performance.now(), e.deltaX, e.deltaY, e.target.closest('[id]')?.id ?? '']), { capture: true, passive: true }); };
 
