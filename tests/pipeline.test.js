@@ -24,8 +24,10 @@ import { shortcutKeys, keycapShows, keycapTrack } from '../src/shortcuts.js';
 import { timeMap, fastForwardProblems, retimed, linesInFinal, badgeAt } from '../src/time-map.js';
 import { windowMaps, tabTrack, inWindow, carried, seenBy } from '../src/tabs.js';
 import { maskTrack, maskProblems, maskWarnings, mergedPast } from '../src/masks.js';
+import { soundProblems, heardInFinal, audioPowers, soundWarnings } from '../src/sound.js';
 import { windowsAt, drawnWindows, desktopWarnings, titleBarSpot, desktopFor } from '../src/desktop.js';
 import { createAppDirector } from '../src/app-director.js';
+import { clockOf } from '../src/director.js';
 import { macKeys } from '../src/mac-keys.js';
 import { treeLines, appLocators } from '../src/app-locators.js';
 import fs from 'node:fs/promises';
@@ -1653,6 +1655,34 @@ test('Lines that overlap, start early or run past the end are named with the sec
   expect(lineProblems([{ id: 'a', start: 0, duration: 1 }, { id: 'b', start: 1, duration: 1 }], 2)).toEqual([]);
 });
 
+test('a span of Sound that overlaps a Line in the Final is named with the seconds involved; one that only touches it is not', () => {
+  const take = { fastForward: [], map: timeMap([], 10), duration: 10 };
+  const lines = [{ id: 'early', start: 0, duration: 1.5 }, { id: 'a', start: 3, duration: 2 }, { id: 'after', start: 4.5, duration: 1 }, { id: 'c', start: 8, duration: 1 }];
+  expect(soundProblems({ volume: 1, heard: [{ start: 2, end: 4.5 }, { start: 6 }] }, { ...take, lines })).toEqual([
+    "The span of Sound from 2.00 s overlaps Line 'a' by 1.50 s of the Final; end the span before the Line, or start it after",
+    "The span of Sound from 6.00 s overlaps Line 'c' by 1.00 s of the Final; end the span before the Line, or start it after",
+  ]);
+  // Lines are placed in Final time, so the span is moved there too: earlier, by what a fast-forward before it saves.
+  const fastForward = [{ start: 4, end: 6, rate: 4 }], map = timeMap(fastForward, 10);
+  expect(soundProblems({ volume: 1, heard: [{ start: 8, end: 9 }] }, { fastForward, map, duration: 10, lines: [{ id: 'late', start: map.outputAt(8) - 0.5, duration: 0.75 }] }))
+    .toEqual(["The span of Sound from 8.00 s overlaps Line 'late' by 0.25 s of the Final; end the span before the Line, or start it after"]);
+});
+
+test('a span of Sound that starts at or after the end of the Take is named, as it would never be heard', () => {
+  const take = { fastForward: [], map: timeMap([], 10), duration: 10, lines: [] };
+  expect(soundProblems({ volume: 1, heard: [{ start: 2, end: 3 }, { start: 12 }, { start: 10, end: 11 }] }, take)).toEqual([
+    'The span of Sound from 10.00 s starts at or after the end of the Take, at 10.00 s, so it is never heard; start it earlier, or remove it',
+    'The span of Sound from 12.00 s starts at or after the end of the Take, at 10.00 s, so it is never heard; start it earlier, or remove it',
+  ]);
+});
+
+test('a span of Sound that overlaps a Fast-forward in the Source is named with the seconds involved; one that only touches it is not', () => {
+  const fastForward = [{ start: 5, end: 7, rate: 4 }], take = { fastForward, map: timeMap(fastForward, 10), duration: 10, lines: [] };
+  expect(soundProblems({ volume: 1, heard: [{ start: 1, end: 5 }, { start: 7, end: 8 }] }, take)).toEqual([]);
+  expect(soundProblems({ volume: 1, heard: [{ start: 6.5, end: 8 }] }, take)).toEqual(['The span of Sound from 6.50 s overlaps the fast-forward from 5.00 s by 0.50 s of the Source; end the span before the fast-forward, or start it after']);
+  expect(soundProblems({ volume: 1, heard: [{ start: 4 }] }, take)).toEqual(['The span of Sound from 4.00 s overlaps the fast-forward from 5.00 s by 2.00 s of the Source; end the span before the fast-forward, or start it after']);
+});
+
 test('subtitle files time each cue to the millisecond', () => {
   const cues = [{ id: 'a', start: 1.5, end: 3.25, rows: ['Open the editor.'] }, { id: 'b', start: 3661.001, end: 3662, rows: ['Two', 'rows'] }];
   expect(toSrt(cues)).toBe('1\n00:00:01,500 --> 00:00:03,250\nOpen the editor.\n\n2\n01:01:01,001 --> 01:01:02,000\nTwo\nrows\n');
@@ -1999,6 +2029,14 @@ test('the Director hides and shows the Cursor, and refuses to move the pointer w
   expect(notes.hidden[0].end).toBeGreaterThan(notes.hidden[0].t);
 });
 
+test('the Director of a Take of Apps refuses to unmute, since the Sound of Apps is not recorded yet', () => {
+  const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] };
+  const d = createAppDirector({ startedAt: Date.now(), helper: fakeHelper(textEdit()) }, notes);
+  expect(() => d.unmute()).toThrow('d.unmute works only on pages for now: the Sound of Apps is not recorded yet, so a Take of Apps has none to hear');
+  expect(() => d.mute()).toThrow('d.mute works only on pages for now');
+  expect(notes.heard ?? []).toEqual([]);
+});
+
 test('the first Edit hides the Cursor where the Scenario did, and a Look keeps that out', () => {
   const notes = { focus: [], said: [], forwarded: [], pointer: [], events: [], hidden: [{ t: 2, end: 3 }, { t: 6 }] };
   const timeline = desktopTimelineOf({ apps: [{ path: 'com.apple.TextEdit', args: [] }], viewport: desktopViewport, scale: 2 }, { duration: 8, windows: sidecarWindows }, notes);
@@ -2015,6 +2053,98 @@ test('the first Edit hides the Cursor where the Scenario did, and a Look keeps t
   expect(createEdit(scenarioSchema.parse({ name: 'demo', url: 'https://app.test/' }), page, []).cursorHidden).toEqual(edit.cursorHidden);
 });
 
+test('the first Edit hears Sound where the Scenario unmuted it, at volume 1, and a Look keeps the spans out', () => {
+  const notes = { focus: [], said: [], forwarded: [], pointer: [], heard: [{ t: 1.5, end: 3 }, { t: 6 }] };
+  const stopped = { durationSeconds: 8, fronts: [], tabs: [{ id: 0, opener: null, opened: 0, closed: null, viewport: main, url: 'https://app.test/', start: 0, navigations: [] }] };
+  const observed = new Map([[0, { pointer: [], shapes: [], events: [], turned: [], unplaced: [] }]]);
+  const timeline = timelineOf({ url: 'https://app.test/', viewport: main, scale: 2 }, stopped, observed, notes, 50_000);
+  expect(timeline.events).toEqual([{ type: 'soundHeard', t: 1.5, end: 3 }, { type: 'soundHeard', t: 6 }]);
+  const edit = createEdit(scenarioSchema.parse({ name: 'demo', url: 'https://app.test/' }), timeline, []);
+  expect(edit.sound).toEqual({ volume: 1, heard: [{ start: 1.5, end: 3 }, { start: 6 }] });
+  // A Take recorded before Sound, or without a span, hears none.
+  expect(withDefaults({}).sound).toEqual({ volume: 1, heard: [] });
+  const look = lookFromEdit(merge(edit, { sound: { volume: 0.5 } }));
+  expect(look.sound).toEqual({ volume: 0.5 });
+  expect(applyLook(edit, look).sound).toEqual({ volume: 0.5, heard: edit.sound.heard });
+});
+
+test('the Sound an Edit hears is refused for a span that starts before the Take, ends before it starts or overlaps another, and a bad volume', () => {
+  const take = { map: timeMap([], 10), duration: 10, lines: [], fastForward: [] };
+  expect(soundProblems({ volume: 1, heard: [{ start: 0, end: 2 }, { start: 2, end: 3 }, { start: 5 }] }, take)).toEqual([]);
+  expect(soundProblems({ volume: 0.5, heard: [] }, take)).toEqual([]);
+  expect(soundProblems({ volume: 1, heard: [{ start: -0.5, end: 1 }] }, take)).toEqual(['The span of Sound from -0.50 s starts before the Take; give it a start of 0 s or later']);
+  expect(soundProblems({ volume: 1, heard: [{ start: 2, end: 2 }, { start: 4, end: 3 }] }, take)).toEqual([
+    'The span of Sound from 2.00 s needs an end after its start, in seconds, or none to last to the end',
+    'The span of Sound from 4.00 s needs an end after its start, in seconds, or none to last to the end',
+  ]);
+  expect(soundProblems({ volume: 1, heard: [{ start: 4 }, { start: 1, end: 4.5 }] }, take)).toEqual(['The span of Sound from 1.00 s overlaps the one from 4.00 s']);
+  expect(soundProblems({ volume: 1, heard: [{ start: 1 }, { start: 3, end: 4 }] }, take)).toEqual(['The span of Sound from 1.00 s overlaps the one from 3.00 s']);
+  expect(soundProblems({ volume: 1, heard: [{ end: 4 }] }, take)).toEqual(['The span of Sound {"end":4} needs a start in seconds']);
+  for (const volume of [-1, 'loud', null]) expect(soundProblems({ volume, heard: [] }, take)).toEqual([`sound.volume is ${JSON.stringify(volume)}; use a number of 0 or more, 1 as recorded`]);
+  expect(soundProblems({ volume: 1, heard: 'all' }, take)).toEqual(['sound.heard is "all"; use a list of spans such as { "start": 2, "end": 5 } in seconds']);
+});
+
+test('Sound is heard in Final time, each span to its end or the end of the Take', () => {
+  const map = timeMap([{ start: 4, end: 6, rate: 4 }], 10);
+  const [before, after, open] = heardInFinal([{ start: 1, end: 3 }, { start: 7, end: 8 }, { start: 9 }], { map, duration: 10 });
+  expect(before).toEqual({ start: 1, end: 3, from: 1, until: 3 });
+  expect(after.start).toBeCloseTo(map.outputAt(7), 9);
+  expect(after.end - after.start).toBeCloseTo(1, 9);
+  expect(open.end - open.start).toBeCloseTo(1, 9);
+  // A span past the Take plays to its end; one after it, not at all.
+  expect(heardInFinal([{ start: 1, end: 30 }, { start: 12 }], { map: timeMap([], 10), duration: 10 })).toEqual([{ start: 1, end: 10, from: 1, until: 10 }]);
+});
+
+/** A mono 48 kHz track `seconds` long, silent but for a 440 Hz tone of amplitude `amplitude` over each [from, to] of `tones`. */
+function track(seconds, tones) {
+  const rate = 48000, samples = new Float32Array(Math.round(seconds * rate));
+  for (const [from, to, amplitude] of tones) for (let i = Math.round(from * rate); i < Math.round(to * rate); i++) samples[i] = amplitude * Math.sin(2 * Math.PI * 440 * i / rate);
+  return audioPowers(samples, rate);
+}
+
+test('verify warns about a heard span that is nearly silent, naming it, and not about one the page plays in', () => {
+  // The page plays from 2 to 4 s of the Final; the span from 5 s hears nothing, as when its sound was blocked.
+  const powers = track(8, [[2, 4, 0.5]]);
+  const heard = [{ start: 2, end: 4, from: 2 }, { start: 5, end: 7, from: 9.5 }];
+  expect(soundWarnings({ volume: 1, heard, lines: [], powers })).toEqual([
+    "The span of Sound from 9.50 s (5.00 to 7.00 s of the Final) is nearly silent: its Sound may have been blocked or never started. Start it with a click in the Scenario before d.unmute(), or move or remove the span in sound.heard.",
+  ]);
+  // A Take that hears no Sound gets no warning about it.
+  expect(soundWarnings({ volume: 1, heard: [], lines: [{ id: 'a', start: 1, duration: 2 }], powers })).toEqual([]);
+});
+
+test('verify warns that it could not measure the heard Sound when the Final\'s audio does not decode whole', () => {
+  const heard = [{ start: 2, end: 4, from: 2 }];
+  expect(soundWarnings({ volume: 1, heard, lines: [{ id: 'a', start: 0.5, duration: 1 }], powers: null })).toEqual([
+    "The Sound in the heard spans could not be measured, since the browser did not decode the Final's audio as a whole, so verify cannot tell whether a span is nearly silent or how loud it is against the Lines. Play the Final and listen to each span.",
+  ]);
+  expect(soundWarnings({ volume: 1, heard: [], lines: [], powers: null })).toEqual([]);
+});
+
+test('verify measures a heard span shorter than its measuring blocks by every block it overlaps', () => {
+  // From 2.16 to 2.19 s the span covers no block's middle; it lies inside the tone, so it is not silent.
+  const powers = track(8, [[2, 4, 0.5]]);
+  expect(soundWarnings({ volume: 1, heard: [{ start: 2.16, end: 2.19, from: 2.16 }], lines: [], powers })).toEqual([]);
+  expect(soundWarnings({ volume: 1, heard: [{ start: 5.16, end: 5.19, from: 5.16 }], lines: [], powers })).toEqual([
+    'The span of Sound from 5.16 s (5.16 to 5.19 s of the Final) is nearly silent: its Sound may have been blocked or never started. Start it with a click in the Scenario before d.unmute(), or move or remove the span in sound.heard.',
+  ]);
+});
+
+test('verify reports how much louder or quieter the heard Sound is than the Lines, and the volume that would match them', () => {
+  // Sound at half of full scale from 2 to 4 s; Lines at a quarter, 6 dB quieter, with a pause in the second.
+  const powers = track(10, [[2, 4, 0.5], [0.5, 1.5, 0.25], [4.5, 5.5, 0.25], [6, 7, 0.25]]);
+  const lines = [{ id: 'a', start: 0.5, duration: 1 }, { id: 'b', start: 4.5, duration: 2.5 }];
+  const heard = [{ start: 2, end: 4, from: 2 }];
+  const louder = 'The Sound in the heard spans is 6.0 dB louder than the Lines; sound.volume 0.4 would make it as loud as them.';
+  expect(soundWarnings({ volume: 0.8, heard, lines, powers })).toEqual([louder]);
+  // A silent span counts toward neither level; it only warns.
+  expect(soundWarnings({ volume: 0.8, heard: [...heard, { start: 7.5, end: 9, from: 7.5 }], lines, powers })[1]).toBe(louder);
+  const quiet = track(10, [[2, 4, 0.125], [0.5, 1.5, 0.25]]);
+  expect(soundWarnings({ volume: 1, heard, lines: lines.slice(0, 1), powers: quiet })).toEqual(['The Sound in the heard spans is 6.0 dB quieter than the Lines; sound.volume 2 would make it as loud as them.']);
+  // Without Lines there is nothing to compare it with.
+  expect(soundWarnings({ volume: 1, heard, lines: [], powers })).toEqual([]);
+});
+
 test('the Director of a Take of Apps refuses a focus on anything but a box of finite numbers, at the call', () => {
   const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] };
   const d = createAppDirector({ startedAt: Date.now(), helper: fakeHelper(textEdit()) }, notes);
@@ -2028,6 +2158,16 @@ test('the Director of a Take of Apps refuses a focus on anything but a box of fi
 });
 
 const quickBuild = { ...build, duration: 0.5, words: [{ text: 'First', start: 0, end: 0.05 }, { text: 'to-spec,', start: 0.1, end: 0.2 }, { text: 'then', start: 0.22, end: 0.27 }, { text: 'TDD.', start: 0.3, end: 0.4 }] };
+
+test('the Director refuses to unmute while a voiced Line the Scenario did not wait for is still said', async () => {
+  const notes = { focus: [], said: [], forwarded: [] };
+  const clock = clockOf({ startedAt: Date.now(), voiced: new Map([['build', quickBuild]]) }, notes, () => 0);
+  const line = clock.say('build');
+  expect(() => clock.unmute()).toThrow(/^d\.unmute was called while Line 'build' is said, until 0\.5\d s; await its d\.say\(\) before unmuting$/);
+  await line;
+  clock.unmute();
+  expect(notes.heard).toEqual([{ t: expect.any(Number) }]);
+});
 
 test('a voiced Line resolves each of its words as the voice reaches it, and still ends with the Line', async () => {
   const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] };

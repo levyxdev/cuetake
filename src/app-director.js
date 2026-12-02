@@ -14,6 +14,8 @@ const TYPED_AS_KEYS = { '\n': 'Enter', '\t': 'Tab' };
 const SWITCH_TIMEOUT_MS = 3000, SWITCH_POLL_MS = 50;
 // The widest a title bar's empty stretch counts as a target, in points: a person aims at a spot of it, not the whole bar.
 const TITLE_BAR_AIM = 24;
+// ScreenCaptureKit filters audio by whole App, so the Desktop's Source has no Sound yet (ADR 0014).
+const NO_SOUND = 'works only on pages for now: the Sound of Apps is not recorded yet, so a Take of Apps has none to hear';
 
 /**
  * The Director of a Take of Apps (ADR 0009). It keeps time, says Lines, fast-forwards waits and adds
@@ -219,5 +221,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     wait, time, at: clock.at, focus: clock.focus, say: clock.say, fastForward: clock.fastForward, hideCursor: clock.hideCursor, showCursor: clock.showCursor,
     move: (x, y, duration) => glide({ x, y }, { duration }), hover, click, press, type, drag, mask, switchTo,
     async scroll() { throw new Error('d.scroll works only on pages for now, not in a Take of Apps'); },
+    unmute() { throw new Error(`d.unmute ${NO_SOUND}`); },
+    mute() { throw new Error(`d.mute ${NO_SOUND}`); },
   };
 }

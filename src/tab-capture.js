@@ -128,7 +128,8 @@ export async function startTabCapture(page, recorder, options) {
         window.__cuetakeCaptureStage = 'getDisplayMedia';
         const stream = await navigator.mediaDevices.getDisplayMedia({
           video: { width: { ideal: width }, height: { ideal: height }, frameRate: { ideal: fps, max: fps } },
-          audio: false,
+          // The Tab's Sound as the page played it, not through the speakers (ADR 0014).
+          audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, suppressLocalAudioPlayback: true },
           selfBrowserSurface: 'exclude',
         });
         let twin = null;
@@ -145,10 +146,12 @@ export async function startTabCapture(page, recorder, options) {
           await video.play();
           window.__cuetakeCaptureStage = 'first frame';
           await firstFrame;
-          const mimeType = 'video/webm;codecs=vp9';
-          if (!MediaRecorder.isTypeSupported(mimeType)) throw new Error('VP9 tab capture unavailable');
-          const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: bitrate });
-          const state = { stream, video, recorder, chunks: [], frames: [], settings: track.getSettings(), error: null, endedAtMs: null };
+          // A browser that gives no audio track still records the picture; `audio` null notes the Source has no Sound.
+          const sound = stream.getAudioTracks()[0];
+          const mimeType = sound ? 'video/webm;codecs=vp9,opus' : 'video/webm;codecs=vp9';
+          if (!MediaRecorder.isTypeSupported(mimeType)) throw new Error(`Tab capture unavailable: this browser cannot record ${mimeType}`);
+          const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: bitrate, ...(sound && { audioBitsPerSecond: 128_000 }) });
+          const state = { stream, video, recorder, chunks: [], frames: [], settings: track.getSettings(), audio: sound?.getSettings() ?? null, error: null, endedAtMs: null };
           (window.__cuetakeCaptures ??= {})[key] = state;
           // A tab that closes ends its stream, and with it the recording.
           state.stopped = new Promise(resolve => { recorder.onstop = resolve; });
@@ -180,7 +183,7 @@ export async function startTabCapture(page, recorder, options) {
             recorder.onstart = () => { state.startedAtMs = Date.now(); video.requestVideoFrameCallback(tick); resolve(); };
             recorder.start(1000);
           });
-          return { startedAt: new Date(state.startedAtMs).toISOString(), settings: state.settings };
+          return { startedAt: new Date(state.startedAtMs).toISOString(), settings: state.settings, audio: state.audio };
         } catch (error) {
           twin?.stop();
           stream.getTracks().forEach(track => track.stop());
@@ -282,14 +285,16 @@ export async function stopTabCapture(page, outputPath) {
       if (state.recorder.state !== 'inactive') state.recorder.stop();
       await state.stopped;
       state.endReading();
-      state.stream.getTracks().forEach(track => track.stop());
+      state.stream.getVideoTracks().forEach(track => track.stop());
+      // The audio track stays live, so the Tab's Sound stays off the speakers until the browser closes.
+      (window.__cuetakeQuiet ??= []).push(...state.stream.getAudioTracks());
       state.video.srcObject = null;
       if (state.error) throw new Error(state.error);
       const bytes = new Uint8Array(await new Blob(state.chunks).arrayBuffer());
       let binary = '';
       for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i, i + 32768));
       delete window.__cuetakeCaptures[key];
-      return { data: btoa(binary), stoppedAtMs, captured: state.captured, settings: state.settings, frames: state.frames };
+      return { data: btoa(binary), stoppedAtMs, captured: state.captured, settings: state.settings, audio: state.audio, frames: state.frames };
     }, state.key);
     const bytes = Buffer.from(result.data, 'base64');
     await writeFile(outputPath, bytes);
@@ -298,7 +303,7 @@ export async function stopTabCapture(page, outputPath) {
     const startedAtMs = Math.round(sourceStart(result.captured, await packetTimes(bytes)) ?? state.startedAtMs), shift = state.startedAtMs - startedAtMs;
     state.startedAtMs = startedAtMs;
     return {
-      startedAt: new Date(startedAtMs).toISOString(), settings: result.settings, duration: (result.stoppedAtMs - startedAtMs) / 1000,
+      startedAt: new Date(startedAtMs).toISOString(), settings: result.settings, audio: result.audio, duration: (result.stoppedAtMs - startedAtMs) / 1000,
       frames: result.frames.map(frame => ({ ...frame, timeMs: frame.timeMs + shift })), ...captureSeconds(state, result.stoppedAtMs),
     };
   } finally { stopListening(page); }

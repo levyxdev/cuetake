@@ -31,6 +31,7 @@ import { inWindow, tabTrack, windowMaps } from '/tabs.js';
 import { cropAt, exposure, moments, shutterOf } from '/shutter.js';
 import { mergedPast, maskProblems, maskTrack } from '/masks.js';
 import { drawnWindows, windowsAt } from '/desktop.js';
+import { SOUND_FADE, audioPowers, heardInFinal, soundProblems } from '/sound.js';
 
 const VERTEX = `#version 300 es
 in vec2 p; void main() { gl_Position = vec4(p, 0, 1); }`;
@@ -644,14 +645,67 @@ async function prepareNarration(narration, subtitles, seconds, map) {
   return { placed, buffers, cues: cuesFor(placed, subtitles, seconds) };
 }
 
-/** The Lines mixed into one mono track `seconds` long, each at its start and volume. */
-function mixLines({ placed, buffers }, volume, seconds) {
+/** Why a span of Sound cannot be heard in a Take whose Sources have no audio track. */
+const SOURCES_HAVE_NO_SOUND = 'this Take\'s Sources have no Sound, since they were recorded before CueTake recorded it, or the browser gave Capture no audio track (capture.json then notes "audio": null); record the Take again';
+const APPS_HAVE_NO_SOUND = 'the Sound of Apps is not recorded yet, so a Take of Apps has none; remove the span from sound.heard';
+
+/**
+ * The Sound each opened Source recorded (`sources`, openSources), for the spans `heard`, each Tab's as one
+ * AudioBuffer from its Source's first frame, `origin` seconds into its file, placed on the Timeline at the
+ * Tab's `start`. Null without a span; a Take whose Sources have no audio track is refused, naming the span
+ * and why it has none (`missing`).
+ */
+async function decodeSound(sources, heard, missing) {
+  if (!heard.length) return null;
+  const decoded = [];
+  for (const { url, origin, start } of sources.values()) {
+    const track = await new MB.Input({ formats: MB.ALL_FORMATS, source: new MB.UrlSource(url) }).getPrimaryAudioTrack();
+    if (!track) {
+      const span = heard.toSorted((a, b) => a.start - b.start)[0];
+      throw new Error(`The span of Sound from ${span.start.toFixed(2)} s cannot be heard: ${missing}`);
+    }
+    const chunks = [];
+    for await (const { buffer, timestamp } of new MB.AudioBufferSink(track).buffers()) chunks.push({ buffer, at: timestamp - origin });
+    if (!chunks.length) continue;
+    const { sampleRate, numberOfChannels } = chunks[0].buffer, end = Math.max(...chunks.map(({ buffer, at }) => at + buffer.duration));
+    const whole = new AudioBuffer({ length: Math.max(1, Math.ceil(end * sampleRate)), sampleRate, numberOfChannels });
+    for (const { buffer, at } of chunks) {
+      const offset = Math.round(at * sampleRate), skip = Math.max(0, -offset);
+      for (let channel = 0; channel < numberOfChannels; channel++) {
+        const samples = buffer.getChannelData(Math.min(channel, buffer.numberOfChannels - 1)).subarray(skip, Math.max(skip, whole.length - offset));
+        whole.copyToChannel(samples, channel, offset + skip);
+      }
+    }
+    decoded.push({ buffer: whole, start });
+  }
+  return decoded;
+}
+
+/**
+ * The Lines (`voice`, at `volume`) and the Sound (`sound`: each Tab's from decodeSound, in the spans `heard`
+ * in Final time, at `sound.volume`) mixed into one mono track `seconds` long. Each span of Sound plays the
+ * Tabs from its Source time `from`, fading in and out over SOUND_FADE.
+ */
+function mixAudio({ voice, volume, sound }, seconds) {
   const context = new OfflineAudioContext(1, Math.max(1, Math.round(seconds * SAMPLE_RATE)), SAMPLE_RATE);
-  placed.forEach((line, i) => {
-    const source = new AudioBufferSourceNode(context, { buffer: buffers[i] });
+  voice?.placed.forEach((line, i) => {
+    const source = new AudioBufferSourceNode(context, { buffer: voice.buffers[i] });
     source.connect(new GainNode(context, { gain: (volume ?? 1) * (line.volume ?? 1) })).connect(context.destination);
     source.start(line.start);
   });
+  for (const { start, end, from } of sound?.heard ?? []) {
+    const fade = Math.min(SOUND_FADE, (end - start) / 2), gain = new GainNode(context, { gain: 0 });
+    gain.gain.setValueAtTime(0, start).linearRampToValueAtTime(sound.volume, start + fade).setValueAtTime(sound.volume, end - fade).linearRampToValueAtTime(0, end);
+    gain.connect(context.destination);
+    for (const tab of sound.tabs) {
+      // Where the span starts in the Tab's Sound; a Tab that opened inside the span joins it `delay` seconds in.
+      const offset = from - tab.start, delay = Math.max(0, -offset);
+      if (end - start <= delay || offset + delay >= tab.buffer.duration) continue;
+      const source = new AudioBufferSourceNode(context, { buffer: tab.buffer });
+      source.connect(gain);
+      source.start(start + delay, offset + delay, end - start - delay);
+    }
+  }
   return context.startRendering();
 }
 
@@ -992,7 +1046,7 @@ async function openSources(sources, tabs) {
     if (!current) { reader.close(); continue; }
     const start = tabs.find(t => t.id === tab)?.start ?? 0, state = { current, next: await reader.next(), origin: current.timestamp };
     opened.set(tab, {
-      reader, size: { width: track.codedWidth, height: track.codedHeight }, first: current,
+      url, start, reader, size: { width: track.codedWidth, height: track.codedHeight }, first: current, origin: current.timestamp / 1e6,
       async at(seconds) {
         const due = state.origin + Math.round((seconds - start) * 1e6);
         while (state.next && state.next.timestamp <= due) {
@@ -1016,18 +1070,24 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
   const map = timeMap(edit.fastForward, duration);
   const frameCount = Math.round(map.duration * fps), seconds = frameCount / fps;
   const voice = await prepareNarration(narration, edit.subtitles, seconds, map);
+  // Sound is heard only in the spans the Edit names, each moved into Final time, and never under a Line or in a fast-forward.
+  const take = { map, duration };
+  const soundIssues = soundProblems(edit.sound, { ...take, lines: voice?.placed ?? [], fastForward: edit.fastForward });
+  if (soundIssues.length) throw new Error(`The Sound cannot be heard: ${soundIssues.join('; ')}`);
+  const tabSounds = await decodeSound(sources, edit.sound.heard, windows ? APPS_HAVE_NO_SOUND : SOURCES_HAVE_NO_SOUND);
+  const sound = tabSounds && { volume: edit.sound.volume, tabs: tabSounds, heard: heardInFinal(edit.sound.heard, take) };
   const output = new MB.Output({ format: new MB.Mp4OutputFormat({ fastStart: 'reserve' }), target: new MB.StreamTarget(uploadStream(finalUrl), { chunked: true }) });
   const packets = new MB.EncodedVideoPacketSource('avc');
   output.addVideoTrack(packets, { frameRate: fps, maximumPacketCount: frameCount });
   let failure = null, muxed = Promise.resolve();
   // The mix is fed a second ahead of the video.
   let audio = null;
-  if (voice) {
+  if (voice || sound) {
     const { codec, config } = await audioConfig(), source = new MB.EncodedAudioPacketSource(codec);
     // Mediabunny's bound: a packet per 10 ms at most, plus a third for safety.
     output.addAudioTrack(source, { maximumPacketCount: Math.ceil(seconds * 100 * 4 / 3) + 16 });
     // Both in samples: the encoder's delay, and the mix, as long as the video.
-    const delay = await encoderDelay(config), mix = await mixLines(voice, narration.volume, seconds);
+    const delay = await encoderDelay(config), mix = await mixAudio({ voice, volume: narration?.volume, sound }, seconds);
     const encoder = new AudioEncoder({
       output(chunk, meta) {
         // Each packet is stamped by the input it encodes: the priming falls before 0, which the MP4's
@@ -1113,9 +1173,11 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
     // Each mask with its span in Final seconds and the first and last frame it was drawn on (null when its element never showed).
     ...(edit.masks?.length && { masks: edit.masks.map(({ effect, element, box, start = 0, end }, i) => ({ effect, ...(element !== undefined ? { element } : { box }), start: map.outputAt(start), end: end === undefined ? seconds : map.outputAt(end), frames: maskFrames[i] ?? null })) }),
     ...(scene.keycapShows.length && { keycaps: scene.keycapShows.map((show, i) => ({ t: show.t, keys: show.keys, presses: show.presses.length, frames: keycapFrames[i] ?? null })) }),
+    // `encoderDelay`: the samples the encoder delays its input by (AAC's priming), which the MP4's edit list skips.
+    ...(audio && { audio: { codec: audio.codec, sampleRate: SAMPLE_RATE, channels: 1, bitrate: AUDIO_BITRATE, encoderDelay: audio.delay } }),
+    // Where the viewer hears the Sound, in Final seconds.
+    ...(sound && { sound: { volume: sound.volume, heard: sound.heard.map(({ start, end }) => ({ start, end })) } }),
     ...(voice && {
-      // `encoderDelay`: the samples the encoder delays its input by (AAC's priming), which the MP4's edit list skips.
-      audio: { codec: audio.codec, sampleRate: SAMPLE_RATE, channels: 1, bitrate: AUDIO_BITRATE, encoderDelay: audio.delay },
       lines: voice.placed.map(({ id, start, duration }) => ({ id, start, duration })),
       // Each cue with the first and last output frame it was drawn on (null when Subtitles are not burned in),
       // and whether it moved to the top so as not to cover a target.
@@ -1142,7 +1204,9 @@ async function decodeAudioTrack(track) {
 
 /**
  * Reads a Final's container metadata and decodes every frame and audio packet. `lines` ([{ id, url,
- * audio }]) are decoded too, giving each Line's duration or the reason it cannot be read.
+ * audio }]) are decoded too, giving each Line's duration or the reason it cannot be read. `powers` are
+ * the levels of its audio as a viewer hears it (sound.js audioPowers), null without an audio track or when the
+ * browser cannot decode it whole.
  */
 window.cuetakeInspect = async (url, lines = []) => {
   const input = new MB.Input({ formats: MB.ALL_FORMATS, source: new MB.UrlSource(url) });
@@ -1158,11 +1222,15 @@ window.cuetakeInspect = async (url, lines = []) => {
     audio = { codec: await audioTrack.getCodecParameterString(), sampleRate: audioTrack.sampleRate, channels: audioTrack.numberOfChannels, duration: await audioTrack.computeDuration() };
     try { audio = { ...audio, ...await decodeAudioTrack(audioTrack) }; } catch (error) { audio.error = error.message; }
   }
+  // Decoded whole, as a player does, so the encoder's priming is skipped and each sample sits at its time in the Final.
+  const powers = audio && !audio.error ? await fetch(url).then(response => response.arrayBuffer())
+    .then(bytes => new OfflineAudioContext(1, 1, SAMPLE_RATE).decodeAudioData(bytes))
+    .then(buffer => audioPowers(buffer.getChannelData(0), buffer.sampleRate), () => null) : null;
   const measured = await Promise.all(lines.map(line => decodeLines([line]).then(([buffer]) => ({ id: line.id, duration: buffer.duration }), error => ({ id: line.id, error: error.message }))));
   return {
     codec: await track.getCodecParameterString(), width: track.displayWidth, height: track.displayHeight,
     duration: await track.computeDuration(), fps: +stats.averagePacketRate.toFixed(3), packets: stats.packetCount, decodedFrames: frames,
-    audio, lines: measured,
+    audio, lines: measured, powers,
   };
 };
 
@@ -1171,6 +1239,18 @@ window.cuetakeMeasure = async lines => {
   const buffers = await decodeLines(lines);
   return Object.fromEntries(lines.map((line, i) => [line.id, buffers[i].duration]));
 };
+
+/**
+ * The latest frame of `sink`'s track at or before `seconds`, or null before its first. Mediabunny looks for
+ * a frame's key frame from the cluster that frame is in onwards; a Source with Sound has clusters that start
+ * on audio and hold only delta frames, where it finds none, so the track is then decoded from its first key frame.
+ */
+async function sampleAt(sink, seconds) {
+  const sample = await sink.getSample(seconds);
+  if (sample) return sample;
+  for await (const found of sink.samples(seconds, seconds + 1e-6)) if (found.timestamp <= seconds) return found; else found.close();
+  return null;
+}
 
 /**
  * A Preview as a base64 PNG: each tile's Edit composed by the same scene as Render, over the Sources at
@@ -1185,7 +1265,7 @@ window.cuetakePreview = async ({ sources: sourceUrls, duration, viewport, pointe
     const sink = new MB.VideoSampleSink(track), origin = await track.getFirstTimestamp(), start = tabs.find(other => other.id === tab)?.start ?? 0;
     const first = await sink.getSample(origin);
     if (!first) continue;
-    const latest = await sink.getSample(origin + Math.max(0, source - start)) ?? first;
+    const latest = await sampleAt(sink, origin + Math.max(0, source - start)) ?? first;
     samples.push(first, latest);
     frames.set(tab, { size: { width: track.codedWidth, height: track.codedHeight }, first: first.toVideoFrame(), now: latest.toVideoFrame() });
   }
@@ -1225,10 +1305,17 @@ async function pngBase64(canvas) {
   return btoa(binary);
 }
 
-/** One Final frame at `seconds`, as a base64 PNG. */
+/**
+ * One frame of a Final, or of a Source, at `seconds`, as a base64 PNG. A Final's MP4 seeks to any frame; a
+ * Source with Sound needs sampleAt.
+ */
 window.cuetakeFrame = async (url, seconds) => {
   const input = new MB.Input({ formats: MB.ALL_FORMATS, source: new MB.UrlSource(url) });
-  const wrapped = await new MB.CanvasSink(await input.getPrimaryVideoTrack()).getCanvas(seconds);
-  if (!wrapped) throw new Error(`No frame at ${seconds} s`);
-  return pngBase64(wrapped.canvas);
+  const sample = await sampleAt(new MB.VideoSampleSink(await input.getPrimaryVideoTrack()), seconds);
+  if (!sample) throw new Error(`No frame at ${seconds} s`);
+  try {
+    const canvas = new OffscreenCanvas(sample.displayWidth, sample.displayHeight);
+    sample.draw(canvas.getContext('2d'), 0, 0);
+    return pngBase64(canvas);
+  } finally { sample.close(); }
 };
