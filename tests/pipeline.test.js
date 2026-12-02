@@ -19,7 +19,7 @@ import { bundle, codeRefs, forRender, BUILTIN_DIR, BUILTINS } from '../src/style
 import { npxFolders, uninstall } from '../src/uninstall.js';
 import { ensureHome } from '../src/home.js';
 import { serveRange } from '../src/render.js';
-import { subtitleRows, subtitleCues, withRows, lineProblems, toSrt, toVtt, wordInLine } from '../src/narration.js';
+import { subtitleRows, subtitleCues, withRows, lineProblems, heardProblems, toSrt, toVtt, wordInLine } from '../src/narration.js';
 import { shortcutKeys, keycapShows, keycapTrack } from '../src/shortcuts.js';
 import { timeMap, fastForwardProblems, retimed, linesInFinal, badgeAt } from '../src/time-map.js';
 import { windowMaps, tabTrack, inWindow, carried, seenBy } from '../src/tabs.js';
@@ -1652,6 +1652,28 @@ test('Lines that overlap, start early or run past the end are named with the sec
   expect(lineProblems(lines, 10)).toEqual(["Line 'a' overlaps 'b' by 0.50 s", "Line 'c' runs 1.00 s past the end of the Final"]);
   expect(lineProblems([{ id: 'a', start: -0.2, duration: 1 }], 10)).toEqual(["Line 'a' starts 0.20 s before the Take"]);
   expect(lineProblems([{ id: 'a', start: 0, duration: 1 }, { id: 'b', start: 1, duration: 1 }], 2)).toEqual([]);
+});
+
+test('a span of Sound that overlaps a Line in the Final is named with the seconds involved; one that only touches it is not', () => {
+  const take = { fastForward: [], map: timeMap([], 10), duration: 10 };
+  const lines = [{ id: 'early', start: 0, duration: 1.5 }, { id: 'a', start: 3, duration: 2 }, { id: 'after', start: 4.5, duration: 1 }, { id: 'c', start: 8, duration: 1 }];
+  expect(heardProblems([{ start: 2, end: 4.5 }, { start: 6 }], { ...take, lines })).toEqual([
+    "The span of Sound from 2.00 s overlaps Line 'a' by 1.50 s of the Final; end the span before the Line, or start it after",
+    "The span of Sound from 6.00 s overlaps Line 'c' by 1.00 s of the Final; end the span before the Line, or start it after",
+  ]);
+  // Lines are placed in Final time, so the span is moved there too: earlier, by what a fast-forward before it saves.
+  const fastForward = [{ start: 4, end: 6, rate: 4 }], map = timeMap(fastForward, 10);
+  expect(heardProblems([{ start: 8, end: 9 }], { fastForward, map, duration: 10, lines: [{ id: 'late', start: map.outputAt(8) - 0.5, duration: 0.75 }] }))
+    .toEqual(["The span of Sound from 8.00 s overlaps Line 'late' by 0.25 s of the Final; end the span before the Line, or start it after"]);
+  // A span that starts after the Take is never heard.
+  expect(heardProblems([{ start: 12 }], { ...take, lines: [{ id: 'end', start: 9.5, duration: 1 }] })).toEqual([]);
+});
+
+test('a span of Sound that overlaps a Fast-forward in the Source is named with the seconds involved; one that only touches it is not', () => {
+  const fastForward = [{ start: 5, end: 7, rate: 4 }], take = { fastForward, map: timeMap(fastForward, 10), duration: 10, lines: [] };
+  expect(heardProblems([{ start: 1, end: 5 }, { start: 7, end: 8 }], take)).toEqual([]);
+  expect(heardProblems([{ start: 6.5, end: 8 }], take)).toEqual(['The span of Sound from 6.50 s overlaps the fast-forward from 5.00 s by 0.50 s of the Source; end the span before the fast-forward, or start it after']);
+  expect(heardProblems([{ start: 4 }], take)).toEqual(['The span of Sound from 4.00 s overlaps the fast-forward from 5.00 s by 2.00 s of the Source; end the span before the fast-forward, or start it after']);
 });
 
 test('subtitle files time each cue to the millisecond', () => {

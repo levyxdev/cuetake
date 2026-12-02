@@ -244,6 +244,29 @@ export function lineProblems(lines, end) {
   return problems;
 }
 
+/**
+ * What stops the Edit's spans of Sound (`heard`, Source seconds, each lasting to the end of the Take
+ * when it has no `end`) from being heard as placed (ADR 0014): a span that overlaps a placed Line, in
+ * Final time by the time map `map`, or a `fastForward` span, in Source time. A Take is `duration`
+ * Source seconds long; a span that starts after it is never heard. Each problem names its span.
+ */
+export function heardProblems(heard, { lines, fastForward, map, duration }) {
+  const problems = [], seconds = s => `${s.toFixed(2)} s`;
+  for (const span of heard.filter(span => span.start < duration).sort((a, b) => a.start - b.start)) {
+    const name = `The span of Sound from ${seconds(span.start)}`, end = Math.min(span.end ?? duration, duration);
+    const from = map.outputAt(span.start), to = map.outputAt(end);
+    for (const line of [...lines].sort((a, b) => a.start - b.start)) {
+      const overlap = Math.min(to, line.start + line.duration) - Math.max(from, line.start);
+      if (overlap > 0.005) problems.push(`${name} overlaps Line '${line.id}' by ${seconds(overlap)} of the Final; end the span before the Line, or start it after`);
+    }
+    for (const forward of [...fastForward].sort((a, b) => a.start - b.start)) {
+      const overlap = Math.min(end, forward.end) - Math.max(span.start, forward.start);
+      if (overlap > 0.005) problems.push(`${name} overlaps the fast-forward from ${seconds(forward.start)} by ${seconds(overlap)} of the Source; end the span before the fast-forward, or start it after`);
+    }
+  }
+  return problems;
+}
+
 /** Why a Line's Phrases do not join to its text (ADR 0012), naming the character where they part, or null. */
 export function phraseProblem({ id, text, phrases }) {
   const said = Array.from(text), joined = Array.from(phrases.join(''));
