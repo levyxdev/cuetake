@@ -1205,7 +1205,8 @@ async function decodeAudioTrack(track) {
 /**
  * Reads a Final's container metadata and decodes every frame and audio packet. `lines` ([{ id, url,
  * audio }]) are decoded too, giving each Line's duration or the reason it cannot be read. `powers` are
- * the levels of its audio as a viewer hears it (sound.js audioPowers), null without an audio track.
+ * the levels of its audio as a viewer hears it (sound.js audioPowers), null without an audio track or when the
+ * browser cannot decode it whole.
  */
 window.cuetakeInspect = async (url, lines = []) => {
   const input = new MB.Input({ formats: MB.ALL_FORMATS, source: new MB.UrlSource(url) });

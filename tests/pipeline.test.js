@@ -2112,6 +2112,14 @@ test('verify warns about a heard span that is nearly silent, naming it, and not 
   expect(soundWarnings({ volume: 1, heard: [], lines: [{ id: 'a', start: 1, duration: 2 }], powers })).toEqual([]);
 });
 
+test('verify warns that it could not measure the heard Sound when the Final\'s audio does not decode whole', () => {
+  const heard = [{ start: 2, end: 4, from: 2 }];
+  expect(soundWarnings({ volume: 1, heard, lines: [{ id: 'a', start: 0.5, duration: 1 }], powers: null })).toEqual([
+    "The Sound in the heard spans could not be measured, since the browser did not decode the Final's audio as a whole, so verify cannot tell whether a span is nearly silent or how loud it is against the Lines. Play the Final and listen to each span.",
+  ]);
+  expect(soundWarnings({ volume: 1, heard: [], lines: [], powers: null })).toEqual([]);
+});
+
 test('verify measures a heard span shorter than its measuring blocks by every block it overlaps', () => {
   // From 2.16 to 2.19 s the span covers no block's middle; it lies inside the tone, so it is not silent.
   const powers = track(8, [[2, 4, 0.5]]);

@@ -115,15 +115,18 @@ function level(powers) {
  * What verify warns about the Sound the Final plays, from its audio's `powers` (audioPowers): each span of
  * `heard` (heardInFinal) that is nearly silent, and how much louder or quieter than the Lines (`lines`, in
  * Final time with their durations) the Sound is at `volume`. Spans of Sound and Lines never overlap, so each
- * is measured where it alone plays. Never a reason to fail the Take.
+ * is measured where it alone plays. `powers` is null when the audio could not be measured, which it warns
+ * about instead. Never a reason to fail the Take.
  */
 export function soundWarnings({ volume, heard, lines, powers }) {
+  if (!heard.length) return [];
+  if (!powers) return ["The Sound in the heard spans could not be measured, since the browser did not decode the Final's audio as a whole, so verify cannot tell whether a span is nearly silent or how loud it is against the Lines. Play the Final and listen to each span."];
   const warnings = [];
   for (const span of heard) {
     const loudest = Math.max(...powersOver(powers, span));
     if (!(decibels(loudest) >= SILENT_DB)) warnings.push(`The span of Sound from ${span.from.toFixed(2)} s (${span.start.toFixed(2)} to ${span.end.toFixed(2)} s of the Final) is nearly silent: its Sound may have been blocked or never started. Start it with a click in the Scenario before d.unmute(), or move or remove the span in sound.heard.`);
   }
-  const sound = heard.length ? level(powersIn(powers, heard)) : null;
+  const sound = level(powersIn(powers, heard));
   const spoken = level(powersIn(powers, lines.map(({ start, duration }) => ({ start, end: start + duration }))));
   if (sound !== null && spoken !== null) {
     const difference = sound - spoken, matching = +(volume * 10 ** (-difference / 20)).toFixed(2);

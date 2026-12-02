@@ -593,7 +593,7 @@ export async function verifyTake(directory) {
   const verification = {
     passed: true, checkedAt: new Date().toISOString(), media: final,
     warnings: [...capture.tabs.flatMap(stats => captureWarnings(stats, config.capture.resolutionScale, several ? tabOf(stats.tab) : null)), ...timelineWarnings(timeline), ...maskWarnings(edit.masks, timeline.elements), ...(timeline.windows ? desktopWarnings(timeline, capture.tabs[0]) : []),
-      ...(heard.length && powers ? soundWarnings({ volume: edit.sound.volume, heard, lines: spokenInFinal, powers }) : [])],
+      ...soundWarnings({ volume: edit.sound.volume, heard, lines: spokenInFinal, powers })],
     sources: capture.tabs.map(stats => ({ tab: stats.tab, settings: stats.settings, ...summarizeFrames(stats.frames, stats.duration), ...(stats.pageFrames && { pageFramesPerSecond: stats.pageFrames }) })), fullDecode: 'passed',
     ...(spoken && { narration: { lines: spoken.lines.map(({ id, start }) => ({ id, start, duration: lines.find(line => line.id === id).duration })), subtitles: SUBTITLE_FILES.map(([name]) => name), burned: burnsIn(edit.subtitles) } }),
   };
