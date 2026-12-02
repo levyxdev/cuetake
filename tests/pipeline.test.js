@@ -1665,8 +1665,14 @@ test('a span of Sound that overlaps a Line in the Final is named with the second
   const fastForward = [{ start: 4, end: 6, rate: 4 }], map = timeMap(fastForward, 10);
   expect(soundProblems({ volume: 1, heard: [{ start: 8, end: 9 }] }, { fastForward, map, duration: 10, lines: [{ id: 'late', start: map.outputAt(8) - 0.5, duration: 0.75 }] }))
     .toEqual(["The span of Sound from 8.00 s overlaps Line 'late' by 0.25 s of the Final; end the span before the Line, or start it after"]);
-  // A span that starts after the Take is never heard.
-  expect(soundProblems({ volume: 1, heard: [{ start: 12 }] }, { ...take, lines: [{ id: 'end', start: 9.5, duration: 1 }] })).toEqual([]);
+});
+
+test('a span of Sound that starts at or after the end of the Take is named, as it would never be heard', () => {
+  const take = { fastForward: [], map: timeMap([], 10), duration: 10, lines: [] };
+  expect(soundProblems({ volume: 1, heard: [{ start: 2, end: 3 }, { start: 12 }, { start: 10, end: 11 }] }, take)).toEqual([
+    'The span of Sound from 10.00 s starts at or after the end of the Take, at 10.00 s, so it is never heard; start it earlier, or remove it',
+    'The span of Sound from 12.00 s starts at or after the end of the Take, at 10.00 s, so it is never heard; start it earlier, or remove it',
+  ]);
 });
 
 test('a span of Sound that overlaps a Fast-forward in the Source is named with the seconds involved; one that only touches it is not', () => {

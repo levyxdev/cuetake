@@ -15,12 +15,12 @@ const named = span => `The span of Sound ${typeof span?.start === 'number' ? `fr
 /**
  * What stops the Edit's `sound` from being heard as placed, which Render and verify both refuse: first
  * what is wrong in `sound` itself (formatProblems), then, if nothing is, where its spans fall in the Take
- * (overlapProblems). `take` is `{ map, duration, lines, fastForward }`: the Take's time map and its length
+ * (placementProblems). `take` is `{ map, duration, lines, fastForward }`: the Take's time map and its length
  * in Source seconds, its placed Lines in Final time, and its fast-forwards in Source time.
  */
 export function soundProblems(sound, take) {
   const problems = formatProblems(sound);
-  return problems.length ? problems : overlapProblems(sound.heard, take);
+  return problems.length ? problems : placementProblems(sound.heard, take);
 }
 
 /** A bad volume, or a span that starts before the Take, ends before it starts or overlaps another. */
@@ -43,9 +43,13 @@ function formatProblems({ volume, heard } = {}) {
   return problems;
 }
 
-/** Each span of `heard` that overlaps a placed Line, in Final time, or a fast-forward, in Source time, with the seconds involved. */
-function overlapProblems(heard, { lines, fastForward, ...take }) {
-  const problems = [];
+/**
+ * Each span of `heard` that starts at or after the end of the Take, or overlaps a placed Line, in Final
+ * time, or a fast-forward, in Source time, with the seconds involved.
+ */
+function placementProblems(heard, { lines, fastForward, ...take }) {
+  const problems = heard.filter(span => span.start >= take.duration).sort((a, b) => a.start - b.start)
+    .map(span => `${named(span)} starts at or after the end of the Take, at ${seconds(take.duration)}, so it is never heard; start it earlier, or remove it`);
   for (const span of heardInFinal(heard, take)) {
     const name = named({ start: span.from });
     for (const line of [...lines].sort((a, b) => a.start - b.start)) {
