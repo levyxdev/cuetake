@@ -40,7 +40,7 @@ export async function run(d) {
 }
 ```
 
-Only `name` and `url` are required in config; a Scenario of a desktop App names `app` instead of `url` (see Apps below). Other fields use the shown defaults, except that the `viewport` defaults to the one the Look given to `record --look` names, if any, and an App's Desktop is decided at Capture (see Apps below). `director.speed` scales how fast the Director moves, pauses and types (`1.25` is a quarter faster); `director.seed` picks another, equally human way to move. Capture FPS accepts 30 or 60. Resolution scale accepts 1 or 2; left unset, it is 2, or 1 when `doctor` finds Chromium drawing without a GPU, which `record` reports under `capture`. Widths and heights must be even. `title` names the Title, the demo's name shown above the window for the whole Final, as a little HTML that marks the words to style apart, such as `<b>` or `<span class="accent">`; `record` copies it into the Edit's `title.html`, where it can be changed and rendered again, and a Look that styles it shows it ([styling.md](styling.md)). The default styling shows none, so the same Take renders as a 16:9 Final without it. Page audio is not captured; a voiced Narration is added with `record --narration` ([narration.md](narration.md)).
+Only `name` and `url` are required in config; a Scenario of a desktop App names `app` instead of `url` (see Apps below). Other fields use the shown defaults, except that the `viewport` defaults to the one the Look given to `record --look` names, if any, and an App's Desktop is decided at Capture (see Apps below). `director.speed` scales how fast the Director moves, pauses and types (`1.25` is a quarter faster); `director.seed` picks another, equally human way to move. Capture FPS accepts 30 or 60. Resolution scale accepts 1 or 2; left unset, it is 2, or 1 when `doctor` finds Chromium drawing without a GPU, which `record` reports under `capture`. Widths and heights must be even. `title` names the Title, the demo's name shown above the window for the whole Final, as a little HTML that marks the words to style apart, such as `<b>` or `<span class="accent">`; `record` copies it into the Edit's `title.html`, where it can be changed and rendered again, and a Look that styles it shows it ([styling.md](styling.md)). The default styling shows none, so the same Take renders as a 16:9 Final without it. Capture records what each Tab plays aloud, its Sound, but the Final plays it only where the Scenario unmutes it (see Sound below); a voiced Narration is added with `record --narration` ([narration.md](narration.md)).
 
 `run` may navigate, submit forms and reload: one Take records through each, and the Timeline notes every page load as a `navigate` event. Login still happens in `prepare`, before capture. Capture runs headless; pass `--headed` to `record` to watch it. Headless Chromium renders the generic `monospace` family as Courier rather than Menlo, so record with `--headed` when a page relies on it. Capture is variable frame rate: static scenes reduce cadence and moving scenes can drop frames, so report the observed stats in `capture.json`, not a promise of 60 independent page frames each second.
 
@@ -64,6 +64,8 @@ Only `name` and `url` are required in config; a Scenario of a desktop App names 
 | `mask(locator, { effect='blur', ... })` | Mask every element the locator matches, in any Tab, from now until the returned `end()` is called or the Take ends. `effect` is `'blur'`, `'cover'` or `'spotlight'`. See Masks below. |
 | `hideCursor()` | Fade the Cursor out of the Final from now until `showCursor()`, or to the end. While it is hidden, an action that moves the pointer (`move`, `hover`, `click`, `type`, `drag`, `scroll`, and `switchTo` a window of an App) fails the Take; `press` still works. When to hide it is in [directing.md](directing.md). |
 | `showCursor()` | Fade the Cursor back in where it rests. |
+| `unmute()` | Let the viewer hear the Sound of every Tab from now until `mute()`, or to the end. See Sound below. |
+| `mute()` | Stop the viewer hearing the Sound. |
 | `switchTo(page)` | Bring a Tab back in front, such as the first page after a new tab opened over it. See Tabs below. In a Take of several Apps, bring a window in front; see Apps below. |
 | `time()` | Seconds elapsed since capture started. |
 
@@ -82,6 +84,21 @@ The camera follows the clicks, typing and drags the page observed, in any frame;
 `fastForward` eases into and out of the faster speed inside the span; the page, the Cursor and click effects speed up with it, while the camera, keycaps and Subtitles keep their pace. To show viewers the speed-up, turn on the Edit's `fastForwardBadge` ([styling.md](styling.md)). A Line cannot play faster, so `say` inside `fastForward` fails the Take: say it before the wait. Each span is copied into `edit.json` as `fastForward: [{ "start": 3.2, "end": 9.8, "rate": 4 }]` (Source seconds), where it can be retimed or removed without recording again. What to fast-forward is in [directing.md](directing.md).
 
 Each span `hideCursor` starts is copied into `edit.json` as `cursorHidden: [{ "start": 12.3, "end": 15 }]` (Source seconds; without `end` it lasts to the end of the Take), where it can be retimed or removed, or a span added, without recording again. The Cursor fades out over 0.3 s of the Final after a span starts and back in over 0.3 s before it ends.
+
+## Sound
+
+Capture records the Sound of every Tab into its Source, unprocessed and on the Source's clock, while the computer's speakers stay quiet. The Final stays silent except where the Scenario lets the viewer hear it, from `d.unmute()` to `d.mute()`, or to the end of the Take when it never mutes, such as a demo that clicks Play on a product that speaks:
+
+```js
+await d.click(d.page.getByRole('button', { name: 'Play' }));
+d.unmute();
+await d.page.getByText('Lesson complete').waitFor();
+d.mute();
+```
+
+One span is open at a time: `unmute()` while the page is heard, or `mute()` while it is not, fails the Take, and a Take of Apps refuses both, since the Sound of Apps is not recorded yet. A span mixes the Sound of every open Tab, the one behind a popup included. Sound the page starts in answer to the Scenario's clicks, key presses and evaluates is recorded; a page that plays on load, before any of them, keeps the autoplay rules a real visitor's browser applies, and may stay silent.
+
+Each span is copied into `edit.json` as `sound: { "volume": 1, "heard": [{ "start": 4.2, "end": 9.6 }] }` (Source seconds; without `end` it lasts to the end of the Take). Since Sound is recorded where no span hears it too, a span can be retimed, removed or added there, and rendered without recording again. Render refuses a span that starts before the Take, ends before it starts or overlaps another. `volume` scales the Sound, 1 as the page played it, so it can be brought to the level of the Lines. Each span fades in and out over 50 ms, and `render.json` lists the spans in Final seconds under `sound`. A Take recorded before CueTake recorded Sound has none, and Render refuses a span in it: record it again.
 
 ## Scrolling
 
