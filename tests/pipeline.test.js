@@ -2112,6 +2112,15 @@ test('verify warns about a heard span that is nearly silent, naming it, and not 
   expect(soundWarnings({ volume: 1, heard: [], lines: [{ id: 'a', start: 1, duration: 2 }], powers })).toEqual([]);
 });
 
+test('verify measures a heard span shorter than its measuring blocks by every block it overlaps', () => {
+  // From 2.16 to 2.19 s the span covers no block's middle; it lies inside the tone, so it is not silent.
+  const powers = track(8, [[2, 4, 0.5]]);
+  expect(soundWarnings({ volume: 1, heard: [{ start: 2.16, end: 2.19, from: 2.16 }], lines: [], powers })).toEqual([]);
+  expect(soundWarnings({ volume: 1, heard: [{ start: 5.16, end: 5.19, from: 5.16 }], lines: [], powers })).toEqual([
+    'The span of Sound from 5.16 s (5.16 to 5.19 s of the Final) is nearly silent: its Sound may have been blocked or never started. Start it with a click in the Scenario before d.unmute(), or move or remove the span in sound.heard.',
+  ]);
+});
+
 test('verify reports how much louder or quieter the heard Sound is than the Lines, and the volume that would match them', () => {
   // Sound at half of full scale from 2 to 4 s; Lines at a quarter, 6 dB quieter, with a pause in the second.
   const powers = track(10, [[2, 4, 0.5], [0.5, 1.5, 0.25], [4.5, 5.5, 0.25], [6, 7, 0.25]]);

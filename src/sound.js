@@ -95,6 +95,8 @@ export function audioPowers(samples, sampleRate) {
 
 /** The powers of the blocks whose middle lies in a span of `spans` ([{ start, end }] in Final seconds). */
 const powersIn = (powers, spans) => powers.filter((_, i) => spans.some(({ start, end }) => (i + 0.5) * LEVEL_BLOCK >= start && (i + 0.5) * LEVEL_BLOCK < end));
+/** The powers of every block that overlaps `span` ({ start, end } in Final seconds), however short it is. */
+const powersOver = (powers, { start, end }) => powers.filter((_, i) => i * LEVEL_BLOCK < end && (i + 1) * LEVEL_BLOCK > start);
 
 /**
  * The level in dB of `powers` while they sound, gated as EBU R128 gates loudness: blocks under -70 dB, then
@@ -118,7 +120,7 @@ function level(powers) {
 export function soundWarnings({ volume, heard, lines, powers }) {
   const warnings = [];
   for (const span of heard) {
-    const loudest = Math.max(...powersIn(powers, [span]));
+    const loudest = Math.max(...powersOver(powers, span));
     if (!(decibels(loudest) >= SILENT_DB)) warnings.push(`The span of Sound from ${span.from.toFixed(2)} s (${span.start.toFixed(2)} to ${span.end.toFixed(2)} s of the Final) is nearly silent: its Sound may have been blocked or never started. Start it with a click in the Scenario before d.unmute(), or move or remove the span in sound.heard.`);
   }
   const sound = heard.length ? level(powersIn(powers, heard)) : null;
