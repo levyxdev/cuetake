@@ -43,8 +43,12 @@ The phase that drives the page or App through a Scenario and produces the Source
 _Avoid_: recording phase
 
 **Source**:
-The unedited picture of one Tab produced by Capture, in device pixels; a Take has one Source per Tab.
+The unedited picture of one Tab produced by Capture, in device pixels, with its Sound; a Take has one Source per Tab.
 _Avoid_: raw video, recording
+
+**Sound**:
+What a page or App played aloud during Capture, recorded with the Source of its Tab. The Final plays it only where the Edit lets it be heard.
+_Avoid_: page audio, app audio, system audio
 
 **Timeline**:
 Every interaction observed during Capture (pointer path, presses and releases, the cursor shape the page asked for or macOS showed, typing, Shortcuts, focus targets, each element an App focused, where each Line was said and any of its words the Scenario waited for after the voice said it, the Fast-forwards the Scenario marked, where it hid the Cursor, each page load from a navigation or reload, which Tab is in front, the boxes of each element a Mask follows), timed from the start of Capture and positioned in the CSS pixels of the Tab it happened in.
@@ -65,7 +69,7 @@ _Avoid_: session, cookies, login state
 ### Rendering
 
 **Edit**:
-The editable choices that turn a Source and Timeline into a Final: camera, cursor, click effects, the Shortcuts shown and their keycaps, frame styling, how Tabs switch and where popup windows sit, Fast-forwards, Masks, where the Cursor is hidden, Line timing, Subtitles, the Title, and output, together with the shader, drawing-code and image files those choices name, kept in the Take.
+The editable choices that turn a Source and Timeline into a Final: camera, cursor, click effects, the Shortcuts shown and their keycaps, frame styling, how Tabs switch and where popup windows sit, Fast-forwards, Masks, where the Cursor is hidden, Line timing, where Sound is heard and how loud, Subtitles, the Title, and output, together with the shader, drawing-code and image files those choices name, kept in the Take.
 _Avoid_: camera edit, render config, project settings
 
 **Fast-forward**:
