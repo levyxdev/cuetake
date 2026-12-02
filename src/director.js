@@ -214,13 +214,15 @@ export function clockOf({ startedAt, voiced = null }, notes, front) {
   }
   /**
    * Runs `action`, a wait the viewer need not sit through, such as `() => reply.waitFor()`;
-   * the Final plays it `rate` times faster. Speech cannot speed up with it, so no Line is said inside.
+   * the Final plays it `rate` times faster. Speech and Sound cannot speed up with it, so no Line is said
+   * and the page is not heard inside.
    */
   async function fastForward(action, opts) {
     const { rate = 4 } = options(opts, 'rate');
     if (typeof action !== 'function') throw new Error('d.fastForward needs a function that waits, such as () => reply.waitFor()');
     if (!(typeof rate === 'number' && rate >= 1)) throw new Error(`d.fastForward needs a rate of at least 1, not ${rate}`);
     if (state.forwarding) throw new Error(`d.fastForward was called inside the one from ${state.forwarding.t.toFixed(2)} s`);
+    if (hearing()) throw new Error(`d.fastForward was called while the page is heard, since ${hearing().t.toFixed(2)} s; call d.mute() before it`);
     state.waited = true;
     state.forwarding = { t: time(), rate };
     try { return await action(); }
@@ -238,6 +240,7 @@ export function clockOf({ startedAt, voiced = null }, notes, front) {
       const earlier = said.find(previous => previous.id === id);
       if (earlier) throw new Error(`Line '${id}' was already said at ${earlier.t.toFixed(2)} s`);
       if (state.forwarding) throw new Error(`Line '${id}' is said inside d.fastForward, which the Final plays faster than speech; say it before the wait`);
+      if (hearing()) throw new Error(`Line '${id}' is said while the page is heard, since ${hearing().t.toFixed(2)} s; call d.mute() before it`);
       if (voiced) {
         if (!voiced.has(id)) throw new Error(`The Narration has no Line '${id}'; its Lines are ${[...voiced.keys()].join(', ')}`);
         said.push(entry = { t, id });
@@ -279,8 +282,9 @@ export function clockOf({ startedAt, voiced = null }, notes, front) {
   }
   /** The span the page is heard in now, if any. */
   const hearing = () => heard.at(-1)?.end === undefined ? heard.at(-1) : null;
-  /** Lets the viewer hear the Sound of every Tab from now until `mute`, or to the end. */
+  /** Lets the viewer hear the Sound of every Tab from now until `mute`, or to the end, with no Line said or fast-forward in between. */
   function unmute() {
+    if (state.forwarding) throw new Error(`d.unmute was called inside the d.fastForward from ${state.forwarding.t.toFixed(2)} s, which the Final plays faster than the page sounds; unmute after the wait`);
     if (hearing()) throw new Error(`d.unmute was called while the page is already heard, since ${hearing().t.toFixed(2)} s; remove this call, or d.mute() before it`);
     heard.push({ t: time() });
   }

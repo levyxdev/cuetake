@@ -647,6 +647,24 @@ test('the Director marks where the page is heard, one span at a time, open to th
   } finally { await browser.close(); }
 }, 30_000);
 
+test('the Director refuses a Line while the page is heard, and Sound heard in a fast-forward', async () => {
+  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  try {
+    const page = await browser.newPage();
+    const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [] };
+    const d = createDirector(followTabs(page), { startedAt: Date.now(), fps: 60 }, notes);
+    await d.wait(100);
+    d.unmute();
+    await expect(d.say('hello', 'Hello.')).rejects.toThrow(/^Line 'hello' is said while the page is heard, since 0\.1\d s; call d\.mute\(\) before it$/);
+    await expect(d.fastForward(() => d.wait(10))).rejects.toThrow(/^d\.fastForward was called while the page is heard, since 0\.1\d s; call d\.mute\(\) before it$/);
+    d.mute();
+    await expect(d.fastForward(async () => d.unmute())).rejects.toThrow(/^d\.unmute was called inside the d\.fastForward from 0\.1\d s, which the Final plays faster than the page sounds; unmute after the wait$/);
+    expect(notes.said).toEqual([]);
+    expect(notes.forwarded).toHaveLength(1);
+    expect(notes.heard).toHaveLength(1);
+  } finally { await browser.close(); }
+}, 30_000);
+
 /** Notes each wheel event the page takes: when, by how much, and what it scrolled, as [ms, dx, dy, target id]. */
 const noteWheels = () => { window.wheels = []; addEventListener('wheel', e => wheels.push([performance.now(), e.deltaX, e.deltaY, e.target.closest('[id]')?.id ?? '']), { capture: true, passive: true }); };
 
