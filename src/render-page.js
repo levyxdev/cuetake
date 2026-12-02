@@ -31,7 +31,7 @@ import { inWindow, tabTrack, windowMaps } from '/tabs.js';
 import { cropAt, exposure, moments, shutterOf } from '/shutter.js';
 import { mergedPast, maskProblems, maskTrack } from '/masks.js';
 import { drawnWindows, windowsAt } from '/desktop.js';
-import { SOUND_FADE, audioPowers, heardInFinal, soundProblems } from '/sound.js';
+import { SOUND_FADE, SOUND_LAG, audioPowers, heardInFinal, soundProblems } from '/sound.js';
 
 const VERTEX = `#version 300 es
 in vec2 p; void main() { gl_Position = vec4(p, 0, 1); }`;
@@ -652,7 +652,7 @@ const APPS_HAVE_NO_SOUND = 'the Sound of Apps is not recorded yet, so a Take of 
 /**
  * The Sound each opened Source recorded (`sources`, openSources), for the spans `heard`, each Tab's as one
  * AudioBuffer from its Source's first frame, `origin` seconds into its file, placed on the Timeline at the
- * Tab's `start`. Null without a span; a Take whose Sources have no audio track is refused, naming the span
+ * Tab's `start`, SOUND_LAG earlier than recorded so it is in step with the picture. Null without a span; a Take whose Sources have no audio track is refused, naming the span
  * and why it has none (`missing`).
  */
 async function decodeSound(sources, heard, missing) {
@@ -665,7 +665,7 @@ async function decodeSound(sources, heard, missing) {
       throw new Error(`The span of Sound from ${span.start.toFixed(2)} s cannot be heard: ${missing}`);
     }
     const chunks = [];
-    for await (const { buffer, timestamp } of new MB.AudioBufferSink(track).buffers()) chunks.push({ buffer, at: timestamp - origin });
+    for await (const { buffer, timestamp } of new MB.AudioBufferSink(track).buffers()) chunks.push({ buffer, at: timestamp - origin - SOUND_LAG });
     if (!chunks.length) continue;
     const { sampleRate, numberOfChannels } = chunks[0].buffer, end = Math.max(...chunks.map(({ buffer, at }) => at + buffer.duration));
     const whole = new AudioBuffer({ length: Math.max(1, Math.ceil(end * sampleRate)), sampleRate, numberOfChannels });
