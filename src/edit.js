@@ -78,6 +78,9 @@ export function titleWith(title, words) {
   return 'css' in styling ? styling : false;
 }
 
+/** The Timeline's events of `type`, each lasting from `t` to `end` or to the end of the Take, as the Edit's spans `{ start, end? }`. */
+const spansOf = (timeline, type) => timeline.events.filter(event => event.type === type).map(({ t, end }) => ({ start: t, ...(end !== undefined && { end }) }));
+
 /** A complete Edit: the defaults under whatever `edit` names. */
 export function withDefaults(edit) {
   return merge({ schemaVersion: EDIT_VERSION, ...DEFAULT_STYLE, output: { ...DEFAULT_STYLE.output, fps: 60 }, camera: { ...DEFAULT_STYLE.camera, targets: [], scrolls: [] }, tabs: { ...DEFAULT_STYLE.tabs, placement: [] }, shortcuts: [], fastForward: [], masks: [], cursorHidden: [], sound: { volume: 1, heard: [] }, narration: { volume: 1, lines: [] } }, edit);
@@ -165,8 +168,8 @@ export function createEdit(config, timeline, focus, wide = []) {
     camera: { ...config.camera, targets: cameraTargets(timeline, focus, wide, config.camera), scrolls: timeline.events.filter(event => event.type === 'scroll').map(({ t, end }) => ({ start: t, end })) }, tabs: config.tabs,
     shortcuts: timeline.events.filter(event => event.type === 'shortcut').map(({ t, keys }) => ({ t, keys })),
     fastForward: timeline.events.filter(event => event.type === 'fastForward').map(({ t, end, rate }) => ({ start: t, end, rate })),
-    cursorHidden: timeline.events.filter(event => event.type === 'cursorHidden').map(({ t, end }) => ({ start: t, ...(end !== undefined && { end }) })),
-    sound: { heard: timeline.events.filter(event => event.type === 'soundHeard').map(({ t, end }) => ({ start: t, ...(end !== undefined && { end }) })) },
+    cursorHidden: spansOf(timeline, 'cursorHidden'),
+    sound: { heard: spansOf(timeline, 'soundHeard') },
     masks: timeline.events.filter(event => event.type === 'mask').map(({ type, t, end, effect, element, ...params }) => ({ effect, element, start: t, ...(end !== null && end !== undefined && { end }), ...params })),
     narration: { lines: timeline.events.filter(event => event.type === 'say').map(event => ({ id: event.id, start: event.t })) },
     title: config.title,
