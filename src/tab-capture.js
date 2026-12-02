@@ -285,7 +285,9 @@ export async function stopTabCapture(page, outputPath) {
       if (state.recorder.state !== 'inactive') state.recorder.stop();
       await state.stopped;
       state.endReading();
-      state.stream.getTracks().forEach(track => track.stop());
+      state.stream.getVideoTracks().forEach(track => track.stop());
+      // The audio track stays live, so the Tab's Sound stays off the speakers until the browser closes.
+      (window.__cuetakeQuiet ??= []).push(...state.stream.getAudioTracks());
       state.video.srcObject = null;
       if (state.error) throw new Error(state.error);
       const bytes = new Uint8Array(await new Blob(state.chunks).arrayBuffer());
