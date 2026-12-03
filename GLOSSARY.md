@@ -47,7 +47,7 @@ The unedited picture of one Tab produced by Capture, in device pixels, with its 
 _Avoid_: raw video, recording
 
 **Sound**:
-What a page or App played aloud during Capture, recorded with the Source of its Tab. The Final plays it only where the Edit lets it be heard.
+What a page or App played aloud during Capture, recorded with the Source of its Tab. An App's Sound includes what the processes working for it played, but not what a service shared by every app or another app played for it, nor the microphone. The Final plays it only where the Edit lets it be heard.
 _Avoid_: page audio, app audio, system audio
 
 **Timeline**:
