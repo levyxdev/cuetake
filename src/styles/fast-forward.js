@@ -1,6 +1,6 @@
-// Fast-forward badge: a small pill at the page's top-right corner, two arrowheads and the span's rate on a gradient.
+// Fast-forward badge: a small pill centered at the page's top, two arrowheads and the span's rate on a gradient.
 // Parameters: fontSize, color (arrowheads and rate), background (one color, or two for a gradient from left to right),
-// inset (from the page's top and right edges). All in 1080p pixels.
+// inset (from the page's top edge). All in 1080p pixels.
 // Drawn over the whole Final, outside the camera, while it fast-forwards; `rate` is the span's rate.
 export function draw(ctx, { page, rate, params, files }) {
   const { fontSize: size = 30, color = '#ffffff', background = ['#7c5cff', '#ff5c9a'], inset = 24 } = params;
@@ -10,7 +10,7 @@ export function draw(ctx, { page, rate, params, files }) {
   ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
   const h = size * 1.7, padding = size * 0.62, arrow = size * 0.42, gap = size * 0.3;
   const w = padding + 2 * arrow + gap + ctx.measureText(label).width + padding;
-  const x = page.x + page.width - inset - w, y = page.y + inset, middle = y + h / 2;
+  const x = page.x + (page.width - w) / 2, y = page.y + inset, middle = y + h / 2;
   const [from, to = from] = [background].flat();
   const fill = ctx.createLinearGradient(x, y, x + w, y);
   fill.addColorStop(0, from); fill.addColorStop(1, to);
