@@ -117,6 +117,8 @@ heard 7.999s of tone
 ```
 The user, at the Mac, heard nothing. As with tab capture, this cannot be checked automatically.
 
+**Again through CueTake, on 2026-12-03** (issues #71, #72), at output volume 31, not muted. The same 440 Hz tone at amplitude 0.3 first played aloud for 1 s with `afplay`, which the user heard. Then a Take of the Chromium Playwright installs, started as an App with a fresh profile, so its audio helper started only on the first click and its tap was added mid-Take, played the tone for 1.5 s twice, at 3.69 s and 6.87 s of the Source. The Source held both whole tones; the user, at the Mac, heard nothing during the Take, the first moment of the late helper's tone included.
+
 ## Not measured
 
 - macOS 14.2 to 14.3, and whether a Screen Recording grant covers taps there. Before 14.2, taps do not exist.
