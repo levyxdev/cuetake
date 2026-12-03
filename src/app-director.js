@@ -1,4 +1,4 @@
-import { clockOf, followMask, maskOptions, options } from './director.js';
+import { APPS, clockOf, followMask, maskOptions, options } from './director.js';
 import { appLocators, isAppLocator, isAppWindow, resolveAll, resolveOne, resolveWindow } from './app-locators.js';
 import { titleBarSpot } from './desktop.js';
 import { landing, pauseMs, random, reach, typingDelays } from './motion.js';
@@ -46,7 +46,7 @@ const NO_SOUND = 'has nothing to hear: this Mac records no Sound of Apps, since 
 export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 1, seed = 1, helper, apps = [], signal, switchTimeout = SWITCH_TIMEOUT_MS }, notes) {
   const { elements = [], masks = [] } = notes;
   Object.assign(notes, { elements, masks });
-  const clock = clockOf({ startedAt, voiced }, notes, () => 0), { wait, time } = clock, locators = appLocators(helper, apps);
+  const clock = clockOf({ startedAt, voiced, audible: APPS }, notes, () => 0), { wait, time } = clock, locators = appLocators(helper, apps);
   // The helper records the Apps' Sound unless this macOS cannot (`ready.sound` false).
   const sound = helper.ready?.sound !== false;
   const rand = random(seed), pause = name => wait(pauseMs(name, speed, rand));

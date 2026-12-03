@@ -2049,14 +2049,14 @@ test('the Director hides and shows the Cursor, and refuses to move the pointer w
   expect(notes.hidden[0].end).toBeGreaterThan(notes.hidden[0].t);
 });
 
-test('the Director of a Take of Apps marks where the Apps are heard, with the rules and messages of a page, and the first Edit hears them there', async () => {
+test('the Director of a Take of Apps marks where the Apps are heard, with the rules of a page, naming the Apps, and the first Edit hears them there', async () => {
   const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] };
   const d = createAppDirector({ startedAt: Date.now(), helper: fakeHelper(textEdit()) }, notes);
-  expect(() => d.mute()).toThrow('d.mute was called while the page is not heard; unmute it first with d.unmute()');
+  expect(() => d.mute()).toThrow('d.mute was called while the Apps are not heard; unmute them first with d.unmute()');
   d.unmute();
-  expect(() => d.unmute()).toThrow(/^d\.unmute was called while the page is already heard, since 0\.0\d s; remove this call, or d\.mute\(\) before it$/);
-  await expect(d.say('open', 'Open a document')).rejects.toThrow(/^Line 'open' is said while the page is heard, since 0\.0\d s; call d\.mute\(\) before it$/);
-  await expect(d.fastForward(async () => {})).rejects.toThrow(/^d\.fastForward was called while the page is heard, since 0\.0\d s; call d\.mute\(\) before it$/);
+  expect(() => d.unmute()).toThrow(/^d\.unmute was called while the Apps are already heard, since 0\.0\d s; remove this call, or d\.mute\(\) before it$/);
+  await expect(d.say('open', 'Open a document')).rejects.toThrow(/^Line 'open' is said while the Apps are heard, since 0\.0\d s; call d\.mute\(\) before it$/);
+  await expect(d.fastForward(async () => {})).rejects.toThrow(/^d\.fastForward was called while the Apps are heard, since 0\.0\d s; call d\.mute\(\) before it$/);
   await d.wait(20);
   d.mute();
   await d.fastForward(async () => expect(() => d.unmute()).toThrow(/^d\.unmute was called inside the d\.fastForward from 0\.\d\d s, which the Final plays faster than Sound can play; unmute after the wait$/));

@@ -190,6 +190,10 @@ function notBox(value) {
   return typeof value === 'string' ? `'${value}'` : String(value);
 }
 
+/** How the Director's messages name what the viewer hears: a Take's page, or its Apps. */
+const PAGE = { is: 'the page is', it: 'it' };
+export const APPS = { is: 'the Apps are', it: 'them' };
+
 /** Options may be a bare number for the action's main timing; `focus: false` keeps the camera wide. */
 export const options = (value, key) => typeof value === 'number' ? { [key]: value } : value ?? {};
 
@@ -198,9 +202,9 @@ export const options = (value, key) => typeof value === 'number' ? { [key]: valu
  * waits, where the Cursor is hidden (`hidden`, { t, end? }) and where the Sound is heard (`heard`,
  * { t, end? }), timed from `startedAt` (epoch ms) and
  * noted in `notes`. `front()` is the Tab a focus target is in. `state.waited` turns true once the
- * Scenario first waits.
+ * Scenario first waits. `audible` names what is heard in its messages: the page, or the Apps (APPS).
  */
-export function clockOf({ startedAt, voiced = null }, notes, front) {
+export function clockOf({ startedAt, voiced = null, audible = PAGE }, notes, front) {
   const { focus: focusTargets, said, forwarded } = notes, hidden = notes.hidden ??= [], heard = notes.heard ??= [];
   const state = { waited: false, forwarding: null };
   // Node's clock, not a page's, since the page in front may close mid-wait.
@@ -223,7 +227,7 @@ export function clockOf({ startedAt, voiced = null }, notes, front) {
     if (!(typeof rate === 'number' && rate >= 1)) throw new Error(`d.fastForward needs a rate of at least 1, not ${rate}`);
     if (badge !== undefined && typeof badge !== 'boolean') throw new Error(`d.fastForward's badge is true or false, not ${typeof badge === 'string' ? `'${badge}'` : badge}`);
     if (state.forwarding) throw new Error(`d.fastForward was called inside the one from ${state.forwarding.t.toFixed(2)} s`);
-    if (hearing()) throw new Error(`d.fastForward was called while the page is heard, since ${hearing().t.toFixed(2)} s; call d.mute() before it`);
+    if (hearing()) throw new Error(`d.fastForward was called while ${audible.is} heard, since ${hearing().t.toFixed(2)} s; call d.mute() before it`);
     state.waited = true;
     state.forwarding = { t: time(), rate };
     try { return await action(); }
@@ -241,7 +245,7 @@ export function clockOf({ startedAt, voiced = null }, notes, front) {
       const earlier = said.find(previous => previous.id === id);
       if (earlier) throw new Error(`Line '${id}' was already said at ${earlier.t.toFixed(2)} s`);
       if (state.forwarding) throw new Error(`Line '${id}' is said inside d.fastForward, which the Final plays faster than speech; say it before the wait`);
-      if (hearing()) throw new Error(`Line '${id}' is said while the page is heard, since ${hearing().t.toFixed(2)} s; call d.mute() before it`);
+      if (hearing()) throw new Error(`Line '${id}' is said while ${audible.is} heard, since ${hearing().t.toFixed(2)} s; call d.mute() before it`);
       if (voiced) {
         if (!voiced.has(id)) throw new Error(`The Narration has no Line '${id}'; its Lines are ${[...voiced.keys()].join(', ')}`);
         said.push(entry = { t, id });
@@ -286,7 +290,7 @@ export function clockOf({ startedAt, voiced = null }, notes, front) {
   /** Lets the viewer hear the Sound of every Tab from now until `mute`, or to the end, with no Line said or fast-forward in between. */
   function unmute() {
     if (state.forwarding) throw new Error(`d.unmute was called inside the d.fastForward from ${state.forwarding.t.toFixed(2)} s, which the Final plays faster than Sound can play; unmute after the wait`);
-    if (hearing()) throw new Error(`d.unmute was called while the page is already heard, since ${hearing().t.toFixed(2)} s; remove this call, or d.mute() before it`);
+    if (hearing()) throw new Error(`d.unmute was called while ${audible.is} already heard, since ${hearing().t.toFixed(2)} s; remove this call, or d.mute() before it`);
     // Only a voiced Line has a known end; without a Narration, Render refuses a span over a Line instead. A timer
     // may fire a millisecond early, so an awaited say ends a little before its Line.
     const now = time(), speaking = voiced && said.map(line => ({ id: line.id, end: line.t + voiced.get(line.id).duration })).find(line => line.end > now + 0.01);
@@ -295,7 +299,7 @@ export function clockOf({ startedAt, voiced = null }, notes, front) {
   }
   /** Ends the span the page is heard in. */
   function mute() {
-    if (!hearing()) throw new Error('d.mute was called while the page is not heard; unmute it first with d.unmute()');
+    if (!hearing()) throw new Error(`d.mute was called while ${audible.is} not heard; unmute ${audible.it} first with d.unmute()`);
     hearing().end = time();
   }
   return { state, wait, time, at, focus, fastForward, say, hideCursor, showCursor, assertCursorShown, unmute, mute };
