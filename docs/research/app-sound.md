@@ -92,6 +92,19 @@ Answers the questions in [issue #68](https://github.com/levyxdev/cuetake/issues/
   ```
   The spread fits one frame at 60 fps (16.7 ms). The 1.5 ms per minute slope is within that noise; a ten-minute Take would need measuring before relying on it. The web's `SOUND_LAG` of 60 ms (ADR 0014) does not apply to Apps.
 - A tap's IOProc starts delivering once a tapped process plays. After that, its buffers had no gaps in host time, through silence included.
+- **Real check through CueTake, on 2026-12-03** (same Mac and macOS, issue #72): a 3 min 10 s Take of the Chromium Playwright installs, started by the Take as an App on a page that turns white and starts a 1.5 s Web Audio tone on each click, clicked once at the start and every 26 s after. The Source's frames at 60 fps and its AAC track, decoded with ffmpeg:
+  ```
+  click   picture turns white   tone starts   tone after picture
+  1       3.350 s               3.686 s       +336 ms  (Chromium starts its audio helper)
+  2       29.883 s              29.878 s      -6 ms
+  3       56.167 s              56.160 s      -7 ms
+  4       82.383 s              82.379 s      -5 ms
+  5       108.633 s             108.624 s     -9 ms
+  6       134.900 s             134.886 s     -14 ms   (white over two frames, from 134.883 s)
+  7       161.167 s             161.158 s     -9 ms
+  8       187.448 s             187.440 s     -8 ms
+  ```
+  A frame's time is when it was captured, after the page changed, so a tone that starts within that frame reads a few ms early. Every warm tone lands within one frame of its picture, from the start of the Take to its end, with no drift. Each tone lasts 1.4999 s of its 1.5 s. The first is late because Chromium starts its audio helper only on the first playback, so the tone itself leaves the App about a third of a second after the page turns white, as a person at the Mac would hear it; that helper's tap is added mid-Take (section 3) and records the whole tone. The Final heard the first and last tones at their Source times and nothing in between. A Take of Calculator, which plays nothing, still recorded an AAC track as long as the picture, at -91 dB.
 
 ## 5. Does muting keep the speakers quiet?
 
@@ -108,5 +121,5 @@ The user, at the Mac, heard nothing. As with tab capture, this cannot be checked
 
 - macOS 14.2 to 14.3, and whether a Screen Recording grant covers taps there. Before 14.2, taps do not exist.
 - Terminal.app as the responsible process. It lacks `NSAudioCaptureUsageDescription`, but under section 1 its Screen Recording grant should be what counts.
-- Drift over Takes longer than two minutes.
+- Drift over Takes longer than about three minutes.
 - Sound an App asks a shared service to play, such as `speechsynthesisd`. Under the glossary's Sound it is out of scope, and a tap of the App's processes would not include it.
