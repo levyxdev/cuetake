@@ -49,11 +49,15 @@ export async function serveRange(route, path) {
   } finally { await handle.close(); }
 }
 
-/** Opens the render page with `files` ({ name: path }) readable and `writable` ({ name: handle }) writable. */
-async function withRenderPage({ files = {}, writable = {} }, task) {
+/**
+ * Opens the render page with `files` ({ name: path }) readable and `writable` ({ name: handle }) writable;
+ * `what` names the task, such as `inspecting final.mp4`, for the error should the browser close during it.
+ */
+async function withRenderPage({ files = {}, writable = {}, what }, task) {
   // An unreachable proxy stops what request interception does not see, such as WebSockets.
   const browser = await chromium.launch({ headless: true, channel: 'chromium', proxy: { server: 'http://127.0.0.1:9' }, args: ['--force-webrtc-ip-handling-policy=disable_non_proxied_udp'] });
   const blocked = [];
+  let lastRead = null;
   /** Serves the page files, `files` and `own` ({ path: { body, type } }) on ORIGIN, and refuses every other request. */
   const serve = (own = {}) => async route => {
     const url = new URL(route.request().url());
@@ -65,7 +69,10 @@ async function withRenderPage({ files = {}, writable = {} }, task) {
       await writable[name].write(body, 0, body.length, Number(searchParams.get('position')));
       return route.fulfill({ status: 204 });
     }
-    if (files[name]) return serveRange(route, files[name]);
+    if (files[name]) {
+      lastRead = `${basename(files[name])} (${route.request().headers().range ?? 'whole'})`;
+      return serveRange(route, files[name]);
+    }
     const file = own[pathname] ?? pageFiles[pathname];
     if (!file) return route.fulfill({ status: 404 });
     return route.fulfill({ body: file.body ?? await fs.readFile(file.path), contentType: file.type });
@@ -73,7 +80,9 @@ async function withRenderPage({ files = {}, writable = {} }, task) {
   try {
     const page = await browser.newPage();
     const errors = [];
+    let crashed = false;
     page.on('pageerror', error => errors.push(error.message));
+    page.on('crash', () => { crashed = true; });
     await page.route('**/*', serve());
     await page.exposeFunction('cuetakeTitle', async (item, size) => {
       const png = await rasterizeTitle(browser, serve, item, size);
@@ -82,7 +91,10 @@ async function withRenderPage({ files = {}, writable = {} }, task) {
     });
     await page.goto(`${ORIGIN}/render.html`);
     await page.waitForFunction(() => window.cuetakeRender, null, { timeout: 15_000 }).catch(() => { throw new Error(`Render page failed to load: ${errors.join('; ')}`); });
-    const result = await task(page).catch(error => { throw offline(fromPage(error), blocked); });
+    const result = await task(page).catch(error => {
+      if (!browser.isConnected() || page.isClosed() || crashed) throw closed(what, { crashed, lastRead });
+      throw offline(fromPage(error), blocked);
+    });
     if (blocked.length) throw offline(null, blocked);
     return result;
   } finally { await browser.close(); }
@@ -121,6 +133,14 @@ async function rasterizeTitle(browser, serve, item, { width, height, scale }) {
 function fromPage(error) {
   const message = error.message.replace(/^page\.evaluate: (Error: )?/, '').split(/\n\s+at /)[0];
   return message === error.message ? error : new Error(message);
+}
+
+/**
+ * The browser or its page closed during `what`, which Playwright reports only as a closed target: names the
+ * task, whether the page crashed, which most often means it ran out of memory, and the file it read last.
+ */
+function closed(what, { crashed, lastRead }) {
+  return new Error([`The render browser closed while ${what}`, crashed && 'the page crashed, most likely out of memory', lastRead && `the last file it read was ${lastRead}`].filter(Boolean).join('; '));
 }
 
 /** Names what styling code tried to fetch, which the render page cannot. */
@@ -168,7 +188,7 @@ export async function renderFinal({ sources, finalPath, timeline, edit, files = 
   const spoken = narration && { ...narration, lines: servedLines(narration.lines, served) };
   const take = forPage(timeline, sources, served);
   try {
-    return await withRenderPage({ files: served, writable: { final: handle } }, page => page.evaluate(options => window.cuetakeRender(options), {
+    return await withRenderPage({ files: served, writable: { final: handle }, what: `composing ${basename(finalPath)}` }, page => page.evaluate(options => window.cuetakeRender(options), {
       ...take, finalUrl: `${ORIGIN}/files/final`, edit, narration: spoken,
     }));
   } finally { await handle.close(); }
@@ -182,7 +202,7 @@ export async function composePreview({ sources, timeline, tiles, at, files = {} 
   const served = { ...files };
   const spoken = tiles.map(tile => ({ ...tile, narration: tile.narration && { ...tile.narration, lines: servedLines(tile.narration.lines, served) } }));
   const take = forPage(timeline, sources, served);
-  const png = await withRenderPage({ files: served }, page => page.evaluate(options => window.cuetakePreview(options), { ...take, tiles: spoken, at: at ?? null }));
+  const png = await withRenderPage({ files: served, what: 'composing a Preview' }, page => page.evaluate(options => window.cuetakePreview(options), { ...take, tiles: spoken, at: at ?? null }));
   return Buffer.from(png, 'base64');
 }
 
@@ -190,18 +210,18 @@ export async function composePreview({ sources, timeline, tiles, at, files = {} 
 export function inspectFinal(path, lines = []) {
   const files = { final: path };
   const served = servedLines(lines, files);
-  return withRenderPage({ files }, page => page.evaluate(([url, lines]) => window.cuetakeInspect(url, lines), [`${ORIGIN}/files/final`, served]));
+  return withRenderPage({ files, what: `inspecting ${basename(path)}` }, page => page.evaluate(([url, lines]) => window.cuetakeInspect(url, lines), [`${ORIGIN}/files/final`, served]));
 }
 
 /** Each Line's audio duration in seconds (`lines`: [{ id, path }]); the error names a Line whose audio cannot be decoded. */
 export function measureLines(lines) {
   const files = {};
   const served = servedLines(lines, files);
-  return withRenderPage({ files }, page => page.evaluate(lines => window.cuetakeMeasure(lines), served));
+  return withRenderPage({ files, what: 'measuring the Lines' }, page => page.evaluate(lines => window.cuetakeMeasure(lines), served));
 }
 
 /** A PNG of the Final, or of a Source, at `seconds`, for agents to look at without FFmpeg. */
 export async function extractFrame(path, seconds) {
-  const png = await withRenderPage({ files: { final: path } }, page => page.evaluate(([url, at]) => window.cuetakeFrame(url, at), [`${ORIGIN}/files/final`, seconds]));
+  const png = await withRenderPage({ files: { final: path }, what: `reading a frame of ${basename(path)} at ${seconds} s` }, page => page.evaluate(([url, at]) => window.cuetakeFrame(url, at), [`${ORIGIN}/files/final`, seconds]));
   return Buffer.from(png, 'base64');
 }

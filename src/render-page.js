@@ -1203,6 +1203,24 @@ async function decodeAudioTrack(track) {
 }
 
 /**
+ * The whole file at `url`, read in the bounded parts the render page is served (render.js serveRange):
+ * a long 4K Final asked for at once would not fit in one Playwright message and would close the browser.
+ */
+async function readWhole(url) {
+  let whole = null, at = 0;
+  do {
+    const response = await fetch(url, { headers: { range: `bytes=${at}-` } });
+    if (!response.ok) throw new Error(`${url} could not be read (${response.status})`);
+    const part = new Uint8Array(await response.arrayBuffer());
+    const size = Number(/\/(\d+)$/.exec(response.headers.get('content-range') ?? '')?.[1] ?? part.length);
+    whole ??= new Uint8Array(size);
+    if (!part.length) break;
+    whole.set(part, at); at += part.length;
+  } while (at < whole.length);
+  return whole.buffer;
+}
+
+/**
  * Reads a Final's container metadata and decodes every frame and audio packet. `lines` ([{ id, url,
  * audio }]) are decoded too, giving each Line's duration or the reason it cannot be read. `powers` are
  * the levels of its audio as a viewer hears it (sound.js audioPowers), null without an audio track or when the
@@ -1223,7 +1241,7 @@ window.cuetakeInspect = async (url, lines = []) => {
     try { audio = { ...audio, ...await decodeAudioTrack(audioTrack) }; } catch (error) { audio.error = error.message; }
   }
   // Decoded whole, as a player does, so the encoder's priming is skipped and each sample sits at its time in the Final.
-  const powers = audio && !audio.error ? await fetch(url).then(response => response.arrayBuffer())
+  const powers = audio && !audio.error ? await readWhole(url)
     .then(bytes => new OfflineAudioContext(1, 1, SAMPLE_RATE).decodeAudioData(bytes))
     .then(buffer => audioPowers(buffer.getChannelData(0), buffer.sampleRate), () => null) : null;
   const measured = await Promise.all(lines.map(line => decodeLines([line]).then(([buffer]) => ({ id: line.id, duration: buffer.duration }), error => ({ id: line.id, error: error.message }))));

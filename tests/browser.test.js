@@ -1472,6 +1472,29 @@ test('Render mixes each Line in at its start, as long as the video, and burns in
   } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 60_000);
 
+test('verify reads a Final larger than one Playwright message, as a long 4K Final is, without taking the render browser down', async () => {
+  // A plain request for a Final over about 75 MB used to be answered in one message, and the browser closed.
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-large-final-'));
+  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  try {
+    const sourcePath = join(dir, 'source.webm'), outputPath = join(dir, 'final.mp4');
+    await fs.writeFile(sourcePath, await syntheticSource(browser, 0.6));
+    await fs.writeFile(join(dir, 'a.wav'), toneWav(0.5));
+    const narration = { volume: 1, lines: withRows([{ id: 'a', start: 0.3, text: 'Open the editor.', path: join(dir, 'a.wav') }], 'en') };
+    await renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline: { viewport: { width: 320, height: 240 }, duration: 1 }, ...forRender(bare(), dir), narration });
+    const small = await inspectFinal(outputPath);
+    // A `free` box, which players and decoders skip, makes the Final as large as a long 4K one.
+    const padding = 80 * 1024 * 1024, box = Buffer.alloc(8);
+    box.writeUInt32BE(8 + padding, 0); box.write('free', 4, 'latin1');
+    await fs.appendFile(outputPath, Buffer.concat([box, Buffer.alloc(padding)]));
+    const large = await inspectFinal(outputPath);
+    expect(large.decodedFrames).toBe(small.decodedFrames);
+    expect(large.audio.decoded).toBe(small.audio.decoded);
+    expect(large.powers).toEqual(small.powers);
+    expect(large.powers.length).toBeGreaterThan(0);
+  } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 120_000);
+
 test('Render burns in Subtitles below the window where the Look places them, at the same place while the camera zooms, and drawing code receives the window', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-below-'));
   const browser = await chromium.launch({ headless: true, channel: 'chromium' });
