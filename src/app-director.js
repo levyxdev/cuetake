@@ -14,12 +14,12 @@ const TYPED_AS_KEYS = { '\n': 'Enter', '\t': 'Tab' };
 const SWITCH_TIMEOUT_MS = 3000, SWITCH_POLL_MS = 50;
 // The widest a title bar's empty stretch counts as a target, in points: a person aims at a spot of it, not the whole bar.
 const TITLE_BAR_AIM = 24;
-// ScreenCaptureKit filters audio by whole App, so the Desktop's Source has no Sound yet (ADR 0014).
-const NO_SOUND = 'works only on pages for now: the Sound of Apps is not recorded yet, so a Take of Apps has none to hear';
+// Process taps, which record an App's Sound, came with macOS 14.2 (ADR 0015).
+const NO_SOUND = 'has nothing to hear: this Mac records no Sound of Apps, since recording it needs macOS 14.2 or later; update macOS, or remove the call to record the picture alone';
 
 /**
- * The Director of a Take of Apps (ADR 0009). It keeps time, says Lines, fast-forwards waits and adds
- * camera focus targets as the page Director does, in Desktop points, and locates the App's elements by
+ * The Director of a Take of Apps (ADR 0009). It keeps time, says Lines, fast-forwards waits, adds
+ * camera focus targets and marks where the Apps are heard (ADR 0015) as the page Director does, in Desktop points, and locates the App's elements by
  * Accessibility role and name (app-locators.js). It acts with real input at a human pace (motion.js):
  * it moves the real pointer at `fps`, presses, releases and posts keys through `helper`, whose
  * `request` also answers:
@@ -47,6 +47,8 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
   const { elements = [], masks = [] } = notes;
   Object.assign(notes, { elements, masks });
   const clock = clockOf({ startedAt, voiced }, notes, () => 0), { wait, time } = clock, locators = appLocators(helper, apps);
+  // The helper records the Apps' Sound unless this macOS cannot (`ready.sound` false).
+  const sound = helper.ready?.sound !== false;
   const rand = random(seed), pause = name => wait(pauseMs(name, speed, rand));
   // What the Director notes is rounded to the millisecond and to a hundredth of a point.
   const now = () => Math.round(time() * 1000) / 1000, round = v => Math.round(v * 100) / 100;
@@ -221,7 +223,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     wait, time, at: clock.at, focus: clock.focus, say: clock.say, fastForward: clock.fastForward, hideCursor: clock.hideCursor, showCursor: clock.showCursor,
     move: (x, y, duration) => glide({ x, y }, { duration }), hover, click, press, type, drag, mask, switchTo,
     async scroll() { throw new Error('d.scroll works only on pages for now, not in a Take of Apps'); },
-    unmute() { throw new Error(`d.unmute ${NO_SOUND}`); },
-    mute() { throw new Error(`d.mute ${NO_SOUND}`); },
+    unmute() { if (!sound) throw new Error(`d.unmute ${NO_SOUND}`); clock.unmute(); },
+    mute() { if (!sound) throw new Error(`d.mute ${NO_SOUND}`); clock.mute(); },
   };
 }

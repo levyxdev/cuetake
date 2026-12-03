@@ -162,7 +162,7 @@ export const appsOf = config => [config.app].flat().filter(Boolean);
  * viewport, and its scale), what the helper saw (`stopped`: the duration, the Apps' windows over time,
  * the system cursor's shapes, each element the App focused, as `focused` events the camera follows, and
  * the frames of each masked element, `watched`) and what the Director noted: its pointer path and
- * input, since the App shows none of its own, focus targets, Lines, fast-forwards and masks. Input the Director did not make never enters it. The Take has one
+ * input, since the App shows none of its own, focus targets, Lines, fast-forwards, masks, where the Cursor is hidden and where the Apps are heard. Input the Director did not make never enters it. The Take has one
  * Tab, its Desktop; positions are Desktop points.
  */
 export function desktopTimelineOf({ apps, viewport, scale }, stopped, notes) {
@@ -176,6 +176,7 @@ export function desktopTimelineOf({ apps, viewport, scale }, stopped, notes) {
       ...notes.focus.map(f => ({ type: 'focus', ...f })), ...notes.said.map(line => ({ type: 'say', ...line })), ...notes.forwarded.map(span => ({ type: 'fastForward', ...span })),
       ...notes.events.map(event => ({ ...event, tab: 0 })), ...(stopped.focused ?? []).map(f => ({ type: 'focused', ...f, tab: 0 })),
       ...(notes.masks ?? []).map(mask => ({ type: 'mask', ...mask })), ...(notes.hidden ?? []).map(span => ({ type: 'cursorHidden', ...span })),
+      ...(notes.heard ?? []).map(span => ({ type: 'soundHeard', ...span })),
     ].sort((a, b) => a.t - b.t),
   };
 }
@@ -227,7 +228,7 @@ async function capturePage(scenario, config, dir, { authState, headed, voiced })
  * the viewport asked for, if any: the Scenario's own, or with `fit` the Look's, which the Desktop fits.
  * `prepare(page, { app })` gets the first App's first window, and every App by `app(name)`, before
  * Capture starts, to wait for what the demo needs and arrange the windows with `setFrame`.
- * Returns the Timeline, the Director's notes, the evidence, and the Apps the helper could not quit.
+ * Returns the Timeline, the Director's notes, the evidence, the Apps the helper could not quit, and whether it recorded their Sound.
  */
 async function captureApp(scenario, config, dir, { voiced, useRunning, fit }) {
   const { fps } = config.capture, given = appsOf(config);
@@ -251,24 +252,40 @@ async function captureApp(scenario, config, dir, { voiced, useRunning, fit }) {
     const stopped = await desktop.stop();
     const { width, height } = stopped.size;
     await writeJson(join(dir, 'capture.json'), { tabs: [{
-      tab: 0, settings: { width, height, frameRate: fps }, duration: stopped.duration, dropped: stopped.dropped, otherInput: stopped.otherInput ?? [],
+      tab: 0, settings: { width, height, frameRate: fps }, audio: stopped.audio ?? null, ...(stopped.audioError && { audioError: stopped.audioError }), duration: stopped.duration, dropped: stopped.dropped, otherInput: stopped.otherInput ?? [],
       frames: stopped.frames.map(([t, scale]) => ({ timeMs: Math.round(t * 1e6) / 1000, scale })),
     }] });
     const timeline = desktopTimelineOf({ apps, viewport, scale: desktop.ready.scale }, stopped, notes);
-    return { timeline, notes, evidence, unquit: stopped.unquit ?? [], running: desktop.ready.apps.filter(app => app.running).map(app => app.name) };
+    return { timeline, notes, evidence, unquit: stopped.unquit ?? [], running: desktop.ready.apps.filter(app => app.running).map(app => app.name), sound: soundOf(desktop.ready, stopped) };
   } finally { desktop.kill(); }
 }
 
 /**
- * What `record` reports of the Apps after a Take, or null when there is nothing to report: those it
- * started that did not quit (`unquit`), and those the user runs that it recorded as they were (`running`).
+ * Whether the helper recorded the Apps' Sound into the Desktop's Source, from its `ready` (`sound` false
+ * where macOS cannot, before 14.2, with the `macOS` it runs) and `stopped` (`audio`, the Sound's format,
+ * or null, and `audioError`, why it could not record it): { recorded, why, track }, `track` true when
+ * the Source still has an audio track, silent where the helper could not record.
  */
-export function appReport({ unquit, running }) {
-  const notes = [];
+function soundOf(ready, stopped) {
+  if (ready.sound === false) return { recorded: false, why: `this Mac runs macOS ${ready.macOS}, and recording the Sound of Apps needs macOS 14.2 or later`, track: false };
+  if (stopped.audioError || !stopped.audio) return { recorded: false, why: `the helper could not record it: ${stopped.audioError ?? 'it wrote no audio track'}`, track: Boolean(stopped.audio) };
+  return { recorded: true };
+}
+
+/**
+ * What `record` reports of the Apps after a Take, or null when there is nothing to report: those it
+ * started that did not quit (`unquit`), those the user runs that it recorded as they were (`running`),
+ * and, when the helper recorded no Sound of the Apps, why (`sound`: soundOf).
+ */
+export function appReport({ unquit, running, sound }) {
+  const notes = [], silent = sound?.recorded === false;
   if (unquit.length) notes.push(`${unquit.join(', ')} did not quit after the Take; ${unquit.length > 1 ? 'they' : 'it'} may be asking to save. Quit ${unquit.length > 1 ? 'them' : 'it'} before the next Take.`);
   if (running.length) notes.push(`${running.join(', ')} ${running.length > 1 ? 'were' : 'was'} recorded as the user runs ${running.length > 1 ? 'them' : 'it'}: CueTake left ${running.length > 1 ? 'them' : 'it'} running and put ${running.length > 1 ? 'their' : 'its'} windows back.`);
+  if (silent) notes.push(`The Take recorded no Sound of the Apps, since ${sound.why}. ${sound.track
+    ? 'Its Source holds silence instead, so a span in sound.heard plays nothing and verify warns that it is nearly silent; record again to try once more.'
+    : 'The Final can hear none of it, and Render refuses a span in sound.heard.'}`);
   if (!notes.length) return null;
-  return { ...(unquit.length && { quit: false, unquit }), ...(running.length && { running }), note: notes.join(' ') };
+  return { ...(unquit.length && { quit: false, unquit }), ...(running.length && { running }), ...(silent && { sound: false }), note: notes.join(' ') };
 }
 
 const realPath = path => { try { return realpathSync(path); } catch { return path; } };

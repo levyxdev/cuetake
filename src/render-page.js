@@ -647,15 +647,16 @@ async function prepareNarration(narration, subtitles, seconds, map) {
 
 /** Why a span of Sound cannot be heard in a Take whose Sources have no audio track. */
 const SOURCES_HAVE_NO_SOUND = 'this Take\'s Sources have no Sound, since they were recorded before CueTake recorded it, or the browser gave Capture no audio track (capture.json then notes "audio": null); record the Take again';
-const APPS_HAVE_NO_SOUND = 'the Sound of Apps is not recorded yet, so a Take of Apps has none; remove the span from sound.heard';
+const DESKTOP_HAS_NO_SOUND = 'this Take\'s Desktop has no Sound, since it was recorded before CueTake recorded the Sound of Apps, or on a Mac older than macOS 14.2 (capture.json then notes "audio": null); record the Take again';
 
 /**
  * The Sound each opened Source recorded (`sources`, openSources), for the spans `heard`, each Tab's as one
  * AudioBuffer from its Source's first frame, `origin` seconds into its file, placed on the Timeline at the
- * Tab's `start`, SOUND_LAG earlier than recorded so it is in step with the picture. Null without a span; a Take whose Sources have no audio track is refused, naming the span
- * and why it has none (`missing`).
+ * Tab's `start`, `lag` seconds earlier than recorded so it is in step with the picture: SOUND_LAG for a
+ * Tab, none for a Desktop, whose Sound and picture share the host clock (ADR 0015). Null without a span; a
+ * Take whose Sources have no audio track is refused, naming the span and why it has none (`missing`).
  */
-async function decodeSound(sources, heard, missing) {
+async function decodeSound(sources, heard, { lag, missing }) {
   if (!heard.length) return null;
   const decoded = [];
   for (const { url, origin, start } of sources.values()) {
@@ -665,7 +666,7 @@ async function decodeSound(sources, heard, missing) {
       throw new Error(`The span of Sound from ${span.start.toFixed(2)} s cannot be heard: ${missing}`);
     }
     const chunks = [];
-    for await (const { buffer, timestamp } of new MB.AudioBufferSink(track).buffers()) chunks.push({ buffer, at: timestamp - origin - SOUND_LAG });
+    for await (const { buffer, timestamp } of new MB.AudioBufferSink(track).buffers()) chunks.push({ buffer, at: timestamp - origin - lag });
     if (!chunks.length) continue;
     const { sampleRate, numberOfChannels } = chunks[0].buffer, end = Math.max(...chunks.map(({ buffer, at }) => at + buffer.duration));
     const whole = new AudioBuffer({ length: Math.max(1, Math.ceil(end * sampleRate)), sampleRate, numberOfChannels });
@@ -1074,7 +1075,7 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
   const take = { map, duration };
   const soundIssues = soundProblems(edit.sound, { ...take, lines: voice?.placed ?? [], fastForward: edit.fastForward });
   if (soundIssues.length) throw new Error(`The Sound cannot be heard: ${soundIssues.join('; ')}`);
-  const tabSounds = await decodeSound(sources, edit.sound.heard, windows ? APPS_HAVE_NO_SOUND : SOURCES_HAVE_NO_SOUND);
+  const tabSounds = await decodeSound(sources, edit.sound.heard, windows ? { lag: 0, missing: DESKTOP_HAS_NO_SOUND } : { lag: SOUND_LAG, missing: SOURCES_HAVE_NO_SOUND });
   const sound = tabSounds && { volume: edit.sound.volume, tabs: tabSounds, heard: heardInFinal(edit.sound.heard, take) };
   const output = new MB.Output({ format: new MB.Mp4OutputFormat({ fastStart: 'reserve' }), target: new MB.StreamTarget(uploadStream(finalUrl), { chunked: true }) });
   const packets = new MB.EncodedVideoPacketSource('avc');

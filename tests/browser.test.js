@@ -1069,6 +1069,71 @@ test('Render draws a Desktop only inside the App windows showing, each clipped t
   } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 60_000);
 
+/**
+ * An MP4 Desktop Source as the helper writes it: a black 640×480 picture in H.264 from 0 s, `seconds` long, and with
+ * `tones` a stereo 48 kHz audio track, silent but for a 440 Hz tone of amplitude 0.5 over each [from, to] seconds; without
+ * them, no audio track. The audio is PCM, not the helper's AAC, since Mediabunny writes AAC without its encoder delay
+ * and the tones would land 44 ms late.
+ */
+async function desktopSource(browser, seconds, tones) {
+  const page = await browser.newPage();
+  try {
+    await page.route('**/*', async route => route.request().url().endsWith('/mediabunny.js')
+      ? route.fulfill({ body: await fs.readFile(join(import.meta.dir, '../node_modules/mediabunny/dist/bundles/mediabunny.min.mjs')), contentType: 'text/javascript' })
+      : route.fulfill({ body: '<!doctype html>', contentType: 'text/html' }));
+    await page.goto('https://source.invalid/');
+    const base64 = await page.evaluate(async ([seconds, tones]) => {
+      const MB = await import('/mediabunny.js');
+      const output = new MB.Output({ format: new MB.Mp4OutputFormat(), target: new MB.BufferTarget() });
+      const canvas = Object.assign(document.createElement('canvas'), { width: 640, height: 480 }), ctx = canvas.getContext('2d');
+      const video = new MB.CanvasSource(canvas, { codec: 'avc', bitrate: 1e6 });
+      output.addVideoTrack(video, { frameRate: 30 });
+      const audio = tones && new MB.AudioBufferSource({ codec: 'pcm-s16' });
+      if (audio) output.addAudioTrack(audio);
+      await output.start();
+      ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 640, 480);
+      for (let i = 0; i < seconds * 30; i++) await video.add(i / 30, 1 / 30);
+      if (audio) {
+        const rate = 48000, buffer = new AudioBuffer({ length: seconds * rate, sampleRate: rate, numberOfChannels: 2 });
+        for (const [from, to] of tones) for (let channel = 0; channel < 2; channel++) {
+          const samples = buffer.getChannelData(channel);
+          for (let i = Math.round(from * rate); i < Math.round(to * rate); i++) samples[i] = 0.5 * Math.sin(2 * Math.PI * 440 * i / rate);
+        }
+        await audio.add(buffer);
+      }
+      await output.finalize();
+      let binary = '';
+      for (const b of new Uint8Array(output.target.buffer)) binary += String.fromCharCode(b);
+      return btoa(binary);
+    }, [seconds, tones ?? null]);
+    return Buffer.from(base64, 'base64');
+  } finally { await page.close(); }
+}
+
+test('Render plays a Desktop\'s Sound where the Edit hears it, at its Source time, and refuses a span when the Desktop has none', async () => {
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-desktop-sound-'));
+  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  try {
+    const source = join(dir, 'source-0.mp4'), finalPath = join(dir, 'final.mp4');
+    const viewport = { width: 320, height: 240 }, window = { id: 1, layer: 0, x: 0, y: 0, width: 320, height: 240, radius: 0 };
+    const timeline = { viewport, duration: 1.5, tabs: [{ id: 0, opener: null, viewport }], windows: [{ t: 0, shown: [window] }] };
+    const render = () => renderFinal({ sources: [source], finalPath, timeline, ...forRender(bare({ sound: { volume: 1, heard: [{ start: 0.3, end: 1.1 }] } }), dir) });
+    // The App played a tone from 0.6 to 0.9 s, heard, and another from 1.25 s, after the span.
+    await fs.writeFile(source, await desktopSource(browser, 1.5, [[0.6, 0.9], [1.25, 1.45]]));
+    await render();
+    // The tone starts where it is in the Source: an App's Sound is in step with its picture, so nothing is taken off.
+    const [onset] = await audioOnsets(browser, finalPath, [0.4]);
+    expect(Math.abs(onset - 0.6)).toBeLessThan(0.015);
+    const [before, heard, after] = await audioLevels(browser, finalPath, [[0.35, 0.55], [0.65, 0.85], [1.28, 1.42]]);
+    expect(before).toBeLessThan(0.001);
+    expect(heard).toBeGreaterThan(0.25);
+    expect(after).toBeLessThan(0.001);
+    // A Desktop recorded with no Sound, as on a Mac older than macOS 14.2, refuses the span.
+    await fs.writeFile(source, await desktopSource(browser, 1.5));
+    await expect(render()).rejects.toThrow("The span of Sound from 0.30 s cannot be heard: this Take's Desktop has no Sound, since it was recorded before CueTake recorded the Sound of Apps, or on a Mac older than macOS 14.2 (capture.json then notes \"audio\": null); record the Take again");
+  } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 60_000);
+
 test('Render fades the Cursor out where the Edit hides it, back in after, and out as the camera heads back wide', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-hidden-'));
   const browser = await chromium.launch({ headless: true, channel: 'chromium' });

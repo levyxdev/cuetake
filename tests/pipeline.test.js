@@ -2049,11 +2049,32 @@ test('the Director hides and shows the Cursor, and refuses to move the pointer w
   expect(notes.hidden[0].end).toBeGreaterThan(notes.hidden[0].t);
 });
 
-test('the Director of a Take of Apps refuses to unmute, since the Sound of Apps is not recorded yet', () => {
+test('the Director of a Take of Apps marks where the Apps are heard, with the rules and messages of a page, and the first Edit hears them there', async () => {
   const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] };
   const d = createAppDirector({ startedAt: Date.now(), helper: fakeHelper(textEdit()) }, notes);
-  expect(() => d.unmute()).toThrow('d.unmute works only on pages for now: the Sound of Apps is not recorded yet, so a Take of Apps has none to hear');
-  expect(() => d.mute()).toThrow('d.mute works only on pages for now');
+  expect(() => d.mute()).toThrow('d.mute was called while the page is not heard; unmute it first with d.unmute()');
+  d.unmute();
+  expect(() => d.unmute()).toThrow(/^d\.unmute was called while the page is already heard, since 0\.0\d s; remove this call, or d\.mute\(\) before it$/);
+  await expect(d.say('open', 'Open a document')).rejects.toThrow(/^Line 'open' is said while the page is heard, since 0\.0\d s; call d\.mute\(\) before it$/);
+  await expect(d.fastForward(async () => {})).rejects.toThrow(/^d\.fastForward was called while the page is heard, since 0\.0\d s; call d\.mute\(\) before it$/);
+  await d.wait(20);
+  d.mute();
+  await d.fastForward(async () => expect(() => d.unmute()).toThrow(/^d\.unmute was called inside the d\.fastForward from 0\.\d\d s, which the Final plays faster than Sound can play; unmute after the wait$/));
+  d.unmute();
+  expect(notes.heard).toEqual([{ t: expect.any(Number), end: expect.any(Number) }, { t: expect.any(Number) }]);
+  expect(notes.heard[0].end).toBeGreaterThan(notes.heard[0].t);
+  const timeline = desktopTimelineOf({ apps: [{ path: 'com.apple.TextEdit', args: [] }], viewport: desktopViewport, scale: 2 }, { duration: 1, windows: sidecarWindows }, notes);
+  expect(timeline.events.filter(event => event.type === 'soundHeard')).toEqual(notes.heard.map(span => ({ type: 'soundHeard', ...span })));
+  const edit = createEdit(scenarioSchema.parse({ name: 'notes', app: { path: 'com.apple.TextEdit' } }), timeline, []);
+  expect(edit.sound).toEqual({ volume: 1, heard: [{ start: notes.heard[0].t, end: notes.heard[0].end }, { start: notes.heard[1].t }] });
+});
+
+test('the Director of a Take of Apps refuses to unmute on a Mac whose helper records no Sound, naming macOS 14.2', () => {
+  const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] };
+  const d = createAppDirector({ startedAt: Date.now(), helper: fakeHelper(textEdit(), { sound: false }) }, notes);
+  const why = 'this Mac records no Sound of Apps, since recording it needs macOS 14.2 or later; update macOS, or remove the call to record the picture alone';
+  expect(() => d.unmute()).toThrow(`d.unmute has nothing to hear: ${why}`);
+  expect(() => d.mute()).toThrow(`d.mute has nothing to hear: ${why}`);
   expect(notes.heard ?? []).toEqual([]);
 });
 
@@ -2308,15 +2329,16 @@ test('a key or combination names the macOS key code to post, the modifiers to ho
  * each element `{ role, subrole, title, description, label, identifier, value, text, frame, children }` in
  * Desktop points; a window names its `app` (0 when it does not), and `focused` marks the window in front, `main`
  * its App's own front window. It notes what it posted; `covered` names the app whose window lies over a point,
- * `titleBar` answers for a window's title bar, and `clicked` sees each press released.
+ * `titleBar` answers for a window's title bar, and `clicked` sees each press released. `sound` is false on a Mac
+ * whose helper records no Sound, as before macOS 14.2.
  */
-function fakeHelper(windows, { covered = () => null, focused = { role: 'AXTextArea' }, titleBar = () => null, clicked = () => {} } = {}) {
+function fakeHelper(windows, { covered = () => null, focused = { role: 'AXTextArea' }, titleBar = () => null, clicked = () => {}, sound = true } = {}) {
   const refs = [], posted = [];
   const ref = element => { if (!refs.includes(element)) refs.push(element); return refs.indexOf(element); };
   const summary = e => ({ ref: ref(e), role: e.role, subrole: e.subrole ?? null, title: e.title ?? '', description: e.description ?? '', label: e.label ?? '', identifier: e.identifier ?? '', frame: e.frame });
   const descendants = e => (e.children ?? []).flatMap(child => [child, ...descendants(child)]);
   return {
-    posted, windows,
+    posted, windows, ready: { sound },
     async request(message) {
       const [[kind, body]] = Object.entries(message);
       if (kind === 'windows') return windows.map(w => ({ ...summary(w), app: w.app ?? 0, focused: !!w.focused, main: !!(w.main ?? w.focused) }));
@@ -2609,6 +2631,14 @@ test('record reports the Apps it left running, and refuses --use-running for a p
   expect(appReport({ unquit: [], running: ['Claude'] })).toEqual({ running: ['Claude'], note: 'Claude was recorded as the user runs it: CueTake left it running and put its windows back.' });
   expect(appReport({ unquit: ['TextEdit'], running: ['Claude'] }).note).toBe('TextEdit did not quit after the Take; it may be asking to save. Quit it before the next Take. Claude was recorded as the user runs it: CueTake left it running and put its windows back.');
   expect(appReport({ unquit: [], running: [] })).toBeNull();
+  // A Take of Apps that recorded no Sound says so and why: the Final can hear none of it.
+  expect(appReport({ unquit: [], running: [], sound: { recorded: false, why: 'this Mac runs macOS 14.1, and recording the Sound of Apps needs macOS 14.2 or later' } })).toEqual({
+    sound: false, note: 'The Take recorded no Sound of the Apps, since this Mac runs macOS 14.1, and recording the Sound of Apps needs macOS 14.2 or later. The Final can hear none of it, and Render refuses a span in sound.heard.',
+  });
+  // One whose helper hit an error still has a track, silent where it could not record.
+  expect(appReport({ unquit: [], running: [], sound: { recorded: false, track: true, why: 'the helper could not record it: Core Audio refused a tap of the App\'s processes (-1)' } }).note).toBe(
+    'The Take recorded no Sound of the Apps, since the helper could not record it: Core Audio refused a tap of the App\'s processes (-1). Its Source holds silence instead, so a span in sound.heard plays nothing and verify warns that it is nearly silent; record again to try once more.');
+  expect(appReport({ unquit: [], running: [], sound: { recorded: true } })).toBeNull();
   const dir = await tmp('cuetake-use-running-');
   await fs.writeFile(join(dir, 'page.mjs'), "export const config = { name: 'page', url: 'https://example.test/' };\nexport async function run() {}\n");
   await expect(recordScenario(join(dir, 'page.mjs'), join(dir, 'take'), { useRunning: true })).rejects.toThrow('--use-running is for Apps');

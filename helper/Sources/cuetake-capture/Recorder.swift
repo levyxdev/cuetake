@@ -29,9 +29,12 @@ struct Placement: Decodable {
  *   {"launched": {...}} the Apps run and the first App's first window was made to fill the usable area,
  *                       the screen less the menu bar and the Dock; the CLI answers {"desktop": {x, y,
  *                       width, height}} in points of that area (Placement), or closes stdin to give up
- *   {"ready": {...}}    the first App's first window fills the Desktop as far as it can; nothing records yet
+ *   {"ready": {...}}    the first App's first window fills the Desktop as far as it can; nothing records yet;
+ *                       `sound` says whether this macOS lets the helper record the Apps' Sound
  *   {"started": {...}}  the first frame is written; `epochMs` is its wall-clock time
- *   {"stopped": {...}}  the Source is complete; `frames`, `windows` and what the Observer saw are the sidecar
+ *   {"stopped": {...}}  the Source is complete; `frames`, `windows`, the Sound's format (`audio`, null before
+ *                       macOS 14.2, with `audioError` when the Apps' Sound could not be recorded) and what the
+ *                       Observer saw are the sidecar
  *   {"error": {...}}    then the helper exits
  * Once ready, a line with an `id` is a request of the Director's (Controller), answered with
  * {"id", "reply"} or, when it cannot be done, {"id", "failed": message}.
@@ -77,6 +80,8 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
   private var display: SCDisplay?
   private var controller: Controller?
   private var observer: Observer?
+  /** The Apps' Sound (AppSound), recorded into the Source from macOS 14.2 on. */
+  private var sound: AnyObject?
 
   private let commands = AsyncStream<String> { continuation in
     Thread.detachNewThread {
@@ -193,7 +198,8 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     try await Task.sleep(nanoseconds: 500_000_000)
     let frame = AX.frame(first!) ?? desktop
     let apps = running.enumerated().map { i, app -> [String: Any] in ["name": names[i], "bundle": bundles[i]?.bundleIdentifier ?? "", "pid": Int(app.processIdentifier), "running": users.contains(i)] }
-    return ["apps": apps, "scale": scale, "display": displayName, "desktop": rect(desktop), "window": rect(frame.offsetBy(dx: -desktop.minX, dy: -desktop.minY))]
+    return ["apps": apps, "scale": scale, "display": displayName, "desktop": rect(desktop), "window": rect(frame.offsetBy(dx: -desktop.minX, dy: -desktop.minY)),
+            "sound": soundRecordable, "macOS": macOSVersion]
   }
 
   /** The App's first standard window, waited for: an App may show a dialog first, which the Take must not frame. */
@@ -259,6 +265,13 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     input.expectsMediaDataInRealTime = true
     guard writer.canAdd(input) else { throw Refusal("capture", "The H.264 encoder cannot take \(config.width)×\(config.height)") }
     writer.add(input)
+    // The Apps' Sound is a second track of the same Source (ADR 0015).
+    if #available(macOS 14.2, *) {
+      let sound = AppSound(pids: running.map(\.processIdentifier))
+      guard writer.canAdd(sound.input) else { throw Refusal("capture", "The AAC encoder cannot take the Sound at \(Int(sound.rate)) Hz") }
+      writer.add(sound.input)
+      self.sound = sound
+    }
     guard writer.startWriting() else { throw Refusal("capture", "The Source cannot be written: \(writer.error?.localizedDescription ?? "unknown")") }
     self.writer = writer
     self.input = input
@@ -279,7 +292,9 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
       Task { do { try await stream.startCapture() } catch { frames.sync { failure = "\(error)"; startedAt?.resume(returning: .nan); startedAt = nil } } }
     }
     if first.isNaN { throw Refusal("capture", failure ?? "Capture did not start") }
-    try observer?.begin(zero: frames.sync { CMTimeGetSeconds(firstTime!) })
+    let zero = frames.sync { firstTime! }
+    if #available(macOS 14.2, *), let sound = sound as? AppSound { sound.begin(zero: zero) }
+    try observer?.begin(zero: CMTimeGetSeconds(zero))
     return first
   }
 
@@ -353,6 +368,12 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     let (first, latest, times, dropped) = frames.sync { stopping = true; return (firstTime, self.latest, self.times, self.dropped) }
     if let failure { throw Refusal("capture", failure) }
     guard let first, let writer, let input else { throw Refusal("capture", "Capture recorded no frame: the App showed nothing on the Desktop; check that it opens a window, then record again") }
+    // The Sound's track ends with the picture's, silent where the Apps played nothing.
+    var audio: Any = NSNull(), audioError: Any = NSNull()
+    if #available(macOS 14.2, *), let sound = sound as? AppSound {
+      audioError = sound.end(at: end) ?? NSNull()
+      audio = sound.settings
+    }
     input.markAsFinished()
     // The Source lasts until `stop`, holding its last frame, as long as the Take.
     writer.endSession(atSourceTime: end)
@@ -365,7 +386,8 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     let windows = tracker?.track() ?? []
     let unquit = await quitApp()
     return ["duration": (CMTimeGetSeconds(CMTimeSubtract(end, first)) * 1000).rounded() / 1000, "frames": times, "dropped": dropped,
-            "size": ["width": Int(desktop.width * scale), "height": Int(desktop.height * scale)], "windows": windows, "unquit": unquit].merging(observed) { a, _ in a }
+            "size": ["width": Int(desktop.width * scale), "height": Int(desktop.height * scale)], "windows": windows, "unquit": unquit,
+            "audio": audio, "audioError": audioError].merging(observed) { a, _ in a }
   }
 
   /**

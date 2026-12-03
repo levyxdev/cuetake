@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { desktopFor } from './desktop.js';
 
 /**
- * Capture of a Desktop of macOS Apps (ADR 0009), through cuetake-capture, the Swift helper shipped in
+ * Capture of a Desktop of macOS Apps and their Sound (ADRs 0009, 0015), through cuetake-capture, the Swift helper shipped in
  * the package (helper/). The helper runs as a child process, uses the grants of the process
  * responsible for CueTake, and talks in JSON lines over stdio; runtime code here stays Node-only.
  */
@@ -58,13 +58,15 @@ export async function appChecks() {
  * recording at `fps` into `source` (an MP4) from `start()` on, and writing the last frame to `poster`.
  * Resolves once the first App's first window fills the Desktop as far as it can and every App shows a
  * window, the first App in front, with `ready` (the Apps, as [{ name, bundle, pid, running }], the scale,
- * the Desktop on the screen, in whole global points, and the first window in Desktop points) and:
+ * the Desktop on the screen, in whole global points, the first window in Desktop points, whether this
+ * macOS lets the helper record the Apps' Sound, `sound`, and the `macOS` version) and:
  * - `start()`, which records and resolves with the wall-clock ms of the first frame;
  * - `stop()`, which ends the Source, quits the Apps and resolves with the sidecar: `duration`, `frames`
  *   ([t, scale] per frame), `windows` (the Apps' windows over time), `shapes` (the system cursor's, as
  *   [t, keyword]), `focused` (each element the App focused, { t, box, role }), `watched` (the boxes of
- *   each masked element, { id, boxes }), `otherInput` (input the Director did not make, as [t, kind])
- *   and the names of the Apps that did not quit (`unquit`);
+ *   each masked element, { id, boxes }), `otherInput` (input the Director did not make, as [t, kind]),
+ *   the format of the Sound the Source holds (`audio`, null when it holds none, with `audioError` saying
+ *   why when the helper could not record it) and the names of the Apps that did not quit (`unquit`);
  * - `request(message)`, which asks the helper to read the Apps' Accessibility trees, arrange their
  *   windows or post input for the Director (app-locators.js, app-director.js), in Desktop points, and
  *   resolves with its reply;
