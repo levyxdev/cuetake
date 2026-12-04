@@ -218,7 +218,8 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE }, notes, fro
   }
   /**
    * Runs `action`, a wait the viewer need not sit through, such as `() => reply.waitFor()`;
-   * the Final plays it `rate` times faster, without the Edit's badge when `badge` is false. Speech and
+   * the Final plays it `rate` times faster, with the Edit's badge when `badge` is true, never when false, and
+   * otherwise when it lasts long enough in the Final to read one (time-map.js). Speech and
    * Sound cannot speed up with it, so no Line is said and the page is not heard inside.
    */
   async function fastForward(action, opts) {
@@ -231,7 +232,7 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE }, notes, fro
     state.waited = true;
     state.forwarding = { t: time(), rate };
     try { return await action(); }
-    finally { forwarded.push({ t: state.forwarding.t, end: time(), rate, ...(badge === false && { badge }) }); state.forwarding = null; }
+    finally { forwarded.push({ t: state.forwarding.t, end: time(), rate, ...(badge !== undefined && { badge }) }); state.forwarding = null; }
   }
   const at = seconds => wait(seconds * 1000 - (Date.now() - startedAt));
   /**

@@ -182,7 +182,7 @@ void main() { color = texture(uSprite, uv) * uAlpha; }`;
 // Item keys CueTake reads itself; every other key is a parameter for the item's shader or drawing code.
 // render.js keeps the Title's share of them as TITLE_KEYS; neither module can import the other.
 const OWN_KEYS = new Set(['shader', 'draw', 'image', 'css', 'html', 'files', 'ref', 'kind', 'url']);
-const SLOT_KEYS = new Set(['size', 'hotspot', 'press', 'duration', 'singleKeys', 'reach', 'height', 'burn', 'maxChars', 'maxRows', 'minDuration']);
+const SLOT_KEYS = new Set(['size', 'hotspot', 'press', 'duration', 'singleKeys', 'reach', 'height', 'burn', 'maxChars', 'maxRows', 'minDuration', 'minSeconds']);
 const paramsOf = item => Object.fromEntries(Object.entries(item).filter(([key]) => !OWN_KEYS.has(key) && (item.kind === 'shader' || !SLOT_KEYS.has(key))));
 const fail = (item, error) => new Error(`${item.ref}: ${error?.message ?? error}`);
 
@@ -923,6 +923,8 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
   const pressList = presses(placed.events);
   const subtitleDrawing = burnsIn(subtitles) && cues.length ? await loadScreenDrawing(subtitles, 'Subtitles', stage) : null;
   const keys = keycapTrack(retimed(shortcuts, map), keycaps), keycapDrawing = keys.shows.length ? await loadScreenDrawing(keycaps, 'Keycaps', stage) : null;
+  const minSeconds = fastForwardBadge?.minSeconds;
+  if (minSeconds !== undefined && !(typeof minSeconds === 'number' && minSeconds >= 0)) throw new Error(`fastForwardBadge.minSeconds is the seconds of the Final a fast-forward lasts at least to show a badge, not ${JSON.stringify(minSeconds)}`);
   const badgeDrawing = fastForwardBadge && map.spans.length ? await loadScreenDrawing(fastForwardBadge, 'Fast-forward badges', stage) : null;
   const title = await loadTitle(edit.title, stage), titleTexture = title && compositor.sprite(title, null, false);
   const unit = unitOf(stage), spacing = 2 * unit; // on-screen pixels between the moments a frame averages
@@ -1004,7 +1006,7 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
       if (keycap && drawnAs !== keycapsShown) keycapTexture = compositor.sprite(keycapDrawing.canvas({ keys: keycap.keys, count: keycap.count }), keycapTexture, false);
       keycapsShown = drawnAs ?? keycapsShown;
       // A badge is drawn once per rate; CueTake fades it in and out with its span.
-      const badge = badgeDrawing && badgeAt(map, t);
+      const badge = badgeDrawing && badgeAt(map, t, fastForwardBadge.minSeconds);
       if (badge && badge.rate !== badgeShown) badgeTexture = compositor.sprite(badgeDrawing.canvas({ rate: badge.rate }), badgeTexture, false);
       badgeShown = badge ? badge.rate : badgeShown;
       // Each click effect is drawn once a frame, at its on-screen scale so thin strokes stay crisp, then placed under each view.

@@ -45,8 +45,8 @@ export const DEFAULT_STYLE = {
   // Final, outside the camera, by `{ css }`, a stylesheet or the built-in `title` (styles.js). Without
   // `css` no Title shows, even when the Take has words; a Look holds only the styling, or `false`.
   title: false,
-  // Drawn over the Final, outside the camera, while it fast-forwards, except in a span with `badge: false`;
-  // `false` shows none.
+  // Drawn over the Final, outside the camera, while a span that lasts at least `minSeconds` (3) of the Final
+  // fast-forwards, or one with `badge: true`, never in one with `badge: false`; `false` shows none.
   fastForwardBadge: { draw: 'fast-forward' },
   // How the Final shows the Tabs (tabs.js): the window cuts to a tab of its own size, or fades over
   // `{ fade }` seconds; a popup window scales and fades in and out over `duration`, from `scale`, unless
@@ -167,7 +167,7 @@ export function createEdit(config, timeline, focus, wide = []) {
     frame: config.app ? { chrome: false, ...config.frame } : { ...config.frame, ...addressBar(config, timeline) },
     camera: { ...config.camera, targets: cameraTargets(timeline, focus, wide, config.camera), scrolls: timeline.events.filter(event => event.type === 'scroll').map(({ t, end }) => ({ start: t, end })) }, tabs: config.tabs,
     shortcuts: timeline.events.filter(event => event.type === 'shortcut').map(({ t, keys }) => ({ t, keys })),
-    fastForward: timeline.events.filter(event => event.type === 'fastForward').map(({ t, end, rate, badge }) => ({ start: t, end, rate, ...(badge === false && { badge }) })),
+    fastForward: timeline.events.filter(event => event.type === 'fastForward').map(({ t, end, rate, badge }) => ({ start: t, end, rate, ...(badge !== undefined && { badge }) })),
     cursorHidden: spansOf(timeline, 'cursorHidden'),
     sound: { heard: spansOf(timeline, 'soundHeard') },
     masks: timeline.events.filter(event => event.type === 'mask').map(({ type, t, end, effect, element, ...params }) => ({ effect, element, start: t, ...(end !== null && end !== undefined && { end }), ...params })),

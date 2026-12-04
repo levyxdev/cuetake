@@ -621,7 +621,7 @@ test('Lines move to Final time, and one spoken while the Final fast-forwards is 
 });
 
 test('a fast-forward badge shows only while the Final fast-forwards, fading in and out with its span', () => {
-  const map = timeMap([{ start: 2, end: 6, rate: 4 }], 10), [span] = map.spans;
+  const map = timeMap([{ start: 2, end: 18, rate: 4 }], 20), [span] = map.spans;
   expect(badgeAt(map, 1.9)).toBeNull();
   expect(badgeAt(map, span.end)).toBeNull();
   expect(badgeAt(map, 2.075)).toEqual({ index: 0, rate: 4, opacity: expect.closeTo(0.5, 6) });
@@ -630,8 +630,21 @@ test('a fast-forward badge shows only while the Final fast-forwards, fading in a
   expect(badgeAt(timeMap([], 10), 3)).toBeNull();
 });
 
+test('a fast-forward badge shows only on a span lasting at least minSeconds of the Final, 3 by default, unless the span asks for one', () => {
+  // A 4 s load at 4× lasts about 1.2 s of the Final, a 14 s one about 3.7 s.
+  const map = timeMap([{ start: 2, end: 6, rate: 4 }, { start: 7, end: 21, rate: 4 }], 25), [short, long] = map.spans;
+  const middle = span => (span.start + span.end) / 2;
+  expect(short.end - short.start).toBeLessThan(3);
+  expect(badgeAt(map, middle(short))).toBeNull();
+  expect(badgeAt(map, middle(long))).toEqual({ index: 1, rate: 4, opacity: 1 });
+  expect(badgeAt(map, middle(short), 1)).toEqual({ index: 0, rate: 4, opacity: 1 });
+  expect(badgeAt(map, middle(long), 5)).toBeNull();
+  const asked = timeMap([{ start: 2, end: 6, rate: 4, badge: true }], 10);
+  expect(badgeAt(asked, middle(asked.spans[0]))).toEqual({ index: 0, rate: 4, opacity: 1 });
+});
+
 test('a fast-forward with badge false shows no badge, while the others keep theirs', () => {
-  const map = timeMap([{ start: 2, end: 6, rate: 4, badge: false }, { start: 7, end: 9, rate: 2 }], 10), [quiet, shown] = map.spans;
+  const map = timeMap([{ start: 2, end: 16, rate: 4, badge: false }, { start: 17, end: 25, rate: 2 }], 30), [quiet, shown] = map.spans;
   expect(badgeAt(map, (quiet.start + quiet.end) / 2)).toBeNull();
   expect(badgeAt(map, (shown.start + shown.end) / 2)).toEqual({ index: 1, rate: 2, opacity: 1 });
 });
@@ -647,9 +660,9 @@ test('the fast-forward badge is on by default; Render reads the built-in with it
 });
 
 test('the first Edit fast-forwards the waits the Scenario marked, and a Look keeps them out', () => {
-  const timeline = { events: [{ type: 'click', t: 1, x: 0, y: 0, box }, { type: 'fastForward', t: 1.5, end: 6, rate: 4 }] };
+  const timeline = { events: [{ type: 'click', t: 1, x: 0, y: 0, box }, { type: 'fastForward', t: 1.5, end: 6, rate: 4 }, { type: 'fastForward', t: 7, end: 8, rate: 2, badge: true }] };
   const edit = createEdit(scenarioSchema.parse({ name: 'demo', url: 'https://example.com' }), timeline, []);
-  expect(edit.fastForward).toEqual([{ start: 1.5, end: 6, rate: 4 }]);
+  expect(edit.fastForward).toEqual([{ start: 1.5, end: 6, rate: 4 }, { start: 7, end: 8, rate: 2, badge: true }]);
   expect(withDefaults({}).fastForward).toEqual([]);
   expect(lookFromEdit(edit)).not.toHaveProperty('fastForward');
   expect(applyLook(edit, lookFromEdit(withDefaults({}))).fastForward).toEqual(edit.fastForward);

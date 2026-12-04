@@ -11,6 +11,8 @@
 
 const EASE = 0.3; // seconds of the Final a span takes to reach its rate, and to leave it
 const BADGE_IN = 0.15, BADGE_OUT = 0.2; // seconds of the Final a fast-forward badge takes to appear and to go
+// Seconds of the Final a span lasts at least to show a badge: a shorter one is gone before it can be read.
+export const BADGE_MIN_SECONDS = 3;
 const EPSILON = 0.005;
 
 // A ramp's speed rises from 1 to `rate` as smoothstep(u); `rise(u)` is that share integrated over u.
@@ -33,7 +35,7 @@ export function fastForwardProblems(spans = []) {
 /**
  * The map for a Source `duration` seconds long: the Final's `duration`, `sourceAt(t)` for a moment of
  * the Final, `outputAt(s)` for a moment of the Source, and each span's place in the Final as
- * `spans: [{ start, end, rate, badge? }]`, `badge: false` on one that shows no badge. Spans are clipped to the Source; invalid ones stop it.
+ * `spans: [{ start, end, rate, badge? }]`, with the span's `badge` when it names one. Spans are clipped to the Source; invalid ones stop it.
  */
 export function timeMap(spans = [], duration) {
   const problems = fastForwardProblems(spans);
@@ -51,7 +53,7 @@ export function timeMap(spans = [], duration) {
     add(steady / rate, steady, u => u * rate, rate);
     add(ease, ease * (1 + rate) / 2, u => rate * u - (rate - 1) * ease * rise(u / ease), null);
     s = end; // no drift from the ramps' arithmetic
-    shown.push({ start: from, end: t, rate, ...(badge === false && { badge }) });
+    shown.push({ start: from, end: t, rate, ...(badge !== undefined && { badge }) });
   }
   add(Math.max(0, duration - s), Math.max(0, duration - s), u => u);
   if (!pieces.length) pieces.push({ t: 0, s: 0, seconds: 0, at: u => u, rate: 1 });
@@ -76,10 +78,15 @@ export function timeMap(spans = [], duration) {
   };
 }
 
-/** The fast-forward badge at Final time `t`: the index of the span showing, its rate and the badge's opacity, or null, as in a span with `badge: false`. */
-export function badgeAt(map, t) {
+/**
+ * The fast-forward badge at Final time `t`: the index of the span showing, its rate and the badge's
+ * opacity, or null. A span shows one when it lasts at least `minSeconds` of the Final or names
+ * `badge: true`, and never with `badge: false`.
+ */
+export function badgeAt(map, t, minSeconds = BADGE_MIN_SECONDS) {
   const index = map.spans.findIndex(span => t >= span.start && t < span.end);
-  if (index < 0 || map.spans[index].badge === false) return null;
+  const span = map.spans[index];
+  if (!span || span.badge === false || (span.badge !== true && span.end - span.start < minSeconds)) return null;
   const { start, end, rate } = map.spans[index];
   return { index, rate, opacity: Math.max(0, Math.min(1, (t - start) / BADGE_IN, (end - t) / BADGE_OUT)) };
 }
