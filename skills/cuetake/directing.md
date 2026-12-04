@@ -23,7 +23,7 @@ The Director already pauses like a person around each press and key, so consecut
 
 | Moment | Rule of thumb |
 | --- | --- |
-| Opening | `await d.at(1.5)` before the first action: about a second of the wide page before the camera heads in. |
+| Opening | `await d.at(1.5)` before the first action: about a second of the wide page before the camera heads in. A Take for a short-video feed (Douyin, TikTok, Reels, Shorts) starts at once, since the viewer decides in the first two seconds whether to watch on: `await d.at(0.5)`, or with a Narration its first Line at 0 (see Narration). |
 | Within a beat | Nothing; the Director's own pauses are enough. |
 | Before a decisive action (submit, send, run) | `d.wait(400)`, so the viewer sees what is about to be sent. |
 | A reveal | Wait for it (`await toast.waitFor()`), then hold 1.5 s plus 0.3 s for each word, or 0.15 s for each Chinese, Japanese or Korean character, the viewer must read; 2 to 3 s is typical. |
@@ -82,7 +82,16 @@ await line;
 
 Inside a Line, move the picture on the words the voice names, with `line.word(text)` ([narration.md](narration.md)) rather than timed waits, which drift from the voice: a Line listing three steps moves the camera as each step is named.
 
-The opening still waits about a second before the first Line, and the ending keeps its 2 s after the last.
+On a page or in a talk the opening still waits about a second before the first Line. A Take for a short-video feed opens on its hook instead: the first Line starts at 0, over the wide page, and the camera heads in on the first thing it names:
+
+```js
+const hook = d.say('hook');                                        // at 0, without d.at
+await hook.word('invite');
+d.focus(await d.page.getByRole('button', { name: 'Invite' }).boundingBox());
+await hook;
+```
+
+The ending keeps its 2 s after the last Line.
 
 ## Example
 
