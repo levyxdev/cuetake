@@ -1,0 +1,9 @@
+{
+  "output": { "width": 2160, "height": 2880 },
+  "viewport": { "width": 1280, "height": 960 },
+  "camera": { "maxZoom": 3, "inWindow": true },
+  "frame": { "padding": [0.2962962962962963, 0.03, 0.295, 0.03], "align": "top" },
+  "subtitles": { "fontSize": 52, "below": 40 },
+  "keycaps": { "below": 156, "align": "center" },
+  "title": { "css": "title", "fontSize": 64, "top": 100 }
+}

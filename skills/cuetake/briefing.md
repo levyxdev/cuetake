@@ -14,11 +14,11 @@ Facts are yours to find; the user only makes decisions. Before the first round, 
 The questions form a tree: each answer opens the questions below it.
 
 1. **Outcomes.** What should the viewer remember, and in what order? How many there are sets the length, and when the story is better told as several Takes ([directing.md](directing.md), Story).
-2. **Audience and destination.** Who watches, and where: a website, a social feed, a talk. This sets the length, the language and the shape. A vertical feed, such as Douyin, TikTok, Instagram Reels or YouTube Shorts, means `look: 'vertical'` and a `title` in the Scenario config, the demo's name shown above the window ([styling.md](styling.md), [scenarios.md](scenarios.md)), and an opening that starts at once ([directing.md](directing.md), Pacing); a website, YouTube or a talk keeps the default 16:9 styling.
+2. **Audience and destination.** Who watches, and where: a website, a social feed, a talk. This sets the length, the language and the shape. A vertical feed, such as Douyin, TikTok, Instagram Reels or YouTube Shorts, means `look: 'vertical'` (or `'vertical-3x4'` when the user wants 3:4) and a `title` in the Scenario config, the demo's name shown above the window ([styling.md](styling.md), [scenarios.md](scenarios.md)), and an opening that starts at once ([directing.md](directing.md), Pacing); a website, YouTube or a talk keeps the default 16:9 styling.
 3. **Narration.** Whether the demo is voiced, in which language, with which speech tool, and whether Subtitles are drawn ([narration.md](narration.md)).
 4. **Accounts.** Whether a real account appears: which Auth profile ([authentication.md](authentication.md)), and which of its data to mask.
 5. **Example data.** What the page must already hold when the demo starts, loaded in `prepare`.
-6. **Look.** A saved Look, `vertical` for a vertical feed, or styling together after the first Take ([SKILL.md](SKILL.md), Styling with the user).
+6. **Look.** A saved Look, `vertical` or `vertical-3x4` for a vertical feed, or styling together after the first Take ([SKILL.md](SKILL.md), Styling with the user).
 
 The **frontier** is every question whose earlier answers are settled. Each round asks the whole frontier and waits for the answers; a question that depends on one still open in the round waits for the next. Then recompute the frontier from the answers and ask again.
 

@@ -968,22 +968,30 @@ test('the window sits centered inside the padding with its chrome above the page
   expect(layout(framed({ padding: 0 }, { width: 2880, height: 1800 }), pageViewport).page).toEqual({ x: 0, y: 0, w: 2880, h: 1800 });
 });
 
-test('under the vertical Look the window starts 25% down the frame, across its width, or as large as fits and centered', async () => {
-  const { look } = await loadLook('vertical');
-  const edit = withDefaults(look);
+// The Looks for a vertical feed: their Final in output pixels, and where the window's top sits and how far
+// down the feed's own interface leaves the Final clear, in 1080p pixels.
+const feedLooks = [
+  { name: 'vertical', width: 1800, height: 3900, top: 570, clear: 1708 },
+  { name: 'vertical-3x4', width: 2160, height: 2880, top: 320, clear: 1360 },
+];
+
+test.each(feedLooks)('under the $name Look the window sits $top down the frame, across its width, or as large as fits and centered', async ({ name, width, height, top }) => {
+  const { look } = await loadLook(name);
+  const edit = withDefaults(look), unit = width / 1080;
+  expect(look.output).toEqual({ width, height });
   // A page at the Look's viewport with the browser chrome, and an App window without it, are width-limited.
   for (const chrome of [44, 0]) {
     const { window } = layout(edit, look.viewport, chrome);
-    expect(window.y).toBeCloseTo(960, 6);
-    expect(window.x).toBeCloseTo(0.03 * 2160, 6);
-    expect(window.w).toBeCloseTo(2160 * 0.94, 6);
+    expect(window.y).toBeCloseTo(top * unit, 6);
+    expect(window.x).toBeCloseTo(0.03 * width, 6);
+    expect(window.w).toBeCloseTo(width * 0.94, 6);
   }
   // A tall portrait App window is height-limited: still at the top, centered across the width.
   const tall = layout(edit, { width: 230, height: 900 }).window;
-  expect(tall.y).toBeCloseTo(960, 6);
-  expect(tall.y + tall.h).toBeLessThanOrEqual(3840);
-  expect(tall.w).toBeLessThan(2160 * 0.94);
-  expect(tall.x + tall.w / 2).toBeCloseTo(1080, 6);
+  expect(tall.y).toBeCloseTo(top * unit, 6);
+  expect(tall.y + tall.h).toBeLessThanOrEqual(height);
+  expect(tall.w).toBeLessThan(width * 0.94);
+  expect(tall.x + tall.w / 2).toBeCloseTo(width / 2, 6);
 });
 
 test('under the vertical Look the camera zooms up to 3 inside the window\'s box; under the default styling to 2 across the Final', async () => {
@@ -1028,12 +1036,14 @@ function drawnBoxes(draw, what) {
   return boxes;
 }
 
-test('under the vertical Look the Subtitles sit 40 below the window and keycaps centered below them, all above 380 from the bottom', async () => {
-  const { look } = await loadLook('vertical');
-  const { edit } = forRender(withDefaults(look), tmpdir()), frame = { width: 1080, height: 1920 };
+test.each(feedLooks)('under the $name Look the Title is larger than the Subtitles, which sit 40 below the window, and keycaps centered below them, all above $clear', async ({ name, width, height, top, clear }) => {
+  const { look } = await loadLook(name);
+  const { edit } = forRender(withDefaults(look), tmpdir()), frame = { width: 1080, height: height * 1080 / width };
+  // The Subtitles' outline makes them read larger than their size, so the Title is well above it.
+  expect(edit.title.fontSize).toBeGreaterThanOrEqual(edit.subtitles.fontSize + 12);
   // A page with the browser chrome, and a tall portrait App window the window shrinks to fit.
   const page = windowBox(layout(edit, look.viewport, 44)), tall = windowBox(layout(edit, { width: 230, height: 900 }));
-  expect(page.x).toBeCloseTo(32.4, 6); expect(page.y).toBeCloseTo(480, 6);
+  expect(page.x).toBeCloseTo(32.4, 6); expect(page.y).toBeCloseTo(top, 6);
   expect(page.width).toBeCloseTo(1015.2, 6); expect(page.height).toBeCloseTo(1015.2 * 1004 / 1280, 6);
   for (const window of [page, tall]) {
     const [band] = drawnBoxes(drawSubtitles, { ...frame, window, rows: ['Open the editor.'], params: { ...edit.subtitles, band: '#000000' } });
@@ -1044,7 +1054,7 @@ test('under the vertical Look the Subtitles sit 40 below the window and keycaps 
     expect((left + right) / 2).toBeCloseTo(540, 6);
     expect(Math.min(...caps.map(c => c.y))).toBeGreaterThan(band.y + band.h);
     // Keycaps rise 12 into place as they appear.
-    expect(Math.max(...caps.map(c => c.y + c.h)) + 12).toBeLessThanOrEqual(1540);
+    expect(Math.max(...caps.map(c => c.y + c.h)) + 12).toBeLessThanOrEqual(clear);
   }
 });
 
@@ -1215,7 +1225,7 @@ test('a Scenario\'s Title reaches the Edit kept apart from the Look\'s Title sty
   expect(editOf({ ...page, title: words }, null).title).toEqual({ html: words });
   expect(editOf({ ...page, title: words }, { title: { css: 'title', fontSize: 60 } }).title).toEqual({ css: 'title', fontSize: 60, html: words });
   expect(editOf({ ...page, title: words }, { title: false }).title).toEqual({ html: words });
-  expect(editOf({ ...page, title: words }, (await loadLook('vertical')).look).title).toEqual({ css: 'title', html: words });
+  expect(editOf({ ...page, title: words }, (await loadLook('vertical')).look).title).toEqual({ css: 'title', fontSize: 64, top: 285, html: words });
   // A Look's Title is styling only: words written into one never reach a Take.
   expect(editOf(page, { title: { css: 'brand.css', html: 'Other words' } }).title).toEqual({ css: 'brand.css' });
 });
@@ -1326,7 +1336,7 @@ test('a project Look hides a user Look with the same name; saving never overwrit
       await expect(saveLook('brand', { cursor: { size: 30 } })).rejects.toThrow('--replace');
       await saveLook('brand', { frame: { chrome: { draw: 'macos-dark' } } }, { replace: true });
       const listed = await listLooks();
-      expect(listed.map(({ name, scope, shadowed }) => [name, scope, shadowed])).toEqual([['brand', 'project', false], ['brand', 'user', true], ['minimal', 'user', false], ['vertical', 'cuetake', false]]);
+      expect(listed.map(({ name, scope, shadowed }) => [name, scope, shadowed])).toEqual([['brand', 'project', false], ['brand', 'user', true], ['minimal', 'user', false], ['vertical', 'cuetake', false], ['vertical-3x4', 'cuetake', false]]);
       expect(listed[0].summary).toBe('macos-dark');
       await fs.writeFile(join(project, 'try.json'), JSON.stringify({ name: 'try-portrait', output: { width: 1080, height: 1920 } }));
       expect(await loadLook('try.json', project)).toEqual({ name: 'try-portrait', dir: project, look: { output: { width: 1080, height: 1920 } } });
@@ -1337,7 +1347,7 @@ test('a project Look hides a user Look with the same name; saving never overwrit
     });
     await withEnv({ CUETAKE_HOME: undefined, HOME: user }, async () => {
       await saveLook('calm', { cursor: { size: 30 } });
-      expect((await listLooks()).map(({ name, scope }) => [name, scope])).toEqual([['brand', 'user'], ['calm', 'user'], ['minimal', 'user'], ['vertical', 'cuetake']]);
+      expect((await listLooks()).map(({ name, scope }) => [name, scope])).toEqual([['brand', 'user'], ['calm', 'user'], ['minimal', 'user'], ['vertical', 'cuetake'], ['vertical-3x4', 'cuetake']]);
     });
   } finally { await fs.rm(project, { recursive: true, force: true }); await fs.rm(user, { recursive: true, force: true }); }
 });
@@ -1347,14 +1357,14 @@ test('a Look that comes with CueTake is found after the project\'s and the user\
   const row = ({ name, scope, shadowed }) => [name, scope, shadowed];
   try {
     await withEnv({ CUETAKE_HOME: join(project, '.cuetake'), HOME: user }, async () => {
-      expect(await loadLook('vertical')).toMatchObject({ scope: 'cuetake', look: { output: { width: 2160, height: 3840 }, viewport: { width: 1280, height: 960 } } });
-      expect((await listLooks()).map(row)).toEqual([['vertical', 'cuetake', false]]);
+      expect(await loadLook('vertical')).toMatchObject({ scope: 'cuetake', look: { output: { width: 1800, height: 3900 }, viewport: { width: 1280, height: 960 } } });
+      expect((await listLooks()).map(row)).toEqual([['vertical', 'cuetake', false], ['vertical-3x4', 'cuetake', false]]);
       await expect(removeLook('vertical')).rejects.toThrow('comes with CueTake');
       await saveLook('vertical', { cursor: { size: 30 } }, { global: true });
       expect((await loadLook('vertical')).scope).toBe('user');
       await saveLook('vertical', { cursor: { size: 40 } });
       expect((await loadLook('vertical')).scope).toBe('project');
-      expect((await listLooks()).map(row)).toEqual([['vertical', 'project', false], ['vertical', 'user', true], ['vertical', 'cuetake', true]]);
+      expect((await listLooks()).map(row)).toEqual([['vertical', 'project', false], ['vertical', 'user', true], ['vertical', 'cuetake', true], ['vertical-3x4', 'cuetake', false]]);
       await removeLook('vertical');
       await removeLook('vertical', { global: true });
       expect((await loadLook('vertical')).scope).toBe('cuetake');
