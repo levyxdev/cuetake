@@ -15,7 +15,7 @@ A change in the page or App that the viewer should remember, such as an invite s
 _Avoid_: goal, feature
 
 **Scenario**:
-A trusted script describing one demo: the start page or App, the timed interactions, and the evidence that the demonstrated changes happened.
+A trusted script describing one demo: the start page or App, the Look it is recorded with, the timed interactions, and the evidence that the demonstrated changes happened.
 _Avoid_: script, flow file, recipe
 
 **Director**:

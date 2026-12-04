@@ -14,7 +14,7 @@ Facts are yours to find; the user only makes decisions. Before the first round, 
 The questions form a tree: each answer opens the questions below it.
 
 1. **Outcomes.** What should the viewer remember, and in what order? How many there are sets the length, and when the story is better told as several Takes ([directing.md](directing.md), Story).
-2. **Audience and destination.** Who watches, and where: a website, a social feed, a talk. This sets the length, the language and the shape. A vertical feed, such as Douyin, TikTok, Instagram Reels or YouTube Shorts, means `record --look vertical` and a `title` in the Scenario config, the demo's name shown above the window ([styling.md](styling.md), [scenarios.md](scenarios.md)); a website, YouTube or a talk keeps the default 16:9 styling.
+2. **Audience and destination.** Who watches, and where: a website, a social feed, a talk. This sets the length, the language and the shape. A vertical feed, such as Douyin, TikTok, Instagram Reels or YouTube Shorts, means `look: 'vertical'` and a `title` in the Scenario config, the demo's name shown above the window ([styling.md](styling.md), [scenarios.md](scenarios.md)); a website, YouTube or a talk keeps the default 16:9 styling.
 3. **Narration.** Whether the demo is voiced, in which language, with which speech tool, and whether Subtitles are drawn ([narration.md](narration.md)).
 4. **Accounts.** Whether a real account appears: which Auth profile ([authentication.md](authentication.md)), and which of its data to mask.
 5. **Example data.** What the page must already hold when the demo starts, loaded in `prepare`.

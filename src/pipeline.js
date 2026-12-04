@@ -42,6 +42,7 @@ export const scenarioSchema = z.object({
   viewport: z.object({ width: evenSize, height: evenSize }).optional(),
   capture: z.object({ fps: z.union([z.literal(30), z.literal(60)]).default(60), resolutionScale: z.union([z.literal(1), z.literal(2)]).default(2) }).default({}),
   director: z.object({ speed: z.number().positive().default(1), seed: z.number().int().default(1) }).strict().default({}),
+  look: z.string().min(1).optional(),
 }).passthrough().refine(config => !config.url !== !config.app, { message: 'A Scenario names exactly one of url or app', path: ['url'] })
   .transform(config => config.url && !config.viewport ? { ...config, viewport: { width: 1440, height: 900 } } : config);
 /**
@@ -322,12 +323,23 @@ export function scenarioOverLook(config, look) {
   return title === undefined && merged.title === undefined ? merged : { ...merged, title: titleWith(merged.title, title) };
 }
 
+/**
+ * The Look a Take is recorded with: the one `record --look` names (a file from where record runs), else
+ * the Scenario's `look` (a file beside the Scenario), else none. A name is found as `look apply` finds it.
+ */
+export async function scenarioLook(config, scenarioPath, given) {
+  if (given) return loadLook(given);
+  if (config?.look === undefined) return null;
+  if (typeof config.look !== 'string' || !config.look) throw new Error(`The Scenario's look names a saved Look or a .json file, not ${JSON.stringify(config.look)}`);
+  return loadLook(config.look, dirname(resolve(scenarioPath)));
+}
+
 /** New take directories are exclusive: reruns never overwrite a previous take. */
 export async function recordScenario(scenarioPath, outputDir, options = {}) {
   const scenario = await import(pathToFileURL(resolve(scenarioPath)).href);
   // A Look sits under the Scenario. File refs resolve against the Look and the Scenario file, and the
   // files are copied into the Take.
-  const look = options.look ? await loadLook(options.look) : null;
+  const look = await scenarioLook(scenario.config, scenarioPath, options.look);
   const given = scenarioOverLook(absolute(scenario.config, dirname(resolve(scenarioPath))), look && resolvedLook(look));
   const config = scenarioSchema.parse(given);
   if (typeof scenario.run !== 'function') throw new Error('Scenario must export run(director)');
@@ -373,6 +385,7 @@ export async function recordScenario(scenarioPath, outputDir, options = {}) {
   await renderTake(dir);
   const verification = await verifyTake(dir);
   return { directory: dir, final: join(dir, 'final.mp4'), verification,
+    ...(look && { look: { name: look.name, from: options.look ? '--look' : "the Scenario's look" } }),
     ...(lowered && { capture: { resolutionScale, note: `Chromium draws without a GPU here (${gpu.renderer}), so Capture used resolutionScale 1; set capture.resolutionScale to 2 in the Scenario to override` } }),
     ...(config.app && { capture: { resolutionScale: config.capture.resolutionScale, note: 'The Desktop records at the scale of the display it sits on' } }),
     ...(config.app && appReport(captured) && { app: appReport(captured) }),

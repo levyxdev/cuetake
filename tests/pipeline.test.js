@@ -2,7 +2,7 @@ import { test, expect } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import pkg from '../package.json' with { type: 'json' };
-import { scenarioSchema, summarizeFrames, captureWarnings, timelineWarnings, captureScale, narrationSchema, timelineOf, desktopTimelineOf, appReport, recordScenario, atScenario, scenarioOverLook, saveLookFromTake, applyLookToTake } from '../src/pipeline.js';
+import { scenarioSchema, summarizeFrames, captureWarnings, timelineWarnings, captureScale, narrationSchema, timelineOf, desktopTimelineOf, appReport, recordScenario, atScenario, scenarioOverLook, scenarioLook, saveLookFromTake, applyLookToTake } from '../src/pipeline.js';
 import { placeRecords } from '../src/probe.js';
 import { captureSeconds, sourceStart } from '../src/tab-capture.js';
 import { drawsWithGpu } from '../src/environment.js';
@@ -1194,6 +1194,23 @@ test('a Look names the viewport a page is captured at, or an App\'s Desktop, unl
   expect(scenarioOverLook(app, portrait).output).toEqual(portrait.output);
   expect(scenarioOverLook({ ...app, viewport: { width: 1200, height: 760 } }, portrait).viewport).toEqual({ width: 1200, height: 760 });
   expect(scenarioSchema.parse(scenarioOverLook(app, { output: portrait.output }))).not.toHaveProperty('viewport');
+});
+
+test('a Scenario names the Look it records with, a file beside it or a saved name, and record --look wins', async () => {
+  const dir = await tmp('cuetake-scenario-look-');
+  try {
+    await fs.writeFile(join(dir, 'brand.json'), JSON.stringify({ viewport: { width: 1000, height: 800 } }));
+    const scenario = join(dir, 'demo.mjs');
+    expect((await scenarioLook({ look: 'vertical' }, scenario)).look.viewport).toEqual({ width: 1280, height: 960 });
+    // A file is found beside the Scenario, wherever record runs.
+    expect(await scenarioLook({ look: './brand.json' }, scenario)).toMatchObject({ name: 'brand', look: { viewport: { width: 1000, height: 800 } } });
+    // --look wins over the Scenario's, and a file it names is found from where record runs.
+    expect((await scenarioLook({ look: './brand.json' }, scenario, 'vertical')).name).toBe('vertical');
+    expect(await scenarioLook({}, scenario)).toBeNull();
+    await expect(scenarioLook({ look: 'nowhere' }, scenario)).rejects.toThrow(/^No Look named 'nowhere'/);
+    await expect(scenarioLook({ look: 3 }, scenario)).rejects.toThrow("The Scenario's look names a saved Look or a .json file, not 3");
+    expect(scenarioSchema.safeParse({ name: 'demo', url: 'https://example.com', look: 3 }).success).toBe(false);
+  } finally { await fs.rm(dir, { recursive: true, force: true }); }
 });
 
 test('summaries name the chrome, Background layers and output size', () => {
