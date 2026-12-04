@@ -618,9 +618,10 @@ test('Render plays a fast-forward faster, with the Cursor in step with the page,
     // The pointer sweeps right at 80 CSS px a second of Source time.
     const timeline = { viewport: { width: 320, height: 240 }, duration: 3, pointer: [[0, 40, 200], [3, 280, 200]], events: [] };
     // An all-white badge, so it shows against the black page, centered at the page's top: about x 147 to 173, y 5 to 17.
-    const edit = bare({ fastForward: [{ start: 0.3, end: 2.7, rate: 4 }], fastForwardBadge: { draw: 'fast-forward', background: '#ffffff' } });
+    // The span lasts 0.8 s of the Final, too short for a badge unless it asks for one.
+    const edit = bare({ fastForward: [{ start: 0.3, end: 2.7, rate: 4, badge: true }], fastForwardBadge: { draw: 'fast-forward', background: '#ffffff' } });
     const render = await renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline, ...forRender(edit, dir) });
-    expect(render.fastForwards).toEqual([{ start: 0.3, end: expect.closeTo(1.125, 6), rate: 4, frames: [9, 33] }]);
+    expect(render.fastForwards).toEqual([{ start: 0.3, end: expect.closeTo(1.125, 6), rate: 4, badge: true, frames: [9, 33] }]);
     // 0.3 s as recorded, 0.6 s easing over 1.5 s of Source, 0.9 s at 4×, 0.3 s as recorded: 1.425 s.
     expect(await inspectFinal(outputPath)).toMatchObject({ fps: 30, packets: 43, decodedFrames: 43 });
     // At 0.95 s of the Final the Source is at about 2.4 s: the square has turned green and the Cursor is near x = 232.
