@@ -210,11 +210,21 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE }, notes, fro
   // Node's clock, not a page's, since the page in front may close mid-wait.
   const wait = ms => { state.waited = true; return new Promise(resolve => setTimeout(resolve, Math.max(0, ms))); };
   const time = () => (Date.now() - startedAt) / 1000;
-  /** Adds a camera target, refusing at the call what the camera could not frame, such as a locator. */
-  function focus(box, t = time()) {
+  /**
+   * Adds a camera target at `at` (now by default; a bare number is `at`), refusing at the call what the
+   * camera could not frame, such as a locator. The camera stays on it `for` seconds, or until `end()` is
+   * called on what it returns, the way it stays on a field while it is typed into, then holds as after
+   * any target.
+   */
+  function focus(box, opts) {
+    const { at: t = time(), for: seconds } = opts !== null && typeof opts === 'object' ? opts : opts === undefined ? {} : { at: opts };
+    const shown = value => typeof value === 'string' ? `'${value}'` : value;
     if (!isBox(box)) throw new Error(`d.focus needs a box { x, y, width, height } of finite numbers, but got ${notBox(box)}`);
-    if (!Number.isFinite(t)) throw new Error(`d.focus needs its time in seconds as a finite number, not ${typeof t === 'string' ? `'${t}'` : t}`);
-    focusTargets.push({ t, box: { x: box.x, y: box.y, width: box.width, height: box.height }, tab: front() });
+    if (!Number.isFinite(t)) throw new Error(`d.focus needs its time in seconds as a finite number, not ${shown(t)}`);
+    if (seconds !== undefined && !(typeof seconds === 'number' && seconds >= 0 && Number.isFinite(seconds))) throw new Error(`d.focus lasts a number of seconds of at least 0, not ${shown(seconds)}`);
+    const target = { t, ...(seconds !== undefined && { until: t + seconds }), box: { x: box.x, y: box.y, width: box.width, height: box.height }, tab: front() };
+    focusTargets.push(target);
+    return { end() { if (target.until === undefined) target.until = Math.max(t, time()); } };
   }
   /**
    * Runs `action`, a wait the viewer need not sit through, such as `() => reply.waitFor()`;

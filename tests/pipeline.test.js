@@ -287,6 +287,35 @@ test('an explicit focus replaces only the automatic targets inside its own span,
   expect(cameraTargets(timeline, focus, [], camera)).toEqual([{ ...focus[0], still: true }, { t: 8, box }]);
 });
 
+test('a focus lasts the seconds it is given, or until its end(), holding the camera on its box past the actions inside', async () => {
+  const notes = { focus: [], said: [], forwarded: [] };
+  const clock = clockOf({ startedAt: Date.now() - 2000 }, notes, () => 0);
+  // A bare number is still the time of the target, and a focus given no length ends at once.
+  clock.focus(small(200, 40), 0.5);
+  clock.focus(small(20, 110), { at: 1, for: 6 });
+  const player = clock.focus(small(180, 110));
+  await new Promise(resolve => setTimeout(resolve, 60));
+  player.end();
+  player.end();                                                        // a second end() changes nothing
+  const [plain, read, played] = notes.focus;
+  expect(plain).toEqual({ t: 0.5, box: small(200, 40), tab: 0 });
+  expect(read).toEqual({ t: 1, until: 7, box: small(20, 110), tab: 0 });
+  expect(played.until - played.t).toBeGreaterThanOrEqual(0.05);
+  expect(played.until - played.t).toBeLessThan(0.5);
+  expect(() => clock.focus(box, { for: -1 })).toThrow('d.focus lasts a number of seconds of at least 0, not -1');
+  expect(() => clock.focus(box, { for: '6' })).toThrow("d.focus lasts a number of seconds of at least 0, not '6'");
+  // A click inside the 6 s does not take the camera away from the box.
+  const timeline = { events: [{ type: 'click', t: 4, x: 290, y: 20, box: small(280, 10) }] };
+  const targets = cameraTargets(timeline, [read], [], camera);
+  expect(targets).toEqual([{ ...read, still: true }]);
+  const track = cameraTrack({ targets, viewport, camera, duration: 12, fps: 60 });
+  // The box stays in view; the click's, at the far right, never comes into it.
+  const view = t => track[Math.round(t * 60)];
+  for (const t of [2, 4, 6.5]) expect([view(t).x <= 20, view(t).x + view(t).w >= 40, view(t).x + view(t).w < 280]).toEqual([true, true, true]);
+  expect(zoomAt(track, 6.5)).toBeGreaterThan(1.5);
+  expect(zoomAt(track, 11)).toBeCloseTo(1, 2);
+});
+
 test('the Cursor fades out over 0.3 s where it is hidden, back in before it shows, and out as the Final ends wide', () => {
   // A fast-forward doubles the pace from 5 s of Source on: Source 6 is Final 5.5.
   const outputAt = t => t < 5 ? t : 5 + (t - 5) / 2;

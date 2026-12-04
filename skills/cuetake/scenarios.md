@@ -60,7 +60,7 @@ Only `name` and `url` are required in config; a Scenario of a desktop App names 
 | `type(locator, text, { msPerChar=70, replace, focus })` | Click a field, then type with uneven per-character delays averaging `msPerChar`, longer after a word. It types after what the field holds; `replace: true` first selects it with Select All, so the new text types over it and the field never shows empty, as when searching again in the same box. With `''`, it empties the field, and on a target that is not a text field it fails the Take. |
 | `drag({x,y}, {x,y}, { duration, focus })` | Move to the start, press, move more slowly than an empty-handed move, then release. |
 | `scroll(locator, { block='start', inline='nearest', duration })` | Scroll until the target shows where `block` (vertically) and `inline` (sideways) put it in what scrolls it, named as `scrollIntoView` names them: `'start'`, `'center'`, `'end'` or `'nearest'`; `start` and `end` leave a tenth of the view at the edge. It turns the wheel a little each frame, the page first, then each container inside it, diagonally where one scrolls both ways, and moves the cursor onto a container first when a wheel where it rests would scroll something else. Returns the target's box on the page. See Scrolling below. |
-| `focus({x,y,width,height}, seconds?)` | Add a camera target in CSS pixels (Desktop points for an App); defaults to the current time. It takes a box, not a locator: `d.focus(await locator.boundingBox())`. See [directing.md](directing.md), Camera. |
+| `focus({x,y,width,height}, { at, for })` | Add a camera target in CSS pixels (Desktop points for an App) at `at` seconds, the current time by default; a bare number is `at`. The camera stays on it `for` seconds, or, without `for`, until `end()` is called on what it returns; with neither, it holds as after any action. It takes a box, not a locator: `d.focus(await locator.boundingBox())`. See [directing.md](directing.md), Camera. |
 | `say(id, text?)` | Start a Narration Line. With `--narration` it waits until the Line's audio ends; without, `text` is required and it does not wait. Its `word(text)` waits until the voice reaches that text of the Line. See [narration.md](narration.md). |
 | `fastForward(wait, { rate=4, badge })` | Run `wait`, a function that waits on the page, such as `() => reply.waitFor()`, and return its result; the Final plays that span `rate` times faster. It shows the fast-forward badge only when it lasts 3 s or more in the Final; `badge: true` shows it anyway, `badge: false` never. |
 | `mask(locator, { effect='blur', ... })` | Mask every element the locator matches, in any Tab, from now until the returned `end()` is called or the Take ends. `effect` is `'blur'`, `'cover'` or `'spotlight'`. See Masks below. |
@@ -93,9 +93,11 @@ Capture records the Sound of every Tab into its Source, unprocessed and on the S
 
 ```js
 await d.click(d.page.getByRole('button', { name: 'Play' }));
+const lesson = d.focus(await d.page.locator('video').boundingBox());   // the camera stays on what plays
 d.unmute();
 await d.page.getByText('Lesson complete').waitFor();
 d.mute();
+lesson.end();
 ```
 
 One span is open at a time: `unmute()` while Sound is heard, or `mute()` while it is not, fails the Take. A span mixes the Sound of every open Tab, the one behind a popup included, or of every App of the Take. Sound the page starts in answer to the Scenario's clicks, key presses and evaluates is recorded; a page that plays on load, before any of them, keeps the autoplay rules a real visitor's browser applies, and may stay silent.
