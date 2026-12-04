@@ -85,12 +85,14 @@ A beat that starts by loading a page, such as `goto`, a click on a link or on th
 
 ```js
 await intro;                                                       // the last Line ends before the page changes
-await d.click(d.page.getByRole('link', { name: 'Courses' }));
+await d.click(d.page.getByRole('link', { name: 'Courses' }), { focus: false });   // no zoom on the link
 const list = d.page.getByRole('list', { name: 'Courses' });
 await d.fastForward(() => list.waitFor());                         // a short load shows no badge
 d.focus(await list.boundingBox());
 const courses = d.say('courses');
 ```
+
+With a Narration the camera follows the voice, not only the input the automatic camera follows: frame what each Line names, keep it on what the page plays, and have the picture in place before the voice talks about it.
 
 Inside a Line, move the picture on the words the voice names, with `line.word(text)` ([narration.md](narration.md)) rather than timed waits, which drift from the voice: a Line listing three steps moves the camera as each step is named.
 

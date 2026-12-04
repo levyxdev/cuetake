@@ -1249,7 +1249,8 @@ test('a Scenario names the Look it records with, a file beside it or a saved nam
     // --look wins over the Scenario's, and a file it names is found from where record runs.
     expect((await scenarioLook({ look: './brand.json' }, scenario, 'vertical')).name).toBe('vertical');
     expect(await scenarioLook({}, scenario)).toBeNull();
-    await expect(scenarioLook({ look: 'nowhere' }, scenario)).rejects.toThrow(/^No Look named 'nowhere'/);
+    await expect(scenarioLook({ look: 'nowhere' }, scenario)).rejects.toThrow(/^The Scenario's look 'nowhere' cannot be used: No Look named 'nowhere'/);
+    await expect(scenarioLook({ look: './nope.json' }, scenario)).rejects.toThrow(`The Scenario's look './nope.json' cannot be used: there is no file ${join(dir, 'nope.json')}. Name a saved Look or a .json file beside the Scenario`);
     await expect(scenarioLook({ look: 3 }, scenario)).rejects.toThrow("The Scenario's look names a saved Look or a .json file, not 3");
     expect(scenarioSchema.safeParse({ name: 'demo', url: 'https://example.com', look: 3 }).success).toBe(false);
   } finally { await fs.rm(dir, { recursive: true, force: true }); }

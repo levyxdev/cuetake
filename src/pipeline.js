@@ -331,7 +331,10 @@ export async function scenarioLook(config, scenarioPath, given) {
   if (given) return loadLook(given);
   if (config?.look === undefined) return null;
   if (typeof config.look !== 'string' || !config.look) throw new Error(`The Scenario's look names a saved Look or a .json file, not ${JSON.stringify(config.look)}`);
-  return loadLook(config.look, dirname(resolve(scenarioPath)));
+  return loadLook(config.look, dirname(resolve(scenarioPath))).catch(error => {
+    const reason = error.code === 'ENOENT' ? `there is no file ${error.path}` : error.message;
+    throw new Error(`The Scenario's look '${config.look}' cannot be used: ${reason}. Name a saved Look or a .json file beside the Scenario`);
+  });
 }
 
 /** New take directories are exclusive: reruns never overwrite a previous take. */

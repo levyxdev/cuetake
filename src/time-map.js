@@ -87,7 +87,7 @@ export function badgeAt(map, t, minSeconds = BADGE_MIN_SECONDS) {
   const index = map.spans.findIndex(span => t >= span.start && t < span.end);
   const span = map.spans[index];
   if (!span || span.badge === false || (span.badge !== true && span.end - span.start < minSeconds)) return null;
-  const { start, end, rate } = map.spans[index];
+  const { start, end, rate } = span;
   return { index, rate, opacity: Math.max(0, Math.min(1, (t - start) / BADGE_IN, (end - t) / BADGE_OUT)) };
 }
 
