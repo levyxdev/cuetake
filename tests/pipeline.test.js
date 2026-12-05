@@ -1036,11 +1036,9 @@ function drawnBoxes(draw, what) {
   return boxes;
 }
 
-test.each(feedLooks)('under the $name Look the Title is larger than the Subtitles, which sit 40 below the window, and keycaps centered below them, all above $clear', async ({ name, width, height, top, clear }) => {
+test.each(feedLooks)('under the $name Look the Subtitles sit 40 below the window, and keycaps centered below them, all above $clear', async ({ name, width, height, top, clear }) => {
   const { look } = await loadLook(name);
   const { edit } = forRender(withDefaults(look), tmpdir()), frame = { width: 1080, height: height * 1080 / width };
-  // The Subtitles' outline makes them read larger than their size, so the Title is well above it.
-  expect(edit.title.fontSize).toBeGreaterThanOrEqual(edit.subtitles.fontSize + 12);
   // A page with the browser chrome, and a tall portrait App window the window shrinks to fit.
   const page = windowBox(layout(edit, look.viewport, 44)), tall = windowBox(layout(edit, { width: 230, height: 900 }));
   expect(page.x).toBeCloseTo(32.4, 6); expect(page.y).toBeCloseTo(top, 6);
@@ -1225,7 +1223,7 @@ test('a Scenario\'s Title reaches the Edit kept apart from the Look\'s Title sty
   expect(editOf({ ...page, title: words }, null).title).toEqual({ html: words });
   expect(editOf({ ...page, title: words }, { title: { css: 'title', fontSize: 60 } }).title).toEqual({ css: 'title', fontSize: 60, html: words });
   expect(editOf({ ...page, title: words }, { title: false }).title).toEqual({ html: words });
-  expect(editOf({ ...page, title: words }, (await loadLook('vertical')).look).title).toEqual({ css: 'title', fontSize: 64, top: 285, html: words });
+  expect(editOf({ ...page, title: words }, (await loadLook('vertical')).look).title).toEqual({ css: 'title', top: 285, html: words });
   // A Look's Title is styling only: words written into one never reach a Take.
   expect(editOf(page, { title: { css: 'brand.css', html: 'Other words' } }).title).toEqual({ css: 'brand.css' });
 });
