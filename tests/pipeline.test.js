@@ -40,6 +40,10 @@ test('validates capture settings but passes styling through untouched', () => {
   expect(scenarioSchema.safeParse({ ...base, capture: { fps: 45 } }).success).toBe(false);
   expect(scenarioSchema.safeParse({ ...base, viewport: { width: 1441, height: 900 } }).success).toBe(false);
   expect(scenarioSchema.parse(base).capture.fps).toBe(60);
+  expect(scenarioSchema.parse(base).capture.resolutionScale).toBe(2);
+  expect(scenarioSchema.parse({ ...base, capture: { resolutionScale: 4 } }).capture.resolutionScale).toBe(4);
+  expect(scenarioSchema.safeParse({ ...base, capture: { resolutionScale: 5 } }).success).toBe(false);
+  expect(scenarioSchema.safeParse({ ...base, capture: { resolutionScale: 2.5 } }).success).toBe(false);
   expect(scenarioSchema.parse(base).director).toEqual({ speed: 1, seed: 1 });
   expect(scenarioSchema.safeParse({ ...base, director: { speed: 0 } }).success).toBe(false);
   expect(scenarioSchema.safeParse({ ...base, director: { pace: 2 } }).success).toBe(false);
@@ -149,6 +153,8 @@ test('warns when the page got too few animation frames during Capture, not when 
   const [behind] = captureWarnings({ duration: 5.2, pageFrames: [55, 9, 11, 6, 40, 2] }, 2);
   expect(behind).toContain('for 3 of 5 s (lowest 6)');
   expect(behind).toContain('resolutionScale: 1');
+  const [atThree] = captureWarnings({ duration: 5.2, pageFrames: [55, 9, 11, 6, 40, 2] }, 3);
+  expect(atThree).toContain('resolutionScale: 2');
   const [atOne] = captureWarnings({ duration: 3, pageFrames: [9, 8, 7] }, 1);
   expect(atOne).toContain('already used resolutionScale 1');
   expect(atOne).toContain('GPU');
@@ -241,13 +247,15 @@ test('lowers the resolution scale only when Chromium has no GPU and nothing chos
   expect(captureScale(2, software)).toEqual({ resolutionScale: 2, lowered: false });
   expect(captureScale(undefined, { ...software, accelerated: true })).toEqual({ resolutionScale: 2, lowered: false });
   expect(captureScale(undefined, { ...software, accelerated: null })).toEqual({ resolutionScale: 2, lowered: false });
+  expect(captureScale(4, { ...software, accelerated: true })).toEqual({ resolutionScale: 4, lowered: false });
   expect(captureScale(1, undefined)).toEqual({ resolutionScale: 1, lowered: false });
 });
 
 const viewport = { width: 320, height: 240 };
 const box = { x: 1, y: 2, width: 3, height: 4 };
 const small = (x, y) => ({ x, y, width: 20, height: 20 });
-const camera = { ...DEFAULT_STYLE.camera, padding: 0 };
+// The camera tests work out their crops at zoom 2, whatever the default maxZoom.
+const camera = { ...DEFAULT_STYLE.camera, padding: 0, maxZoom: 2 };
 const zoomAt = (track, t, fps = 60) => viewport.width / track[Math.round(t * fps)].w;
 const centerAt = (track, t, fps = 60) => { const c = track[Math.round(t * fps)]; return { x: c.x + c.w / 2, y: c.y + c.h / 2 }; };
 
@@ -263,7 +271,7 @@ test('the camera follows observed clicks, typing and drags, except during focus:
   expect(cameraTargets(timeline, [], [{ start: 1.5, end: 4.5 }]).map(target => target.t)).toEqual([1]);
   const edit = createEdit(scenarioSchema.parse({ name: 'demo', url: 'https://example.com' }), timeline, []);
   expect(edit.schemaVersion).toBe(3);
-  expect(edit.camera).toMatchObject({ maxZoom: 2, follow: true, targets: expect.any(Array) });
+  expect(edit.camera).toMatchObject({ maxZoom: 3, follow: true, targets: expect.any(Array) });
 });
 
 test('the camera frames a popup as it opens and follows input in its Tab; Tabs switch with a cut by default', () => {
@@ -994,15 +1002,16 @@ test.each(feedLooks)('under the $name Look the window sits $top down the frame, 
   expect(tall.x + tall.w / 2).toBeCloseTo(width / 2, 6);
 });
 
-test('under the vertical Look the camera zooms up to 3 inside the window\'s box; under the default styling to 2 across the Final', async () => {
+test('under the vertical Looks the camera zooms up to 5 inside the window\'s box; under the default styling to 3 across the Final', async () => {
+  for (const name of ['vertical', 'vertical-3x4']) expect(withDefaults((await loadLook(name)).look).camera.maxZoom).toBe(5);
   const { look } = await loadLook('vertical');
   const vertical = withDefaults(look), button = { x: 600, y: 300, width: 80, height: 32 };
   const stage = layout(vertical, look.viewport, 44);
   expect(stage.zoomBox).toEqual(stage.window);
-  expect(fitZoom(button, look.viewport, vertical.camera)).toBe(3);
+  expect(fitZoom(button, look.viewport, vertical.camera)).toBe(5);
   const plain = withDefaults({});
   expect(layout(plain, pageViewport, 44).zoomBox).toEqual({ x: 0, y: 0, w: 3840, h: 2160 });
-  expect(fitZoom(button, pageViewport, plain.camera)).toBe(2);
+  expect(fitZoom(button, pageViewport, plain.camera)).toBe(3);
 });
 
 test('a cue moves to the top when a target the camera frames while it shows lands under it, and not at the top', () => {

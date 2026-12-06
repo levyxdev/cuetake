@@ -365,7 +365,7 @@ function createCompositor(stage, brand) {
     dispose() { gl.getExtension('WEBGL_lose_context')?.loseContext(); },
     /** A texture for a Source `width` × `height`, which `upload` fills with each frame. */
     pageTexture(width, height) {
-      // Mipmaps keep zoomed-out text from aliasing when the 2× Source is minified.
+      // Mipmaps keep zoomed-out text from aliasing when a Source drawn at a larger scale is minified.
       const t = texture();
       gl.texStorage2D(gl.TEXTURE_2D, Math.floor(Math.log2(Math.max(width, height))) + 1, gl.RGBA8, width, height);
       return t;

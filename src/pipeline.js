@@ -27,6 +27,11 @@ import pkg from '../package.json' with { type: 'json' };
 
 const SCHEMA_VERSION = 5;
 /**
+ * The resolution scale Capture draws a page at unless the Scenario chooses one. A larger one keeps zoomed
+ * text sharper, but on an Apple M4 a page that moves all over kept only about 35 frames a second at 3.
+ */
+const CAPTURE_SCALE = 2;
+/**
  * Scenario config: capture settings, validated, plus styling that seeds each Take's Edit, which is not
  * (ADR 0005). A Scenario opens a start page (`url`) or starts Apps (`app`: one App, a `.app` path or
  * bundle id with its arguments, or a list of them sharing one Desktop), never both (ADR 0009). A page
@@ -40,7 +45,7 @@ export const scenarioSchema = z.object({
   url: z.string().url().refine(s => /^https?:/.test(s), 'Capture requires HTTP(S)').optional(),
   app: z.union([appSchema, z.array(appSchema).min(1)]).optional(),
   viewport: z.object({ width: evenSize, height: evenSize }).optional(),
-  capture: z.object({ fps: z.union([z.literal(30), z.literal(60)]).default(60), resolutionScale: z.union([z.literal(1), z.literal(2)]).default(2) }).default({}),
+  capture: z.object({ fps: z.union([z.literal(30), z.literal(60)]).default(60), resolutionScale: z.number().int().min(1).max(4).default(CAPTURE_SCALE) }).default({}),
   director: z.object({ speed: z.number().positive().default(1), seed: z.number().int().default(1) }).strict().default({}),
   look: z.string().min(1).optional(),
 }).passthrough().refine(config => !config.url !== !config.app, { message: 'A Scenario names exactly one of url or app', path: ['url'] })
@@ -113,12 +118,12 @@ function voicedLines(edit, narration, dir) {
 }
 
 /**
- * The resolution scale Capture uses: the one the Scenario or Look chose, else 2, or 1 when doctor found
- * Chromium drawing without a GPU, where scale 2 starves a busy page of frames.
+ * The resolution scale Capture uses: the one the Scenario chose, else CAPTURE_SCALE, or 1 when doctor found
+ * Chromium drawing without a GPU, where a larger scale starves a busy page of frames.
  */
 export function captureScale(chosen, gpu) {
   if (chosen !== undefined) return { resolutionScale: chosen, lowered: false };
-  return gpu?.accelerated === false ? { resolutionScale: 1, lowered: true } : { resolutionScale: 2, lowered: false };
+  return gpu?.accelerated === false ? { resolutionScale: 1, lowered: true } : { resolutionScale: CAPTURE_SCALE, lowered: false };
 }
 
 /** Seconds the page's clock may differ from the Director's when both time one key press. */
@@ -389,7 +394,7 @@ export async function recordScenario(scenarioPath, outputDir, options = {}) {
   const verification = await verifyTake(dir);
   return { directory: dir, final: join(dir, 'final.mp4'), verification,
     ...(look && { look: { name: look.name, from: options.look ? '--look' : "the Scenario's look" } }),
-    ...(lowered && { capture: { resolutionScale, note: `Chromium draws without a GPU here (${gpu.renderer}), so Capture used resolutionScale 1; set capture.resolutionScale to 2 in the Scenario to override` } }),
+    ...(lowered && { capture: { resolutionScale, note: `Chromium draws without a GPU here (${gpu.renderer}), so Capture used resolutionScale 1; set capture.resolutionScale to ${CAPTURE_SCALE} in the Scenario to override` } }),
     ...(config.app && { capture: { resolutionScale: config.capture.resolutionScale, note: 'The Desktop records at the scale of the display it sits on' } }),
     ...(config.app && appReport(captured) && { app: appReport(captured) }),
     ...(unplaced.length && { unplaced: { lines: unplaced, note: 'These Lines were never said and have no start; add d.say or a start in edit.json' } }),
@@ -563,7 +568,7 @@ const SLOW_PAGE_FRAMES = 20;
  * Warns when the browser fell behind during Capture: the page got fewer than SLOW_PAGE_FRAMES animation
  * frames in at least two whole seconds. The Source's own frames cannot tell, since a still page sends few.
  * A second that a navigation or reload touches is left out, since no document draws while one loads.
- * At resolution scale 1 the Take cannot be helped by lowering it again. `tab`, the Timeline's Tab,
+ * Lowering the resolution scale a step helps, except at 1. `tab`, the Timeline's Tab,
  * is named in a Take with several Tabs.
  */
 export function captureWarnings(capture, scale, tab = null) {
@@ -572,7 +577,7 @@ export function captureWarnings(capture, scale, tab = null) {
   const slow = whole.filter(n => n < SLOW_PAGE_FRAMES);
   if (slow.length < 2) return [];
   const fix = scale > 1
-    ? 'Record again with capture: { resolutionScale: 1 } in the Scenario, or close other work'
+    ? `Record again with capture: { resolutionScale: ${scale - 1} } in the Scenario, or close other work`
     : 'Capture already used resolutionScale 1: close other work, use a smaller viewport, or record on a machine with a GPU';
   const lead = tab ? `In Tab ${tab.id}, opened at ${tab.opened.toFixed(2)} s, the browser` : 'The browser';
   return [`${lead} fell behind during Capture: the page got fewer than ${SLOW_PAGE_FRAMES} frames per second for ${slow.length} of ${whole.length} s (lowest ${Math.min(...slow)}), so the page in the Final jumps while the Cursor moves smoothly. ${fix}.`];
