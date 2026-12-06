@@ -57,6 +57,8 @@ narrate import copies a Narration and its audio into a recorded Take, replacing 
 preview writes preview.png in the take: the current Edit beside each Look, at --at seconds of the
   Final or at the end with the camera wide. It never changes edit.json or final.mp4.
 render reuses source.webm, timeline.json and edit.json, replacing final.mp4 only on success.
+verify checks final.mp4 and prints the verification report, as record and render do. Its deadTime lists each span
+  of the Final where nothing happens, in Final and Source seconds, to suggest as a fast-forward; none is applied.
 frame saves one Final frame as a PNG for inspection.
 login opens a separate browser; close its window after logging in to save the profile.
 A Look is a take's reusable styling, with the files it draws with. Looks are saved in the Home, or the

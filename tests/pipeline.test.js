@@ -25,6 +25,7 @@ import { timeMap, fastForwardProblems, retimed, linesInFinal, badgeAt } from '..
 import { windowMaps, tabTrack, inWindow, carried, seenBy } from '../src/tabs.js';
 import { maskTrack, maskProblems, maskWarnings, mergedPast } from '../src/masks.js';
 import { soundProblems, heardInFinal, audioPowers, soundWarnings } from '../src/sound.js';
+import { deadTime } from '../src/dead-time.js';
 import { windowsAt, drawnWindows, desktopWarnings, titleBarSpot, desktopFor } from '../src/desktop.js';
 import { createAppDirector } from '../src/app-director.js';
 import { clockOf } from '../src/director.js';
@@ -804,6 +805,61 @@ test('the first Edit fast-forwards the waits the Scenario marked, and a Look kee
   expect(withDefaults({}).fastForward).toEqual([]);
   expect(lookFromEdit(edit)).not.toHaveProperty('fastForward');
   expect(applyLook(edit, lookFromEdit(withDefaults({}))).fastForward).toEqual(edit.fastForward);
+});
+
+// A Take of one Tab, `duration` Source seconds long, with the pointer resting at (100, 100) unless it says otherwise.
+const stillTake = (more = {}) => ({ viewport, duration: 12, tabs: [{ id: 0, opener: null, opened: 0, closed: null, viewport, start: 0 }], pointer: [[0, 100, 100, 0]], events: [], ...more });
+// Its Dead time as [start, end] in Final seconds; `lines` are placed in the Final, with their durations.
+const deadIn = (timeline, edit = {}, lines = []) => {
+  const full = withDefaults(edit);
+  return deadTime(timeline, full, timeMap(full.fastForward, timeline.duration), lines).map(({ final }) => [final.start, final.end]);
+};
+
+test('Dead time is each span of at least 0.8 s of the Final where no Line is said and no Sound is heard', () => {
+  const lines = [{ id: 'one', start: 1, duration: 2 }, { id: 'two', start: 3.5, duration: 1 }];
+  // The 0.5 s between the Lines is too short to count.
+  expect(deadIn(stillTake(), { sound: { heard: [{ start: 6, end: 6.5 }] } }, lines)).toEqual([[0, 1], [4.5, 6], [6.5, 12]]);
+  expect(deadIn(stillTake(), { sound: { heard: [{ start: 8 }] } })).toEqual([[0, 8]]);
+});
+
+test('Dead time needs the Cursor still: not moving, pressing, typing, or showing a Shortcut', () => {
+  const timeline = stillTake({
+    pointer: [[0, 100, 100, 0], [2, 100, 100, 0], [2.5, 150, 100, 0], [3, 200, 100, 0], [4, 200, 100, 0]],
+    events: [{ type: 'click', t: 5, end: 5.1, x: 200, y: 100, tab: 0 }, { type: 'type', t: 7, end: 8, tab: 0 }],
+  });
+  // Meta+K shows its keycaps for 1.5 s; Enter, pressed alone, shows none but is still a Shortcut.
+  const shortcuts = [{ t: 9, keys: ['Enter'] }, { t: 10, keys: ['Meta', 'K'] }];
+  expect(deadIn(timeline, { shortcuts })).toEqual([[0, 2], [3, 5], [5.1, 7], [8, 9], [9, 10]]);
+});
+
+test('Dead time needs the camera still: heading in and back out is not, the hold between is', () => {
+  // The camera heads in from 3.4, holds the click until 5.5, then heads back wide.
+  const timeline = stillTake({ events: [{ type: 'click', t: 4, end: 4.1, x: 250, y: 110, tab: 0 }] });
+  const spans = deadIn(timeline, { camera: { targets: [{ t: 4, box: small(240, 100), tab: 0 }] } });
+  expect(spans).toHaveLength(3);
+  expect(spans[0]).toEqual([0, expect.closeTo(3.4, 1)]);
+  expect(spans[1][0]).toBeGreaterThan(4.1);
+  expect(spans[1][1]).toBeCloseTo(5.5, 1);
+  expect(spans[2][0]).toBeGreaterThan(6);
+  expect(spans[2][1]).toBe(12);
+});
+
+test('Dead time leaves out what the Scenario pointed at: a d.focus shot while the camera frames it, and a spotlight', () => {
+  const timeline = stillTake({ duration: 16 });
+  const spans = deadIn(timeline, {
+    camera: { targets: [{ t: 2, until: 6, box: small(240, 100), still: true, tab: 0 }] },
+    masks: [{ effect: 'spotlight', box: small(20, 20), tab: 0, start: 10, end: 12 }, { effect: 'blur', box: small(20, 60), tab: 0, start: 13 }],
+  });
+  expect(spans).toEqual([[0, 1.4], [expect.closeTo(7.1, 0), 10], [12, 16]]);
+});
+
+test('Dead time is never inside a fast-forward, and names each span in Final and Source seconds, to the hundredth', () => {
+  const edit = withDefaults({ fastForward: [{ start: 2, end: 6, rate: 4 }] }), map = timeMap(edit.fastForward, 12);
+  // The fast-forward plays 2 to 6 s of the Source from 2 to 3.225 s of the Final.
+  expect(deadTime(stillTake(), edit, map, [{ id: 'one', start: 5.784, duration: 4 }])).toEqual([
+    { final: { start: 0, end: 2 }, source: { start: 0, end: 2 } },
+    { final: { start: expect.closeTo(3.225, 2), end: 5.78 }, source: { start: 6, end: 8.55 } },
+  ]);
 });
 
 test('the cursor interpolates the pointer path and is hidden before the first sample', () => {
