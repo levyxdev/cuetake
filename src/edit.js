@@ -27,8 +27,9 @@ export const DEFAULT_STYLE = {
   // The window is centered inside the padding, or at its top with `align: 'top'`.
   frame: { padding: 0.03, radius: 12, chrome: { draw: 'browser' }, background: [{ shader: 'fluted' }], effects: [{ shader: 'shadow' }] },
   // See camera.js. Each target is framed with `padding` CSS px around it, zooming at most `maxZoom`;
-  // fits below `minZoom` stay wide. The camera arrives `lead` before an action, holds `hold` after the
-  // last one in a segment, settles in about `response`, and returns wide `endWide` before the end.
+  // fits below `minZoom` stay wide. The camera arrives `lead` before an action or a focus; after the
+  // last click, typing or drag within `chainGap` of each other it holds `hold`, while a focus holds no
+  // longer than it lasts. It settles in about `response`, and returns wide `endWide` before the end.
   // With `inWindow` the camera zooms inside the window's box at zoom 1 instead of across the Final (stage.js).
   camera: { maxZoom: 3, minZoom: 1.2, padding: 48, lead: 0.6, hold: 1.5, chainGap: 2, response: 0.6, follow: true, endWide: 1.5, inWindow: false },
   // Shortcuts show as keycaps over the Final, outside the camera, for `duration` seconds after each
@@ -93,19 +94,17 @@ const FOCUS_AFTER_CLICK = 1;
  * Camera targets: observed clicks, typing and drags, and each element an App focused, each in the CSS
  * pixels of its Tab, and each popup window's whole page as it first comes in front, except those
  * inside a `wide` window ({ start, end } seconds) from an action with `focus: false`, and focus a click
- * gave to what holds its target. Like a manual zoom in Screen Studio, an explicit focus
- * target replaces only the automatic targets inside its own span (from `lead` before it to `hold` after),
- * and is `still`: the camera holds on its box without following the cursor (camera.js).
+ * gave to what holds its target. Each target the Scenario focused (`d.focus`) is `still`, with its
+ * `until` when it has an end: Render replaces the automatic targets inside it and keeps the camera
+ * on its box without following the cursor (camera.js), so retiming it here needs no new recording.
  */
-export function cameraTargets(timeline, focus, wide = [], camera = {}) {
-  const { lead, hold } = { ...DEFAULT_STYLE.camera, ...camera };
-  const spans = focus.map(f => ({ start: f.t - lead, end: (f.until ?? f.t) + hold }));
+export function cameraTargets(timeline, focus, wide = []) {
   const inside = (t, windows) => windows.some(w => t >= w.start && t <= w.end);
   const tabs = new Map((timeline.tabs ?? []).map(tab => [tab.id, tab])), framed = new Set();
   // Focus a click gave to what holds its target, such as the text area around a link, adds only a larger box.
   const holds = (outer, inner) => outer.x <= inner.x && outer.y <= inner.y && outer.x + outer.width >= inner.x + inner.width && outer.y + outer.height >= inner.y + inner.height;
   const byClick = focused => timeline.events.some(event => event.type === 'click' && event.box && event.tab === focused.tab && event.t <= focused.t && focused.t - event.t <= FOCUS_AFTER_CLICK && holds(focused.box, event.box));
-  const automatic = timeline.events.filter(event => !inside(event.t, wide) && !inside(event.t, spans)).flatMap(event => {
+  const automatic = timeline.events.filter(event => !inside(event.t, wide)).flatMap(event => {
     const tab = event.tab === undefined ? {} : { tab: event.tab };
     if (event.type === 'focused' && byClick(event)) return [];
     if ((event.type === 'click' || event.type === 'focused') && event.box) return [{ t: event.t, box: event.box, ...tab }];
@@ -165,7 +164,7 @@ export function createEdit(config, timeline, focus, wide = []) {
     // The browser chrome shows the host the page is on, unless the config names something else. A Take
     // of Apps shows the App's own windows, without chrome, unless the config names one (ADR 0009).
     frame: config.app ? { chrome: false, ...config.frame } : { ...config.frame, ...addressBar(config, timeline) },
-    camera: { ...config.camera, targets: cameraTargets(timeline, focus, wide, config.camera), scrolls: timeline.events.filter(event => event.type === 'scroll').map(({ t, end }) => ({ start: t, end })) }, tabs: config.tabs,
+    camera: { ...config.camera, targets: cameraTargets(timeline, focus, wide), scrolls: timeline.events.filter(event => event.type === 'scroll').map(({ t, end }) => ({ start: t, end })) }, tabs: config.tabs,
     shortcuts: timeline.events.filter(event => event.type === 'shortcut').map(({ t, keys }) => ({ t, keys })),
     fastForward: timeline.events.filter(event => event.type === 'fastForward').map(({ t, end, rate, badge }) => ({ start: t, end, rate, ...(badge !== undefined && { badge }) })),
     cursorHidden: spansOf(timeline, 'cursorHidden'),

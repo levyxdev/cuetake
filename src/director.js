@@ -212,9 +212,9 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE }, notes, fro
   const time = () => (Date.now() - startedAt) / 1000;
   /**
    * Adds a camera target at `at` (now by default; a bare number is `at`), refusing at the call what the
-   * camera could not frame, such as a locator. The camera stays on it `for` seconds, or until `end()` is
-   * called on what it returns, the way it stays on a field while it is typed into, then holds as after
-   * any target.
+   * camera could not frame, such as a locator. The camera is on it by then and stays `for` seconds, or
+   * until `end()` is called on what it returns, then leaves at once; with neither, it stays until
+   * something else takes the camera (camera.js).
    */
   function focus(box, opts) {
     const { at: t = time(), for: seconds } = opts !== null && typeof opts === 'object' ? opts : opts === undefined ? {} : { at: opts };

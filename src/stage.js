@@ -75,8 +75,8 @@ export function cameraView(crop, stage, viewport) {
  * Whether a cue's Subtitles move to the top of the Final: at the bottom, where they cover `area`
  * ([x, y, w, h] output pixels), they would cover a target while the cue shows that they would not cover
  * as far from the top, and there they would cover none they do not cover at the bottom. A target counts
- * while the camera frames it, from `lead` before its action to `hold` after it ends; its box is in window
- * CSS pixels (zero-sized for a point) and its times in Final seconds. `cropAt(t)` is the camera's
+ * while the camera frames it, from `start` to `end`; its box is in window CSS pixels (zero-sized for a
+ * point) and its times in Final seconds. `cropAt(t)` is the camera's
  * viewport crop at Final time `t`. A cue placed outside the window at zoom 1, such as below it, covers
  * no target, so it stays put whatever the camera shows under it.
  */
@@ -88,7 +88,7 @@ export function cueOnTop(cue, targets, area, camera) {
 }
 
 /** Whether `area` covers, on screen, the target while the camera frames it during the cue (cueOnTop). */
-function covers(cue, target, area, { stage, viewport, cropAt, fps, lead, hold }) {
+function covers(cue, target, area, { stage, viewport, cropAt, fps }) {
   const [ax, ay, aw, ah] = area;
   const covered = (box, t) => {
     const view = cameraView(cropAt(t), stage, viewport);
@@ -96,7 +96,7 @@ function covers(cue, target, area, { stage, viewport, cropAt, fps, lead, hold })
     const [x0, y0] = screen(box.x, box.y), [x1, y1] = screen(box.x + box.width, box.y + box.height);
     return x0 <= ax + aw && x1 >= ax && y0 <= ay + ah && y1 >= ay;
   };
-  const start = Math.max(cue.start, target.t - lead), end = Math.min(cue.end, (target.until ?? target.t) + hold);
+  const start = Math.max(cue.start, target.start), end = Math.min(cue.end, target.end);
   if (start > end) return false;
   const steps = Math.ceil((end - start) * fps);
   return Array.from({ length: steps + 1 }, (_, i) => Math.min(end, start + i / fps)).some(t => covered(target.box, t));
