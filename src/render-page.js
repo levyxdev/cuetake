@@ -21,13 +21,12 @@
  * keep their pace in Final time.
  */
 import * as MB from '/mediabunny.js';
-import { cameraTrack, zoomSegments } from '/camera.js';
-import { cursorHiddenAt, cursorHiddenSpans, cursorTrack, drawnShape, pointerAt, presses, sparksAt } from '/cursor.js';
+import { finalCamera } from '/final-camera.js';
+import { cursorHiddenAt, cursorHiddenSpans, cursorTrack, drawnShape, presses, sparksAt } from '/cursor.js';
 import { layout, windowBox, pageBox, unitOf, outputSize, cameraView, onScreen as screenAt, cueOnTop, previewSheet, brandColor } from '/stage.js';
 import { burnsIn, cuesFor, lineProblems } from '/narration.js';
 import { keycapTrack } from '/shortcuts.js';
 import { badgeAt, linesInFinal, retimed, timeMap } from '/time-map.js';
-import { inWindow, tabTrack, windowMaps } from '/tabs.js';
 import { cropAt, exposure, moments, shutterOf } from '/shutter.js';
 import { mergedPast, maskProblems, maskTrack } from '/masks.js';
 import { drawnWindows, windowsAt } from '/desktop.js';
@@ -849,15 +848,13 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
   upload(tabs[0].id, firstFrame);
   await compositor.drawBackground(frame.background ?? [], pages.get(tabs[0].id));
   await compositor.loadEffects(frame.effects ?? []);
-  const maps = windowMaps(tabs, viewport, edit.tabs.placement), placed = inWindow({ pointer, events }, camera.targets, maps);
-  const targets = retimed(placed.targets, map, ['t', 'until']), scrolls = retimed(camera.scrolls ?? [], map, ['start', 'end']);
-  const shownTabs = tabTrack({ tabs, events, viewport }, edit.tabs, map), byId = new Map(tabs.map(tab => [tab.id, tab]));
+  const lens = finalCamera({ viewport, tabs, pointer, events }, edit, map), { maps, placed, shownTabs } = lens, byId = new Map(tabs.map(tab => [tab.id, tab]));
   // What a cue must leave in view (cueOnTop): each shot while the camera frames it, and the point each
   // click lands on from `lead` before it to `hold` after it, since a click's box is what holds its target
   // and can be larger than the view.
   const clickPoints = retimed(placed.events.filter(event => event.type === 'click').map(event => ({ t: event.t, until: event.end, box: { x: event.x, y: event.y, width: 0, height: 0 } })), map, ['t', 'until']);
   const inView = [
-    ...zoomSegments(targets, viewport, camera, map.duration, shownTabs.cuts, scrolls).flatMap(segment => segment.shots),
+    ...lens.segments.flatMap(segment => segment.shots),
     ...clickPoints.map(({ t, until, box }) => ({ box, start: t - camera.lead, end: (until ?? t) + camera.hold })),
   ];
   const framing = { stage, viewport, fps: edit.output.fps };
@@ -961,13 +958,9 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
     shown: t => shownTabs.at(t),
     /** Fills a Tab's page with a frame of its Source. */
     upload,
-    /**
-     * The camera's crop for every frame of the Final: its targets move to the window's CSS pixels and to
-     * Final time, it follows the pointer at each moment's Source time, and it cuts to wide where the
-     * window shows another tab.
-     */
+    /** The camera's crop for every frame of the Final (final-camera.js). */
     crops() {
-      return cameraTrack({ targets, viewport, camera, duration: map.duration, fps: edit.output.fps, pointerAt: t => pointerAt(placed.pointer, map.sourceAt(t)), cuts: shownTabs.cuts, scrolls });
+      return lens.crops(edit.output.fps);
     },
     /**
      * Draws Final time `t` with the camera showing `camera(time)`, a viewport rectangle in CSS pixels at

@@ -23,6 +23,7 @@ import { burnsIn, cuesFor, isCjk, lineProblems, phraseProblem, toSrt, toVtt, wit
 import { linesInFinal, timeMap } from './time-map.js';
 import { maskWarnings } from './masks.js';
 import { heardInFinal, soundProblems, soundWarnings } from './sound.js';
+import { deadTime } from './dead-time.js';
 import pkg from '../package.json' with { type: 'json' };
 
 const SCHEMA_VERSION = 5;
@@ -634,6 +635,8 @@ export async function verifyTake(directory) {
       ...soundWarnings({ volume: edit.sound.volume, heard, lines: spokenInFinal, powers })],
     sources: capture.tabs.map(stats => ({ tab: stats.tab, settings: stats.settings, ...summarizeFrames(stats.frames, stats.duration), ...(stats.pageFrames && { pageFramesPerSecond: stats.pageFrames }) })), fullDecode: 'passed',
     ...(spoken && { narration: { lines: spoken.lines.map(({ id, start }) => ({ id, start, duration: lines.find(line => line.id === id).duration })), subtitles: SUBTITLE_FILES.map(([name]) => name), burned: burnsIn(edit.subtitles) } }),
+    // Spans to suggest to the user as Fast-forwards, never applied here.
+    deadTime: deadTime(timeline, edit, map, spokenInFinal),
   };
   await writeJson(join(dir, 'verification.json'), verification);
   await writeJson(join(dir, 'project.json'), { ...project, status: 'verified' });
