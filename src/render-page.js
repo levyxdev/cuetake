@@ -830,13 +830,13 @@ async function encoderConfig(width, height, fps, quality) {
  * Take's time map. Each Tab's input is moved into the window's CSS pixels by where its popup sits.
  */
 async function createScene(edit, viewport, { pointer, shapes, events, tabs, elements = [], windows = null }, sizes, firstFrame, cues, map) {
-  const { camera, cursor, clickEffect, keycaps, shortcuts, frame, subtitles, fastForwardBadge } = edit;
+  const { cursor, clickEffect, keycaps, shortcuts, frame, subtitles, fastForwardBadge } = edit, { lead, hold, endWide, maxZoom } = edit.camera;
   // A mask Render cannot draw would show what it hides, so it stops the Render.
   const maskIssues = maskProblems(edit.masks, elements, tabs.map(tab => tab.id));
   if (maskIssues.length) throw new Error(`The masks cannot be drawn: ${maskIssues.join('; ')}`);
   const masks = maskTrack(edit.masks, elements, map);
   // Where the Scenario hid the Cursor, and from when the camera heads back wide, in Final time.
-  const cursorHidden = cursorHiddenSpans(edit.cursorHidden, t => map.outputAt(t), { duration: map.duration, endWide: camera.endWide });
+  const cursorHidden = cursorHiddenSpans(edit.cursorHidden, t => map.outputAt(t), { duration: map.duration, endWide });
   const chrome = frame.chrome ? await loadChrome(frame.chrome, viewport.width) : null;
   const stage = layout(edit, viewport, chrome?.height ?? 0);
   const compositor = createCompositor(stage, brandOf(firstFrame));
@@ -848,19 +848,19 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
   upload(tabs[0].id, firstFrame);
   await compositor.drawBackground(frame.background ?? [], pages.get(tabs[0].id));
   await compositor.loadEffects(frame.effects ?? []);
-  const lens = finalCamera({ viewport, tabs, pointer, events }, edit, map), { maps, placed, shownTabs } = lens, byId = new Map(tabs.map(tab => [tab.id, tab]));
-  // What a cue must leave in view (cueOnTop): each shot while the camera frames it, and the point each
+  const camera = finalCamera({ viewport, tabs, pointer, events }, edit, map), { maps, placed, shownTabs } = camera, byId = new Map(tabs.map(tab => [tab.id, tab]));
+  // What a cue must leave in view (cueOnTop): each target while the camera frames it, and the point each
   // click lands on from `lead` before it to `hold` after it, since a click's box is what holds its target
   // and can be larger than the view.
   const clickPoints = retimed(placed.events.filter(event => event.type === 'click').map(event => ({ t: event.t, until: event.end, box: { x: event.x, y: event.y, width: 0, height: 0 } })), map, ['t', 'until']);
   const inView = [
-    ...lens.segments.flatMap(segment => segment.shots),
-    ...clickPoints.map(({ t, until, box }) => ({ box, start: t - camera.lead, end: (until ?? t) + camera.hold })),
+    ...camera.segments.flatMap(segment => segment.targets),
+    ...clickPoints.map(({ t, until, box }) => ({ box, start: t - lead, end: (until ?? t) + hold })),
   ];
   const framing = { stage, viewport, fps: edit.output.fps };
   // Window CSS pixels → stage pixels; sprites are rasterized for the closest zoom and mipmapped below it.
   const at = (x, y) => [stage.page.x + x * stage.scale, stage.page.y + y * stage.scale];
-  const sharpest = stage.scale * camera.maxZoom * 2;
+  const sharpest = stage.scale * maxZoom * 2;
   // A sprite past the GPU's texture limit draws black, so a large one is rasterized only as sharp as fits.
   const fitting = (w, h) => Math.min(sharpest, compositor.maxTextureSize / Math.max(w, h, 1));
   // Each Tab's address bar shows its text from `frame.urls` at each Source time; the first Tab starts on
@@ -960,10 +960,10 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
     upload,
     /** The camera's crop for every frame of the Final (final-camera.js). */
     crops() {
-      return lens.crops(edit.output.fps);
+      return camera.crops(edit.output.fps);
     },
     /**
-     * Draws Final time `t` with the camera showing `camera(time)`, a viewport rectangle in CSS pixels at
+     * Draws Final time `t` with the camera showing `cropAt(time)`, a viewport rectangle in CSS pixels at
      * any Final time; returns the index of the cue it shows, or -1, and whether it moved to the top
      * (`top`), the keycap show, or null, the fast-forward badge, or null, the indexes of the masks it drew, and how many moments the camera
      * and the Cursor averaged (`averaged`).
@@ -973,8 +973,8 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
      * per two 1080p pixels it moves on screen. The Background stays still, and the page shows one Source
      * frame, so motion inside the page is not blurred.
      */
-    draw(t, camera) {
-      const viewAt = time => cameraView(camera(time), stage, viewport), view = viewAt(t), source = map.sourceAt(t);
+    draw(t, cropAt) {
+      const viewAt = time => cameraView(cropAt(time), stage, viewport), view = viewAt(t), source = map.sourceAt(t);
       const span = compositor.blurs ? exposure(t, edit.output.fps, edit.output.shutter, shownTabs.cuts.map(cut => cut.start)) : null, startView = span && viewAt(span.start);
       const views = moments(t, span, span ? cameraMoved(startView, view) : 0, spacing).map(time => time === t ? view : viewAt(time));
       // The window's effects are drawn once, under the tab it shows first. Each window carries the masks on its Tab.
@@ -994,7 +994,7 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
         subtitleTexture = compositor.sprite(canvas, subtitleTexture, false);
         // A cue that would cover what must stay in view while it shows moves up, as far from the top as it was from the bottom;
         // one outside the window stays put.
-        top = Boolean(area) && cueOnTop(cues[cue], inView, area, { ...framing, cropAt: camera });
+        top = Boolean(area) && cueOnTop(cues[cue], inView, area, { ...framing, cropAt });
         raise = top ? stage.height - 2 * area[1] - area[3] : 0;
       }
       shown = cue;

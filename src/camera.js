@@ -9,7 +9,7 @@
  * the whole Timeline is known in advance, the camera starts moving `lead` seconds before each
  * action and every Final ends on the wide shot.
  *
- * Everything here is in CSS pixels of the captured viewport and seconds since capture start.
+ * Everything here is in CSS pixels of the captured viewport and seconds of the Final.
  */
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
@@ -28,24 +28,28 @@ export function cropAround(x, y, zoom, viewport) {
 }
 
 /**
- * Zoom segments, each holding the camera on one or more shots. A target the Scenario focused (`still`)
- * is a segment of its own, at its own zoom: the camera heads to its box `lead` before its `t`, so it is
- * there when the Scenario asked, and leaves at once at its `until`, or, with none, when something else
- * takes the camera. It replaces the automatic targets (clicks, typing, drags) from `lead` before it to
- * its end, or, open, to its `t`, unless a cut or a scroll ends it first. Automatic targets want the
- * camera from `lead` before them until `hold` after them (or after their typing ends), and share one
- * segment with those whose windows touch or sit within `chainGap`, at the closest zoom that fits them
- * all, so the camera never zooms within one.
+ * Zoom segments, each holding the camera on one or more targets: `{ start, end, zoom, targets }`, with
+ * `still` on a segment that holds a shot. Every time, given and returned, is in seconds of the Final.
  *
- * A focused target takes the camera from what came before it, though not before the moment an earlier
- * focused target was called; an automatic one takes it once a focused target ends, or from the moment
- * an open one was called. A segment taken ends where the next starts, so the camera moves straight
- * there, and each shot's `start` and `end` say when the camera frames it. A target that would barely
- * zoom (below `minZoom`) stays wide: a focused one still takes the camera, holding it at zoom 1, and an
- * automatic one takes nothing. Segments stop `endWide` before the Final ends. None spans one of the
- * `cuts` or the `scrolls` ({ start, end } each): the camera cuts to wide at a cut's start, and is back
- * wide `response` before a scroll starts, and it stays wide until either ends, so the page never moves
- * or changes under a zoom. A shot ends there, and the targets on either side never share a segment.
+ * A shot (`still`), a target the Scenario focused with `d.focus`, is a segment of its own, at its own
+ * zoom: the camera heads to its box `lead` before its `t`, so it is there when the Scenario asked, and
+ * leaves at once at its `until`, or, with none, when something else takes the camera. It replaces the
+ * automatic targets (clicks, typing, drags) from `lead` before it to its end, or, open, to its `t`,
+ * unless a cut or a scroll ends it first. A shot takes the camera from what came before it, though not
+ * before the moment an earlier shot was called; one that would barely zoom (below `minZoom`) holds the
+ * camera at zoom 1.
+ *
+ * An automatic target wants the camera from `lead` before it until `hold` after it (or after its typing
+ * ends), and shares one segment with those whose windows touch or sit within `chainGap`, at the closest
+ * zoom that fits them all, so the camera never zooms within one. It takes the camera once a shot before
+ * it ends, or from the moment an open one was called; one that would barely zoom stays wide.
+ *
+ * A segment taken ends where the next starts, so the camera moves straight there, and each target's
+ * `start` and `end` say when the camera frames it. Segments stop `endWide` before the Final ends. None
+ * spans one of the `cuts` or the `scrolls` ({ start, end } each): the camera cuts to wide at a cut's
+ * start, and is back wide `response` before a scroll starts, and it stays wide until either ends, so the
+ * page never moves or changes under a zoom. A shot ends there, and the targets on either side never
+ * share a segment.
  */
 export function zoomSegments(targets, viewport, camera, duration, cuts = [], scrolls = []) {
   const { lead, hold, chainGap, minZoom, endWide, response = 0 } = camera;
@@ -57,28 +61,41 @@ export function zoomSegments(targets, viewport, camera, duration, cuts = [], scr
   const nextBreak = t => Math.min(Infinity, ...breaks.filter(b => b.start > t).map(b => b.start));
   // Targets between the same breaks may share a segment, or a shot and the targets it replaces.
   const period = t => started(t).length;
-  const focused = targets.filter(target => target.still);
-  const replaced = target => !target.still && focused.some(shot => target.t >= shot.t - lead && target.t <= (shot.until ?? shot.t) && period(target.t) === period(shot.t));
+  const shots = targets.filter(target => target.still);
+  const replaced = target => shots.some(shot => target.t >= shot.t - lead && target.t <= (shot.until ?? shot.t) && period(target.t) === period(shot.t));
+  // What each kind of target asks of the camera: its zoom from the fit (null to stay wide), when it may
+  // take the camera from a shot's segment before it (`after`), and when it leaves.
+  const kinds = {
+    shot: {
+      zoom: fit => fit < minZoom ? 1 : fit,
+      after: segment => segment.targets[0].t,
+      leaves: target => target.until ?? Infinity,
+    },
+    automatic: {
+      zoom: fit => fit < minZoom ? null : fit,
+      after: segment => Math.min(segment.targets[0].until ?? segment.targets[0].t, segment.end),
+      leaves: target => Math.max(target.t, target.until ?? target.t) + hold,
+    },
+  };
   const segments = [];
-  for (const target of targets.filter(target => !replaced(target)).toSorted((a, b) => a.t - b.t)) {
-    const fit = target.zoom ?? fitZoom(target.box, viewport, camera);
-    if ((fit < minZoom && !target.still) || target.t - lead >= last) continue;
-    const zoom = fit < minZoom ? 1 : fit;
-    const previous = segments.at(-1), held = previous?.still && previous.shots[0];
-    const kept = !held ? -Infinity : target.still ? held.t : Math.min(held.until ?? held.t, previous.end);
-    const start = Math.max(0, target.t - lead, wideUntil(target.t), kept);
-    const leaves = target.still ? target.until ?? Infinity : Math.max(target.t, target.until ?? target.t) + hold;
-    const end = Math.min(last, nextBreak(target.t), leaves);
+  for (const target of targets.filter(target => target.still || !replaced(target)).toSorted((a, b) => a.t - b.t)) {
+    const kind = target.still ? kinds.shot : kinds.automatic;
+    const zoom = kind.zoom(target.zoom ?? fitZoom(target.box, viewport, camera));
+    if (zoom === null || target.t - lead >= last) continue;
+    const previous = segments.at(-1);
+    const start = Math.max(0, target.t - lead, wideUntil(target.t), previous?.still ? kind.after(previous) : -Infinity);
+    const end = Math.min(last, nextBreak(target.t), kind.leaves(target));
     if (end <= start) continue;
-    const shot = { t: target.t, box: target.box, zoom, start, end, ...(target.until !== undefined && { until: target.until }), ...(target.still && { still: true }) };
-    if (previous && !previous.still && !target.still && start - previous.end <= chainGap && period(previous.shots[0].t) === period(target.t)) {
-      previous.shots.push(shot);
+    const framed = { t: target.t, box: target.box, zoom, start, end, ...(target.until !== undefined && { until: target.until }), ...(target.still && { still: true }) };
+    // Automatic targets chain; a shot never chains with anything.
+    if (!target.still && previous && !previous.still && start - previous.end <= chainGap && period(previous.targets[0].t) === period(target.t)) {
+      previous.targets.push(framed);
       previous.end = Math.max(previous.end, end);
       previous.zoom = Math.min(previous.zoom, zoom);
       continue;
     }
-    if (previous) for (const taken of [previous, ...previous.shots]) taken.end = Math.min(taken.end, start);
-    segments.push({ start, end, zoom, shots: [shot], ...(target.still && { still: true }) });
+    if (previous) for (const taken of [previous, ...previous.targets]) taken.end = Math.min(taken.end, start);
+    segments.push({ start, end, zoom, targets: [framed], ...(target.still && { still: true }) });
   }
   return segments;
 }
@@ -91,8 +108,8 @@ const reach = (center, low, high, half) => clamp(center, high - half, low + half
  * order. It centers on a segment's first target, then moves only as far as each later target, with
  * `padding`, or the cursor needs to stay in view, so actions in one area play out under a still
  * camera. It follows the cursor only once the cursor has reached the latest target's box, with
- * `padding`, so the camera never lurches toward where the cursor rested before; while a `still`
- * target is the latest, as one the Scenario focused, it never follows, so the view stays on that box
+ * `padding`, so the camera never lurches toward where the cursor rested before; while a shot (`still`)
+ * is the latest target, it never follows, so the view stays on that box
  * wherever the cursor rests. `pointerAt(t)` may be null.
  */
 export function intents(segments, viewport, camera, pointerAt) {
@@ -100,18 +117,18 @@ export function intents(segments, viewport, camera, pointerAt) {
   return t => {
     const segment = segments.find(s => t >= s.start && t < s.end);
     if (!segment) { framing = null; return { x: viewport.width / 2, y: viewport.height / 2, zoom: 1 }; }
-    // Reach each shot `lead` before its action, so the camera arrives as the action happens.
-    const shot = segment.shots.findLast(s => s.t - camera.lead <= t) ?? segment.shots[0];
-    const { zoom } = segment, { box } = shot, pad = camera.padding;
+    // Reach each target `lead` before its action, so the camera arrives as the action happens.
+    const target = segment.targets.findLast(s => s.t - camera.lead <= t) ?? segment.targets[0];
+    const { zoom } = segment, { box } = target, pad = camera.padding;
     const half = { x: viewport.width / (2 * zoom), y: viewport.height / (2 * zoom) };
-    if (framing?.segment !== segment) framing = { segment, shot, x: box.x + box.width / 2, y: box.y + box.height / 2, reached: false };
-    else if (framing.shot !== shot) {
-      Object.assign(framing, { shot, reached: false });
+    if (framing?.segment !== segment) framing = { segment, target, x: box.x + box.width / 2, y: box.y + box.height / 2, reached: false };
+    else if (framing.target !== target) {
+      Object.assign(framing, { target, reached: false });
       framing.x = reach(framing.x, box.x - pad, box.x + box.width + pad, half.x);
       framing.y = reach(framing.y, box.y - pad, box.y + box.height + pad, half.y);
     }
-    const pointer = camera.follow && !shot.still ? pointerAt?.(t) : null;
-    // The cursor is followed once it reaches the shot's box, not while it is still on its way from where it rested.
+    const pointer = camera.follow && !target.still ? pointerAt?.(t) : null;
+    // The cursor is followed once it reaches the target's box, not while it is still on its way from where it rested.
     framing.reached ||= !!pointer && pointer.x >= box.x - pad && pointer.x <= box.x + box.width + pad && pointer.y >= box.y - pad && pointer.y <= box.y + box.height + pad;
     if (pointer && framing.reached) {
       framing.x = clamp(framing.x, pointer.x - half.x * SAFE_AREA, pointer.x + half.x * SAFE_AREA);

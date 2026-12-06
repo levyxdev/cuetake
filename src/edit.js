@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { isPopup } from './tabs.js';
+import { isPopup, pageChanges } from './tabs.js';
 import { SETTLE } from './cursor.js';
 
 /**
@@ -10,7 +10,7 @@ import { SETTLE } from './cursor.js';
  * Drawn things are items: `{ shader }`, `{ draw }` or `{ image }` naming a file (relative to the Take)
  * or a built-in (a name without an extension, see styles.js), plus optional `files` and parameters.
  */
-export const EDIT_VERSION = 3;
+export const EDIT_VERSION = 4;
 export const evenSize = z.number().int().min(240).max(7680).refine(n => n % 2 === 0, 'Must be an even pixel count');
 
 /** Times are seconds except clickEffect.duration, which is milliseconds; geometry is CSS pixels. */
@@ -144,7 +144,7 @@ export function addressBar(config, timeline) {
     current.set(tab, host);
   };
   const opened = (timeline.tabs ?? []).slice(1).map(tab => ({ t: tab.opened, url: tab.url, tab: tab.id }));
-  const committed = (timeline.events ?? []).filter(event => event.type === 'navigate' && event.commit !== undefined).map(event => ({ t: event.commit, url: event.url, tab: event.tab ?? 0 }));
+  const committed = pageChanges(timeline.events ?? []).map(({ commit, url, tab }) => ({ t: commit, url, tab }));
   for (const { t, url, tab } of [...opened, ...committed].sort((a, b) => a.t - b.t)) change(t, url, tab);
   return { url: shown(first), urls };
 }

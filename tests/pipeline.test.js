@@ -277,7 +277,7 @@ test('the camera follows observed clicks, typing and drags, except during focus:
   ]);
   expect(cameraTargets(timeline, [], [{ start: 1.5, end: 4.5 }]).map(target => target.t)).toEqual([1]);
   const edit = createEdit(scenarioSchema.parse({ name: 'demo', url: 'https://example.com' }), timeline, []);
-  expect(edit.schemaVersion).toBe(3);
+  expect(edit.schemaVersion).toBe(4);
   expect(edit.camera).toMatchObject({ maxZoom: 3, follow: true, targets: expect.any(Array) });
 });
 
@@ -441,7 +441,7 @@ test('a shot is taken by the next shot, a scroll, a cut or the end of the Final,
 
 test('each shot names the span the camera frames it, up to where the next one takes the camera', () => {
   const targets = [{ t: 1, box: small(0, 100) }, { t: 2.5, box: small(40, 100) }, { t: 3.5, box: small(200, 100), still: true }];
-  const shots = zoomSegments(targets, viewport, camera, 12).flatMap(segment => segment.shots);
+  const shots = zoomSegments(targets, viewport, camera, 12).flatMap(segment => segment.targets);
   expect(shots.map(shot => [shot.t, shot.start, shot.end])).toEqual([[1, 0.4, 2.5], [2.5, 1.9, 2.9], [3.5, 2.9, 10.5]]);
 });
 
@@ -820,6 +820,10 @@ test('Dead time is each span of at least 0.8 s of the Final where no Line is sai
   // The 0.5 s between the Lines is too short to count.
   expect(deadIn(stillTake(), { sound: { heard: [{ start: 6, end: 6.5 }] } }, lines)).toEqual([[0, 1], [4.5, 6], [6.5, 12]]);
   expect(deadIn(stillTake(), { sound: { heard: [{ start: 8 }] } })).toEqual([[0, 8]]);
+});
+
+test('Dead time includes the opening and the ending of the Final, for the user to decide on like any span', () => {
+  expect(deadIn(stillTake(), {}, [{ id: 'one', start: 4, duration: 2 }])).toEqual([[0, 4], [6, 12]]);
 });
 
 test('Dead time needs the Cursor still: not moving, pressing, typing, or showing a Shortcut', () => {
@@ -1554,8 +1558,8 @@ test('look rm of a Look saved only in the other Home names that Home and the fla
 test('a Look saved from a Take of a page keeps the viewport it was captured at; one from a Take of Apps names none', async () => {
   const project = await tmp('cuetake-project-'), user = await tmp('cuetake-user-'), page = await tmp('cuetake-take-'), apps = await tmp('cuetake-take-');
   const writeTake = async (dir, config) => {
-    await fs.writeFile(join(dir, 'project.json'), JSON.stringify({ schemaVersion: 5, config }));
-    await fs.writeFile(join(dir, 'timeline.json'), JSON.stringify({ schemaVersion: 5, viewport: { width: 1280, height: 960 }, scale: 2, duration: 3, events: [] }));
+    await fs.writeFile(join(dir, 'project.json'), JSON.stringify({ schemaVersion: 6, config }));
+    await fs.writeFile(join(dir, 'timeline.json'), JSON.stringify({ schemaVersion: 6, viewport: { width: 1280, height: 960 }, scale: 2, duration: 3, events: [] }));
     await fs.writeFile(join(dir, 'edit.json'), JSON.stringify(takeEdit()));
   };
   try {
@@ -1573,8 +1577,8 @@ test('a Look saved from a Take of a page keeps the viewport it was captured at; 
 test('look save and look apply carry the Title\'s styling and leave its words with each Take', async () => {
   const project = await tmp('cuetake-project-'), user = await tmp('cuetake-user-'), styled = await tmp('cuetake-take-'), other = await tmp('cuetake-take-');
   const writeTake = async (dir, title) => {
-    await fs.writeFile(join(dir, 'project.json'), JSON.stringify({ schemaVersion: 5, config: { name: 'demo', url: 'https://example.com' } }));
-    await fs.writeFile(join(dir, 'timeline.json'), JSON.stringify({ schemaVersion: 5, viewport: { width: 1280, height: 960 }, scale: 2, duration: 3, events: [] }));
+    await fs.writeFile(join(dir, 'project.json'), JSON.stringify({ schemaVersion: 6, config: { name: 'demo', url: 'https://example.com' } }));
+    await fs.writeFile(join(dir, 'timeline.json'), JSON.stringify({ schemaVersion: 6, viewport: { width: 1280, height: 960 }, scale: 2, duration: 3, events: [] }));
     await fs.writeFile(join(dir, 'edit.json'), JSON.stringify({ ...takeEdit(), title }));
   };
   try {
@@ -2528,7 +2532,7 @@ test('a Take of Apps draws the Cursor in the shape the helper saw, and the camer
   expect(createEdit(app, timeline, []).camera.targets).toEqual([{ t: 2, box: findField, tab: 0 }]);
   const chosen = { t: 2.2, box: { x: 0, y: 0, width: 400, height: 300 }, tab: 0 };
   const { camera } = createEdit(app, timeline, [chosen]);
-  expect(zoomSegments(camera.targets, { width: 1440, height: 900 }, camera, 10).map(segment => segment.shots.map(shot => shot.box))).toEqual([[chosen.box]]);
+  expect(zoomSegments(camera.targets, { width: 1440, height: 900 }, camera, 10).map(segment => segment.targets.map(shot => shot.box))).toEqual([[chosen.box]]);
   // A click that focuses what holds it, such as the text area around a link, already framed the camera there; the
   // larger focused box would only pull it back out. Focus that a press or another element brings stays a target.
   const link = { x: 40, y: 120, width: 60, height: 16 }, body = { x: 0, y: 100, width: 1200, height: 654 };

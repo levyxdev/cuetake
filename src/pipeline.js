@@ -24,9 +24,10 @@ import { linesInFinal, timeMap } from './time-map.js';
 import { maskWarnings } from './masks.js';
 import { heardInFinal, soundProblems, soundWarnings } from './sound.js';
 import { deadTime } from './dead-time.js';
+import { loadsDocument } from './tabs.js';
 import pkg from '../package.json' with { type: 'json' };
 
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 /**
  * The resolution scale Capture draws a page at unless the Scenario chooses one. A larger one keeps zoomed
  * text sharper, but on an Apple M4 a page that moves all over kept only about 35 frames a second at 3.
@@ -573,7 +574,7 @@ const SLOW_PAGE_FRAMES = 20;
  * is named in a Take with several Tabs.
  */
 export function captureWarnings(capture, scale, tab = null) {
-  const loading = second => (capture.navigations ?? []).some(load => !load.sameDocument && load.t < second + 1 && load.end >= second);
+  const loading = second => (capture.navigations ?? []).some(load => loadsDocument(load) && load.t < second + 1 && load.end >= second);
   const whole = (capture.pageFrames ?? []).slice(0, Math.floor(capture.duration)).filter((_, second) => !loading(second));
   const slow = whole.filter(n => n < SLOW_PAGE_FRAMES);
   if (slow.length < 2) return [];

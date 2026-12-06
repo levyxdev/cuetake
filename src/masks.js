@@ -108,7 +108,8 @@ export function elementBoxesAt(boxes, s, slack = { before: 0, after: 0 }) {
 /**
  * The masks through the Final: `at(t)` lists those showing at Final time `t`, each with its index in
  * `masks`, its Tab, its effect and parameters, its `opacity` and its `rects`, padded, in its Tab's CSS
- * pixels. `map` is the Take's time map (time-map.js).
+ * pixels; `spans` gives each mask's `effect` and the Final span it lasts, `start` to `end`. `map` is the
+ * Take's time map (time-map.js).
  */
 export function maskTrack(masks = [], elements = [], map) {
   const byId = new Map(elements.map(element => [element.id, element]));
@@ -119,6 +120,7 @@ export function maskTrack(masks = [], elements = [], map) {
     return { index, tab: element ? element.tab : tab, effect, params, from: map.outputAt(start), until: end === Infinity ? map.duration : map.outputAt(end), rects };
   });
   return {
+    spans: placed.map(({ effect, from, until }) => ({ effect, start: from, end: until })),
     at(t) {
       const s = map.sourceAt(t);
       // A spotlight eases in after its start and out before its end, in Final time; a blur or cover is whole at once.

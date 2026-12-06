@@ -22,6 +22,10 @@ _Avoid_: script, flow file, recipe
 What a Scenario's `run` is handed to act on the page or App like a person: it moves the cursor, clicks, types, drags and scrolls at a human pace, and marks camera targets and Lines.
 _Avoid_: driver, bot, automation
 
+**Shot**:
+A span the Scenario points the camera at with `d.focus`: the camera is on its box from the moment it is called until the shot ends or something else takes the camera. The clicks, typing and drags the camera follows on its own are targets, not Shots, and the wide shot, the camera at zoom 1, is not one either.
+_Avoid_: focus target, manual zoom
+
 **App**:
 An installed desktop application that a Scenario starts instead of opening a start page.
 _Avoid_: client, program, binary

@@ -79,16 +79,21 @@ export function watchNavigations(page) {
     if (last?.end === null) last.end = Date.now();
     state.navigations.push({ ms: Date.now(), url: request.url(), end: null });
   };
-  // A navigation that fails or turns into a download never loads a document.
+  // A navigation that fails or turns into a download ends there, unless the error page commits (onCommit).
   const onEnd = () => { const last = state.navigations.at(-1); if (last?.end === null) last.end = Date.now(); };
   // The page takes its new address when the new document commits, after any redirect. A same-document
   // navigation (pushState, a fragment) also reports here, but finds no navigation waiting for one; the
-  // page reports it instead (reportSameDocumentNavigations).
+  // page reports it instead (reportSameDocumentNavigations). A failed navigation that shows Chromium's
+  // error page commits it after the failure ended the navigation: the error page replaces the page under
+  // the address that failed, so the navigation goes on until it has loaded, like any page load.
   const onCommit = frame => {
     const last = state.navigations.at(-1);
-    if (frame !== page.mainFrame() || last?.end !== null || last.commit) return;
+    if (frame !== page.mainFrame() || !last || last.commit) return;
+    const errorPage = frame.url().startsWith('chrome-error:');
+    if (last.end !== null && !errorPage) return;
     last.commit = Date.now();
-    last.url = frame.url();
+    if (errorPage) last.end = null;
+    else last.url = frame.url();
   };
   const onFailed = request => { if (request.isNavigationRequest() && request.frame() === page.mainFrame()) onEnd(); };
   page.on('request', onRequest);
@@ -237,7 +242,7 @@ function stopListening(page) {
  * noted before the capture started, such as a popup's first, has negative times. A same-document one is
  * marked `sameDocument`, and commits and ends where it starts.
  */
-export function captureSeconds({ paints, navigations, sameDocument = [], startedAtMs }, stoppedAtMs) {
+export function captureSeconds({ paints, navigations, sameDocument, startedAtMs }, stoppedAtMs) {
   const pageFrames = [];
   for (const ms of paints) {
     if (ms < startedAtMs || ms >= stoppedAtMs) continue;

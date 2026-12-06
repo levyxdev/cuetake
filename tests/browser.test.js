@@ -459,6 +459,36 @@ test('Capture notes the same-document navigations that change the page, but not 
   } finally { await cleanup(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 60_000);
 
+test('Capture notes a failed navigation that shows an error page as a page load, and a download as none', async () => {
+  const server = createServer((request, response) => {
+    if (request.url === '/report.pdf') { response.setHeader('content-disposition', 'attachment; filename="report.pdf"'); response.end('%PDF'); return; }
+    if (request.url === '/down') { request.socket.destroy(); return; }
+    response.setHeader('content-type', 'text/html');
+    response.end('<body style="margin:0">Home</body>');
+  });
+  await new Promise(done => server.listen(0, done));
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-failed-navigation-'));
+  try {
+    const { sessionId } = await startRecording(`http://127.0.0.1:${server.address().port}/`, { width: 640, height: 400, resolutionScale: 1, fps: 30, outputDir: dir, deferCapture: true });
+    const recorded = getRecordingPage(sessionId);
+    await beginCapture(sessionId);
+    await recorded.waitForTimeout(300);
+    await recorded.evaluate(() => { location.href = '/report.pdf'; });
+    await recorded.waitForTimeout(300);
+    await recorded.evaluate(() => { location.href = '/down'; });
+    await recorded.waitForTimeout(500);
+    const { tabs: [{ navigations }] } = await stopRecording(sessionId);
+    const [download, failed] = navigations.map(n => ({ ...n, path: new URL(n.url).pathname }));
+    // The download leaves the page as it was: it never takes an address.
+    expect(download).toMatchObject({ path: '/report.pdf' });
+    expect(download).not.toHaveProperty('commit');
+    // The failed load replaces the page with Chromium's error page, under the address it failed on.
+    expect(failed.path).toBe('/down');
+    expect(failed.commit).toBeGreaterThanOrEqual(failed.t);
+    expect(failed.end).toBeGreaterThanOrEqual(failed.commit);
+  } finally { await cleanup(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 60_000);
+
 test('the Tab\'s Source sits on the Timeline where its first frame was captured, so the page changes in it when the Timeline says', async () => {
   // The page turns white, then black, noting each moment on the clock the Timeline counts from.
   const server = await sites({ '/': '<body style="margin:0;background:#000"><script>window.flips = []; window.flip = color => requestAnimationFrame(now => { document.body.style.background = color; flips.push(performance.timeOrigin + now); });</script></body>' });

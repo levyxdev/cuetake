@@ -9,6 +9,18 @@
  * Tabs are the Timeline's `{ id, opener, opened, closed, viewport, start }`, times in Source seconds.
  */
 
+/**
+ * The navigations of the Tabs' pages that changed what a page shows, from the Timeline's `navigate`
+ * events (tab-capture.js): each that committed, a page load or reload, a failed one that shows the
+ * error page, or a same-document one (`sameDocument`), which commits and ends where it starts. A
+ * download commits nothing. Each keeps its times, `t` to `end` around its `commit`, and names its
+ * `tab`, the first Tab's when the event names none.
+ */
+export const pageChanges = events => events.filter(event => event.type === 'navigate' && event.commit !== undefined).map(event => ({ ...event, tab: event.tab ?? 0 }));
+
+/** Whether a navigation, of `pageChanges` or a Tab's capture stats, loads a document: any but a same-document one. */
+export const loadsDocument = navigation => !navigation.sameDocument;
+
 /** Whether a Tab is drawn as a popup window rather than as a tab of the window. */
 export const isPopup = (tab, viewport) => tab.viewport.width !== viewport.width || tab.viewport.height !== viewport.height;
 
@@ -44,8 +56,8 @@ export function windowMaps(tabs, viewport, placement = []) {
  * a popup is in front, the tab beneath it; the popups between them show over it. `cuts` are where the
  * camera cuts to wide, as Final spans { start, end } it stays wide through (camera.js): each time the
  * window starts showing another tab, for an instant, and each navigation of a page drawn as it starts
- * (the Timeline's `navigate` events that commit, a full load until it has loaded, a same-document one for
- * an instant), so a page changes only in the wide shot.
+ * (pageChanges: a page load until it has loaded, a same-document one for an instant), so a page changes
+ * only in the wide shot.
  *
  * Tabs switch in Source time (the Timeline's `front` events; the first Tab is in front until one) and
  * their transitions keep their pace in Final time: `style` is the Edit's `tabs`, whose `transition` is
@@ -92,8 +104,7 @@ export function tabTrack({ tabs, events = [], viewport }, style, map) {
     popups.sort((a, b) => depth(a.tab) - depth(b.tab) || a.from - b.from);
     return [...shown, ...popups.map(({ from, ...drawn }) => drawn)];
   };
-  const navigations = events.filter(event => event.type === 'navigate' && event.commit !== undefined)
-    .map(event => ({ start: map.outputAt(event.t), end: map.outputAt(event.end), tab: event.tab ?? 0 }))
+  const navigations = pageChanges(events).map(({ t, end, tab }) => ({ start: map.outputAt(t), end: map.outputAt(end), tab }))
     .filter(navigation => at(navigation.start).some(drawn => drawn.tab === navigation.tab));
   const cuts = [...switches.map(({ t }) => ({ start: t, end: t })), ...navigations.map(({ start, end }) => ({ start, end }))];
   return { cuts: cuts.toSorted((a, b) => a.start - b.start), at };

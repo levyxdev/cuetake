@@ -4,6 +4,7 @@
  * them. Read from the Timeline and the Edit only, never from pixels.
  */
 import { finalCamera } from './final-camera.js';
+import { maskTrack } from './masks.js';
 import { heardInFinal } from './sound.js';
 import { keycapTrack } from './shortcuts.js';
 import { retimed } from './time-map.js';
@@ -43,7 +44,6 @@ const cursorMoves = pointer => pointer.slice(1).flatMap(([t, x, y, tab], i) => {
  * is `final` and `source` `{ start, end }`, to the hundredth.
  */
 export function deadTime(timeline, edit, map, lines) {
-  const inFinal = spans => spans.map(({ start, end }) => ({ start: map.outputAt(start), end: map.outputAt(end) }));
   const pressed = timeline.events.filter(event => ['click', 'drag', 'type'].includes(event.type)).map(({ t, end }) => ({ start: t, end: end ?? t }));
   const shortcuts = retimed(edit.shortcuts, map), { fps } = edit.output;
   const camera = finalCamera(timeline, edit, map);
@@ -51,12 +51,12 @@ export function deadTime(timeline, edit, map, lines) {
   const busy = [
     ...lines.map(({ start, duration }) => ({ start, end: start + duration })),
     ...heardInFinal(edit.sound.heard, { map, duration: timeline.duration }),
-    ...inFinal([...cursorMoves(timeline.pointer), ...pressed]),
+    ...retimed([...cursorMoves(timeline.pointer), ...pressed], map, ['start', 'end']),
     ...shortcuts.map(({ t }) => ({ start: t, end: t })),
     ...keycapTrack(shortcuts, edit.keycaps).shows.map(({ t, end }) => ({ start: t, end })),
     ...cameraMoves(camera.crops(fps), fps, timeline.viewport),
-    ...camera.segments.flatMap(segment => segment.shots).filter(shot => shot.still),
-    ...edit.masks.filter(mask => mask.effect === 'spotlight').map(({ start = 0, end }) => ({ start: map.outputAt(start), end: end === undefined ? map.duration : map.outputAt(end) })),
+    ...camera.segments.flatMap(segment => segment.targets).filter(target => target.still),
+    ...maskTrack(edit.masks, timeline.elements, map).spans.filter(mask => mask.effect === 'spotlight'),
     ...map.spans,
   ];
   const spans = [];
