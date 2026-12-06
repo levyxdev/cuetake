@@ -41,8 +41,11 @@ export function windowMaps(tabs, viewport, placement = []) {
  * What the Final shows of the Tabs through the Take. `at(t)` lists, at Final time `t`, what to draw in
  * order, each as `{ tab, popup, opacity, scale }`: the tab the window shows (two while one fades into
  * the next), then each popup window over it, opener first. The window shows the Tab in front, or, while
- * a popup is in front, the tab beneath it; the popups between them show over it. `cuts` are the Final
- * times the window starts showing another tab, where the camera cuts to wide.
+ * a popup is in front, the tab beneath it; the popups between them show over it. `cuts` are where the
+ * camera cuts to wide, as Final spans { start, end } it stays wide through (camera.js): each time the
+ * window starts showing another tab, for an instant, and each navigation of a page drawn as it starts
+ * (the Timeline's `navigate` events that commit, a full load until it has loaded, a same-document one for
+ * an instant), so a page changes only in the wide shot.
  *
  * Tabs switch in Source time (the Timeline's `front` events; the first Tab is in front until one) and
  * their transitions keep their pace in Final time: `style` is the Edit's `tabs`, whose `transition` is
@@ -75,23 +78,25 @@ export function tabTrack({ tabs, events = [], viewport }, style, map) {
   const depth = id => stackOf(id).length;
   const fade = typeof style?.transition === 'object' ? style.transition.fade ?? 0 : 0;
   const animation = style?.popupAnimation || null, duration = animation?.duration ?? 0, smallest = animation?.scale ?? 1;
-  return {
-    cuts: switches.map(({ t }) => t),
-    at(t) {
-      const k = states.findLastIndex(state => state.t <= t), shown = [];
-      const switched = switches.findLast(({ t: at }) => at <= t);
-      if (fade > 0 && switched && t - switched.t < fade) {
-        shown.push({ tab: switched.before, popup: false, opacity: 1, scale: 1 }, { tab: states[k].stack[0], popup: false, opacity: (t - switched.t) / fade, scale: 1 });
-      } else shown.push({ tab: states[k].stack[0], popup: false, opacity: 1, scale: 1 });
-      const popups = [];
-      for (const [id, list] of spans) for (const { from, until } of list) {
-        const progress = duration > 0 ? Math.min(1, (t - from) / duration, (until + duration - t) / duration) : t < until ? 1 : 0;
-        if (t >= from && progress > 0) popups.push({ tab: id, popup: true, opacity: progress, scale: smallest + (1 - smallest) * progress, from });
-      }
-      popups.sort((a, b) => depth(a.tab) - depth(b.tab) || a.from - b.from);
-      return [...shown, ...popups.map(({ from, ...drawn }) => drawn)];
-    },
+  const at = t => {
+    const k = states.findLastIndex(state => state.t <= t), shown = [];
+    const switched = switches.findLast(({ t: at }) => at <= t);
+    if (fade > 0 && switched && t - switched.t < fade) {
+      shown.push({ tab: switched.before, popup: false, opacity: 1, scale: 1 }, { tab: states[k].stack[0], popup: false, opacity: (t - switched.t) / fade, scale: 1 });
+    } else shown.push({ tab: states[k].stack[0], popup: false, opacity: 1, scale: 1 });
+    const popups = [];
+    for (const [id, list] of spans) for (const { from, until } of list) {
+      const progress = duration > 0 ? Math.min(1, (t - from) / duration, (until + duration - t) / duration) : t < until ? 1 : 0;
+      if (t >= from && progress > 0) popups.push({ tab: id, popup: true, opacity: progress, scale: smallest + (1 - smallest) * progress, from });
+    }
+    popups.sort((a, b) => depth(a.tab) - depth(b.tab) || a.from - b.from);
+    return [...shown, ...popups.map(({ from, ...drawn }) => drawn)];
   };
+  const navigations = events.filter(event => event.type === 'navigate' && event.commit !== undefined)
+    .map(event => ({ start: map.outputAt(event.t), end: map.outputAt(event.end), tab: event.tab ?? 0 }))
+    .filter(navigation => at(navigation.start).some(drawn => drawn.tab === navigation.tab));
+  const cuts = [...switches.map(({ t }) => ({ start: t, end: t })), ...navigations.map(({ start, end }) => ({ start, end }))];
+  return { cuts: cuts.toSorted((a, b) => a.start - b.start), at };
 }
 
 /**

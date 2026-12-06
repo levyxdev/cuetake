@@ -8,7 +8,7 @@ export const captureArgs = [`--auto-select-tab-capture-source-by-title=${CAPTURE
 /** The recorder's page, answered by its own route so it is a secure context that loads nothing. */
 const RECORDER_URL = 'https://recorder.cuetake.invalid/';
 
-const captures = new WeakMap(), counting = new WeakSet();
+const captures = new WeakMap(), instrumented = new WeakSet();
 let nextKey = 0;
 
 /**
@@ -25,6 +25,21 @@ function countAnimationFrames() {
   requestAnimationFrame(animate);
   setInterval(flush, 250);
   addEventListener('pagehide', flush);
+}
+
+/**
+ * Reports each same-document navigation of the top document that changes what the page shows, with its
+ * time and new address: a pushState, as a router changing pages makes, a fragment jump, or a move back or
+ * forward within the document; not a replaceState, which only rewrites the address, as a search box
+ * syncing it while typing does.
+ */
+function reportSameDocumentNavigations() {
+  if (window !== window.top || window.__cuetakeSameDocument || !window.navigation) return;
+  window.__cuetakeSameDocument = true;
+  navigation.addEventListener('currententrychange', event => {
+    if (event.navigationType === 'replace') return;
+    try { window.__cuetakeNavigated?.(performance.timeOrigin + performance.now(), location.href)?.catch?.(() => {}); } catch {}
+  });
 }
 
 /**
@@ -50,10 +65,11 @@ export async function openRecorder(page) {
 /**
  * Notes each main-frame navigation of the page, from its request until the new document has loaded,
  * with when the page took its new address (`commit`), for startTabCapture. A Tab is watched from the
- * moment it opens, so a popup's first navigations are noted before its capture starts.
+ * moment it opens, so a popup's first navigations are noted before its capture starts. Same-document
+ * navigations are noted apart (`sameDocument`), from the moment its capture starts.
  */
 export function watchNavigations(page) {
-  const state = { paints: [], navigations: [] };
+  const state = { paints: [], navigations: [], sameDocument: [] };
   // A redirect, or a navigation started before the last one committed, continues it.
   const onRequest = request => {
     if (!request.isNavigationRequest() || request.frame() !== page.mainFrame()) return;
@@ -66,7 +82,8 @@ export function watchNavigations(page) {
   // A navigation that fails or turns into a download never loads a document.
   const onEnd = () => { const last = state.navigations.at(-1); if (last?.end === null) last.end = Date.now(); };
   // The page takes its new address when the new document commits, after any redirect. A same-document
-  // navigation (pushState, a fragment) also reports here, but finds no navigation waiting for one.
+  // navigation (pushState, a fragment) also reports here, but finds no navigation waiting for one; the
+  // page reports it instead (reportSameDocumentNavigations).
   const onCommit = frame => {
     const last = state.navigations.at(-1);
     if (frame !== page.mainFrame() || last?.end !== null || last.commit) return;
@@ -88,22 +105,26 @@ export function watchNavigations(page) {
  * Captures the page's tab at its device-pixel resolution from `recorder` (openRecorder), so the Source
  * keeps recording across full navigations and reloads of the page, whether the tab is in front or not,
  * until it closes. One recorder records several tabs, one stream each. Unlike Playwright recordVideo,
- * this does not use the 25 fps / 1 Mbps VP8 encoder. Its navigations are noted (watchNavigations).
+ * this does not use the 25 fps / 1 Mbps VP8 encoder. Its navigations are noted (watchNavigations), and
+ * its same-document ones as the page reports them.
  * Returns the page's address when Capture started as `url`.
  */
 export async function startTabCapture(page, recorder, options) {
   const state = captures.get(page) ?? watchNavigations(page);
-  // A page that captured before keeps its binding and init script; only the collection starts over.
-  if (!counting.has(page)) {
-    counting.add(page);
+  // A page that captured before keeps its bindings and init scripts; only the collection starts over.
+  if (!instrumented.has(page)) {
+    instrumented.add(page);
     await page.exposeBinding('__cuetakePaint', (_, times) => { if (Array.isArray(times)) captures.get(page)?.paints.push(...times); });
+    await page.exposeBinding('__cuetakeNavigated', (_, ms, url) => { if (typeof ms === 'number' && typeof url === 'string') captures.get(page)?.sameDocument.push({ ms, url }); });
     await page.addInitScript(countAnimationFrames);
+    await page.addInitScript(reportSameDocumentNavigations);
   }
   const key = String(nextKey++);
   Object.assign(state, { recorder, key });
   let timeout;
   try {
     await page.evaluate(countAnimationFrames);
+    await page.evaluate(reportSameDocumentNavigations);
     // Headless Chromium paints only on change, so a settled page sends no frame and play() never
     // resolves. A near-invisible pixel flickers until recording starts to force paints.
     const named = await page.evaluate(title => {
@@ -213,9 +234,10 @@ function stopListening(page) {
 /**
  * Seconds since the tab's Source started of each animation frame's second, and of each navigation, from its
  * request until its document loaded (or Capture stopped), with when it committed, if it did. A navigation
- * noted before the capture started, such as a popup's first, has negative times.
+ * noted before the capture started, such as a popup's first, has negative times. A same-document one is
+ * marked `sameDocument`, and commits and ends where it starts.
  */
-export function captureSeconds({ paints, navigations, startedAtMs }, stoppedAtMs) {
+export function captureSeconds({ paints, navigations, sameDocument = [], startedAtMs }, stoppedAtMs) {
   const pageFrames = [];
   for (const ms of paints) {
     if (ms < startedAtMs || ms >= stoppedAtMs) continue;
@@ -225,7 +247,10 @@ export function captureSeconds({ paints, navigations, startedAtMs }, stoppedAtMs
   const t = ms => Math.round(Math.min(ms, stoppedAtMs) - startedAtMs) / 1000;
   return {
     pageFrames: Array.from(pageFrames, n => n ?? 0),
-    navigations: navigations.filter(n => n.ms < stoppedAtMs).map(n => ({ t: t(n.ms), end: t(n.end ?? stoppedAtMs), url: n.url, ...(n.commit && n.commit < stoppedAtMs && { commit: t(n.commit) }) })),
+    navigations: [
+      ...navigations.filter(n => n.ms < stoppedAtMs).map(n => ({ t: t(n.ms), end: t(n.end ?? stoppedAtMs), url: n.url, ...(n.commit && n.commit < stoppedAtMs && { commit: t(n.commit) }) })),
+      ...sameDocument.filter(n => n.ms < stoppedAtMs).map(n => ({ t: t(n.ms), end: t(n.ms), commit: t(n.ms), url: n.url, sameDocument: true })),
+    ].sort((a, b) => a.t - b.t),
   };
 }
 

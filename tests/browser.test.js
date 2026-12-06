@@ -431,6 +431,34 @@ test('Capture keeps one Source and one Timeline through a full navigation and a 
   } finally { await cleanup(); await browser.close(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 60_000);
 
+test('Capture notes the same-document navigations that change the page, but not a replaceState', async () => {
+  const page = '<body style="margin:0;height:3000px"><a id="pricing" href="#pricing" style="display:block;width:320px;height:240px">Pricing</a></body>';
+  const server = await sites({ '/': page });
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-same-document-'));
+  try {
+    const { sessionId } = await startRecording(`http://127.0.0.1:${server.port}/`, { width: 640, height: 400, resolutionScale: 1, fps: 30, outputDir: dir, deferCapture: true });
+    const recorded = getRecordingPage(sessionId);
+    await beginCapture(sessionId);
+    await recorded.waitForTimeout(300);
+    await recorded.evaluate(() => history.pushState({}, '', '/courses'));        // a router changing pages
+    await recorded.waitForTimeout(200);
+    await recorded.evaluate(() => history.replaceState({}, '', '/courses?q=a'));  // a search box syncing the address
+    await recorded.waitForTimeout(200);
+    await recorded.mouse.click(100, 100);                                          // a fragment jump
+    await recorded.waitForTimeout(200);
+    await recorded.goBack();                                                       // back within the document
+    await recorded.waitForTimeout(300);
+    const { tabs: [{ navigations }] } = await stopRecording(sessionId);
+    const moved = navigations.filter(n => n.sameDocument);
+    expect(moved.map(n => { const url = new URL(n.url); return url.pathname + url.search + url.hash; })).toEqual(['/courses', '/courses?q=a#pricing', '/courses?q=a']);
+    for (const n of moved) expect([n.end, n.commit]).toEqual([n.t, n.t]);
+    expect(moved[0].t).toBeGreaterThan(0.2);
+    expect(moved.every((n, i) => i === 0 || n.t > moved[i - 1].t + 0.15)).toBe(true);
+    // None loads a document.
+    expect(navigations.filter(n => !n.sameDocument)).toEqual([]);
+  } finally { await cleanup(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 60_000);
+
 test('the Tab\'s Source sits on the Timeline where its first frame was captured, so the page changes in it when the Timeline says', async () => {
   // The page turns white, then black, noting each moment on the clock the Timeline counts from.
   const server = await sites({ '/': '<body style="margin:0;background:#000"><script>window.flips = []; window.flip = color => requestAnimationFrame(now => { document.body.style.background = color; flips.push(performance.timeOrigin + now); });</script></body>' });

@@ -37,7 +37,7 @@ The Director already pauses like a person around each press and key, so consecut
 The camera works like Screen Studio's auto zoom. It follows the clicks, typing and drags the page observed, whether they came from the Director or from Playwright input directly, and in any frame: input inside an iframe, such as an embedded checkout or sign-in, is placed where the iframe shows on the page, through scrolling, fixed positioning and scaling. An iframe that is rotated, skewed or 3D-transformed is placed as if it were only scaled, and verification warns; record once it is upright, after any opening animation.
 
 - It arrives `lead` (0.6) seconds before each action, so the zoom is in place when the action happens.
-- Actions whose zoom windows sit within `chainGap` (2) seconds share one zoom segment: the camera stays zoomed and moves between them instead of zooming out and back in. A segment holds one zoom, the closest that fits every target in it.
+- Actions whose zoom windows sit within `chainGap` (2) seconds share one zoom segment: the camera stays zoomed and moves between them instead of zooming out and back in, except across a scroll, a page change or a Tab switch. A segment holds one zoom, the closest that fits every target in it.
 - Within a segment the camera centers on the first target, then stays still while later targets are already in view (with `padding`, 48 CSS px) and otherwise moves only far enough to bring them in.
 - It holds `hold` (1.5) seconds after the segment's last action (after typing ends, for typing), then returns to the wide shot.
 - A `d.focus` shot is not an action: it is a segment of its own, at its own zoom, and has no `hold` (see below).
@@ -49,7 +49,7 @@ Each target is framed with `padding` CSS px around its box, zooming at most `max
 
 - The camera is on the box when `d.focus` is called: it starts heading there `lead` before.
 - `d.focus(box, { for: 6 })` keeps it there 6 s, and `const shot = d.focus(box)` until `shot.end()`; then it leaves at once, back to wide. Clicks, typing and drags inside the shot do not take the camera away.
-- A shot with neither stays until something else takes the camera: the next shot, a click, typing or drag that zooms, a scroll, a Tab switch, or the end of the Final heading wide.
+- A shot with neither stays until something else takes the camera: the next shot, a click, typing or drag that zooms, a scroll, a page change, a Tab switch, or the end of the Final heading wide.
 - The next shot, or the next action after an open shot, takes the camera straight from it, without going wide in between, each at its own zoom. A shot never chains with the actions around it, so it never lowers their zoom nor they its.
 
 In `edit.json` a shot is a target with `still: true`, and `until` (Source seconds) when it ends; without `until` it stays until something else takes the camera. The targets of the actions inside a shot stay listed, and Render leaves them out while the shot lasts, so a shot can be retimed, lengthened, made open or turned into an action's target (removing `still`) without recording again. Pass `focus: false` to an action to keep the camera wide for it; a bare number still works as the action's timing. Focus boxes always use CSS pixels, even when the Source is captured at a larger scale; in a Take of an App they are Desktop points, read from `cuetake tree`.
@@ -70,6 +70,7 @@ Trust the automatic camera, and step in only for these:
 - **A busy camera.** Actions within about 4 s of each other chain into one segment, and the camera pans between them. Finish each area before moving to the next, and never go back and forth between two areas: each change of area is a pan.
 
 - **A scroll.** The camera steps back for it: it is wide by the time `d.scroll` starts the wheel, cutting short the hold of whatever came before, and stays wide until the page stops, so the viewer sees where on the page they are going. `d.scroll` adds no target of its own. To show what the scroll reached, focus on it once it stops: `d.focus(await d.scroll(heading))`, or on the whole section below the heading. Finish talking about a zoomed area before scrolling away from it.
+- **A page change.** A page changes only in the wide shot. The moment a navigation starts, the camera cuts to wide, without easing out, so a click on a link is still seen zoomed and the new page replaces the old one in the wide shot. After a page load or reload it stays wide until the page has loaded, then heads in to the next target as usual; a shot still on the old page ends there. This counts every navigation that changes the page: a page load, a reload, a same-document one that adds a history entry, as a router changing pages makes, a fragment jump (`#section`), and back or forward. A `replaceState` that only rewrites the address, as a search box syncing it while typing does, does not count, nor does a navigation that fails or ends in a download. The camera gives the new page no time of its own: give the viewer time to see where they are with a Line about it, or with `d.wait` before heading in. A wait with no Line may then show up as Dead time, which the user decides on.
 
 Keep the cursor off the reveal. If the last action leaves it covering what the viewer must read, `d.hideCursor()` rather than moving it aside, and `d.showCursor()` before the next action that moves the pointer. Leave it where it rests at the end: it fades out on its own as the camera heads back wide ([styling.md](styling.md)).
 
@@ -89,13 +90,14 @@ await d.click(send);
 await line;
 ```
 
-A beat that starts by loading a page, such as `goto`, a click on a link or on the next slide, is the exception: the voice would talk over a loading page while the camera is still on its way. Let the previous Line end, start the load, fast-forward the wait, frame what the Line names, and only then start the Line; the camera arrives `lead` before a target, so it is in place as the voice starts:
+A beat that starts by loading a page, such as `goto`, a click on a link or on the next slide, is the exception: the voice would talk over a loading page while the camera is wide for it. Let the previous Line end, start the load, fast-forward the wait, give the viewer a moment of the new page, wide, frame what the Line names, and only then start the Line; the camera arrives `lead` before a target, so it is in place as the voice starts:
 
 ```js
 await intro;                                                       // the last Line ends before the page changes
 await d.click(d.page.getByRole('link', { name: 'Courses' }), { focus: false });   // no zoom on the link
 const list = d.page.getByRole('list', { name: 'Courses' });
 await d.fastForward(() => list.waitFor());                         // a short load shows no badge
+await d.wait(1000);                                                // where the viewer is now, wide
 d.focus(await list.boundingBox());
 const courses = d.say('courses');
 ```

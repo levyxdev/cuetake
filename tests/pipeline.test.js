@@ -63,6 +63,9 @@ test('does not count a page load as falling behind, since no document draws whil
   // Slow seconds away from the load still count.
   const [behind] = captureWarnings({ ...capture, pageFrames: [60, 8, 3, 60, 9, 7] }, 2);
   expect(behind).toContain('for 2 of 4 s (lowest 7)');
+  // A same-document navigation loads nothing, so the second it lands in still counts.
+  const pushed = { ...capture, navigations: [...capture.navigations, { t: 4.5, end: 4.5, commit: 4.5, url: 'https://cuetake.test/next#more', sameDocument: true }] };
+  expect(captureWarnings({ ...pushed, pageFrames: [60, 8, 3, 60, 9, 7] }, 2)[0]).toContain('for 2 of 4 s (lowest 7)');
 });
 
 test('finds when the Source\'s first frame was captured, whichever frames the second reader saw', () => {
@@ -89,12 +92,15 @@ test('places animation frames and navigations in seconds since Capture started',
       { ms: 10_800, end: 11_650, commit: 11_100, url: 'https://cuetake.test/next' },
       { ms: 12_900, end: null, url: 'https://cuetake.test/slow' },
     ],
+    sameDocument: [{ ms: 12_000, url: 'https://cuetake.test/next#pricing' }, { ms: 13_500, url: 'https://cuetake.test/later' }],
   }, 13_300);
   // A paint before the start or after the stop is not counted; a second with none counts as zero.
   expect(counted.pageFrames).toEqual([3, 1, 1]);
   // A navigation noted before the start, such as a popup's first, counts back from it; one still loading at the stop ends there.
+  // A same-document one, such as a pushState or a fragment, commits and ends where it starts.
   expect(counted.navigations).toEqual([
-    { t: -1, end: -0.5, url: 'https://cuetake.test/before' }, { t: 0.8, end: 1.65, commit: 1.1, url: 'https://cuetake.test/next' }, { t: 2.9, end: 3.3, url: 'https://cuetake.test/slow' },
+    { t: -1, end: -0.5, url: 'https://cuetake.test/before' }, { t: 0.8, end: 1.65, commit: 1.1, url: 'https://cuetake.test/next' },
+    { t: 2, end: 2, commit: 2, url: 'https://cuetake.test/next#pricing', sameDocument: true }, { t: 2.9, end: 3.3, url: 'https://cuetake.test/slow' },
   ]);
 });
 
@@ -427,7 +433,7 @@ test('a shot is taken by the next shot, a scroll, a cut or the end of the Final,
   expect(spans([shot(2), { t: 5, box: whole }])).toEqual([[1.4, 10.5]]);
   // The camera is wide `response` before a scroll and at a cut.
   expect(spans([shot(2)], [], [{ start: 6, end: 7 }])).toEqual([[1.4, 5.4]]);
-  expect(spans([shot(2)], [6])).toEqual([[1.4, 6]]);
+  expect(spans([shot(2)], [{ start: 6, end: 6 }])).toEqual([[1.4, 6]]);
   // A shot takes the camera from the clicks before it; a click within chainGap after a shot's end does not join it.
   expect(spans([{ t: 1, box: small(200, 50) }, shot(2.5, { until: 4 }), { t: 4.5, box: small(200, 50) }])).toEqual([[0.4, 1.9], [1.9, 4], [4, 6]]);
 });
@@ -584,7 +590,7 @@ test('Render shows the Tab in front: a tab of the window replaces the page, a po
   expect(shown(7.3)).toEqual([[0, 1, 1]]);
   expect(track.at(6)[1]).toMatchObject({ popup: true });
   // The camera cuts to wide where the window shows another tab.
-  expect(track.cuts).toEqual([2, 4]);
+  expect(track.cuts).toEqual([{ start: 2, end: 2 }, { start: 4, end: 4 }]);
   // A fade lays the next tab over the last; without a popup animation a popup simply appears.
   const faded = tabTrack({ tabs, events, viewport: main }, { transition: { fade: 0.2 }, popupAnimation: false }, timeMap([], 9));
   expect(faded.at(2.1).map(({ tab, opacity }) => [tab, +opacity.toFixed(3)])).toEqual([[0, 1], [1, 0.5]]);
@@ -592,8 +598,26 @@ test('Render shows the Tab in front: a tab of the window replaces the page, a po
   expect(faded.at(7).map(({ tab }) => tab)).toEqual([0]);
   // Switches happen in Source time; their transitions keep their pace in Final time.
   const forwarded = tabTrack({ tabs, events, viewport: main }, style, timeMap([{ start: 2.5, end: 4.5, rate: 4 }], 9));
-  expect(forwarded.cuts[1]).toBeLessThan(3.5);
-  expect(forwarded.at(forwarded.cuts[1] + 0.05).map(({ tab }) => tab)).toEqual([0]);
+  expect(forwarded.cuts[1].start).toBeLessThan(3.5);
+  expect(forwarded.at(forwarded.cuts[1].start + 0.05).map(({ tab }) => tab)).toEqual([0]);
+});
+
+test('the camera also cuts to wide where a page the Final shows navigates, and stays wide until it has loaded', () => {
+  const tabs = [tab(0, null, 1440, 900), tab(1, 0, 1440, 900, { opened: 2 }), tab(2, 0, 500, 600, { opened: 5, closed: 7 })];
+  const navigate = (t, tab, more) => ({ type: 'navigate', t, end: t, url: 'https://app.test/', tab, ...more });
+  const events = [
+    navigate(1, 0, { end: 1.8, commit: 1.4 }), { type: 'front', t: 2, tab: 1 }, { type: 'front', t: 4, tab: 0 },
+    navigate(4.5, 0, { commit: 4.5, sameDocument: true }),                  // a pushState on the tab shown
+    navigate(4.6, 1, { end: 5, commit: 4.8 }),                              // a tab no longer shown
+    { type: 'front', t: 5, tab: 2 }, navigate(6, 2, { end: 6.5, commit: 6.2 }),  // the popup over the tab
+    navigate(6.6, 0, { end: 6.7 }),                                          // a download: the page stays
+    { type: 'front', t: 7, tab: 0 },
+  ];
+  const track = tabTrack({ tabs, events, viewport: main }, { transition: 'cut', popupAnimation: false }, timeMap([], 9));
+  expect(track.cuts).toEqual([{ start: 1, end: 1.8 }, { start: 2, end: 2 }, { start: 4, end: 4 }, { start: 4.5, end: 4.5 }, { start: 6, end: 6.5 }]);
+  // A load inside a fast-forward keeps its place in Final time.
+  const forwarded = tabTrack({ tabs, events, viewport: main }, { transition: 'cut', popupAnimation: false }, timeMap([{ start: 0.5, end: 2, rate: 4 }], 9));
+  expect(forwarded.cuts[0].end - forwarded.cuts[0].start).toBeLessThan(0.4);
 });
 
 test('input in each Tab is placed in the window\'s CSS pixels, through where its popup sits', () => {
@@ -632,14 +656,35 @@ test('the Director carries its cursor between Tabs, and writes the part of its p
 
 test('the camera cuts to wide where the window shows another tab, then follows the next action as usual', () => {
   const targets = [{ t: 2, box: small(240, 100) }, { t: 3, box: small(40, 100) }];
-  const track = cameraTrack({ targets, viewport, camera, duration: 8, fps: 60, cuts: [2.5] });
+  const cuts = [{ start: 2.5, end: 2.5 }];
+  const track = cameraTrack({ targets, viewport, camera, duration: 8, fps: 60, cuts });
   expect(zoomAt(track, 2.4)).toBeGreaterThan(1.9);
   expect(zoomAt(track, 2.5)).toBe(1);
   // The next action's zoom starts at the cut, not `lead` before its action, and eases in.
   expect(zoomAt(track, 2.55)).toBeLessThan(1.05);
   expect(zoomAt(track, 3.6)).toBeGreaterThan(1.9);
   expect(centerAt(track, 3.6).x).toBeLessThan(100);
-  expect(zoomSegments(targets, viewport, camera, 8, [2.5]).map(s => [s.start, s.end])).toEqual([[1.4, 2.5], [2.5, 4.5]]);
+  expect(zoomSegments(targets, viewport, camera, 8, cuts).map(s => [s.start, s.end])).toEqual([[1.4, 2.5], [2.5, 4.5]]);
+});
+
+test('a page changes only in the wide shot: the camera cuts to wide as a navigation starts and stays wide until the page has loaded', () => {
+  // The click on the link, then a click on the new page well within chainGap of it.
+  const targets = [{ t: 2, box: small(240, 100) }, { t: 4.5, box: small(40, 100) }];
+  const cuts = [{ start: 2.5, end: 4 }];
+  expect(zoomSegments(targets, viewport, camera, 10, cuts).map(s => [s.start, s.end])).toEqual([[1.4, 2.5], [4, 6]]);
+  const track = cameraTrack({ targets, viewport, camera, duration: 10, fps: 60, cuts });
+  expect(zoomAt(track, 2.4)).toBeGreaterThan(1.9);             // the click on the link is seen zoomed
+  for (let t = 2.5; t < 4; t += 0.1) expect(zoomAt(track, t)).toBe(1);
+  expect(zoomAt(track, 5)).toBeGreaterThan(1.9);
+  expect(centerAt(track, 5).x).toBeLessThan(100);
+  // A shot ends where the navigation starts, open or not; the clicks after it, on the new page, are not
+  // in it any more and take the camera once the page has loaded.
+  const shot = { t: 1, box: small(240, 100), still: true };
+  const spans = targets => zoomSegments(targets, viewport, camera, 10, cuts).map(s => [s.start, s.end, s.still ?? false]);
+  expect(spans([shot])).toEqual([[0.4, 2.5, true]]);
+  expect(spans([{ ...shot, until: 6 }, { t: 4.5, box: small(40, 100) }])).toEqual([[0.4, 2.5, true], [4, 6, false]]);
+  // A same-document navigation ends where it starts: the camera cuts to wide and heads in again as usual.
+  expect(zoomSegments(targets, viewport, camera, 10, [{ start: 2.5, end: 2.5 }]).map(s => [s.start, s.end])).toEqual([[1.4, 2.5], [3.9, 6]]);
 });
 
 const speedAt = (map, t) => (map.sourceAt(t + 1e-4) - map.sourceAt(t - 1e-4)) / 2e-4;

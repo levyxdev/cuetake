@@ -32,9 +32,10 @@ export function cropAround(x, y, zoom, viewport) {
  * is a segment of its own, at its own zoom: the camera heads to its box `lead` before its `t`, so it is
  * there when the Scenario asked, and leaves at once at its `until`, or, with none, when something else
  * takes the camera. It replaces the automatic targets (clicks, typing, drags) from `lead` before it to
- * its end, or, open, to its `t`. Automatic targets want the camera from `lead` before them until `hold`
- * after them (or after their typing ends), and share one segment with those whose windows touch or sit
- * within `chainGap`, at the closest zoom that fits them all, so the camera never zooms within one.
+ * its end, or, open, to its `t`, unless a cut or a scroll ends it first. Automatic targets want the
+ * camera from `lead` before them until `hold` after them (or after their typing ends), and share one
+ * segment with those whose windows touch or sit within `chainGap`, at the closest zoom that fits them
+ * all, so the camera never zooms within one.
  *
  * A focused target takes the camera from what came before it, though not before the moment an earlier
  * focused target was called; an automatic one takes it once a focused target ends, or from the moment
@@ -42,30 +43,32 @@ export function cropAround(x, y, zoom, viewport) {
  * there, and each shot's `start` and `end` say when the camera frames it. A target that would barely
  * zoom (below `minZoom`) stays wide: a focused one still takes the camera, holding it at zoom 1, and an
  * automatic one takes nothing. Segments stop `endWide` before the Final ends. None spans one of the
- * `cuts`, the times the camera cuts to wide, or one of the `scrolls` ({ start, end }): the camera is
- * back wide `response` before a scroll starts and stays wide until it ends, so the page never moves
- * under a zoom.
+ * `cuts` or the `scrolls` ({ start, end } each): the camera cuts to wide at a cut's start, and is back
+ * wide `response` before a scroll starts, and it stays wide until either ends, so the page never moves
+ * or changes under a zoom. A shot ends there, and the targets on either side never share a segment.
  */
 export function zoomSegments(targets, viewport, camera, duration, cuts = [], scrolls = []) {
   const { lead, hold, chainGap, minZoom, endWide, response = 0 } = camera;
   const last = duration - endWide;
-  const cutBefore = t => cuts.findLast(cut => cut <= t) ?? -Infinity;
-  // Targets between the same cuts and scrolls may share a segment; a scroll's span belongs to none.
-  const period = t => `${cutBefore(t)}/${scrolls.filter(s => s.start - response <= t).length}`;
+  // Where the camera is wide: from each cut, and from `response` before each scroll, until it ends.
+  const breaks = [...cuts, ...scrolls.map(s => ({ start: s.start - response, end: s.end }))];
+  const started = t => breaks.filter(b => b.start <= t);
+  const wideUntil = t => Math.max(-Infinity, ...started(t).map(b => b.end));
+  const nextBreak = t => Math.min(Infinity, ...breaks.filter(b => b.start > t).map(b => b.start));
+  // Targets between the same breaks may share a segment, or a shot and the targets it replaces.
+  const period = t => started(t).length;
   const focused = targets.filter(target => target.still);
-  const replaced = target => !target.still && focused.some(shot => target.t >= shot.t - lead && target.t <= (shot.until ?? shot.t));
+  const replaced = target => !target.still && focused.some(shot => target.t >= shot.t - lead && target.t <= (shot.until ?? shot.t) && period(target.t) === period(shot.t));
   const segments = [];
   for (const target of targets.filter(target => !replaced(target)).toSorted((a, b) => a.t - b.t)) {
     const fit = target.zoom ?? fitZoom(target.box, viewport, camera);
     if ((fit < minZoom && !target.still) || target.t - lead >= last) continue;
     const zoom = fit < minZoom ? 1 : fit;
     const previous = segments.at(-1), held = previous?.still && previous.shots[0];
-    const kept = !held ? -Infinity : target.still ? held.t : held.until ?? held.t;
-    const scrolledBefore = scrolls.findLast(s => s.start - response <= target.t)?.end ?? -Infinity;
-    const nextScroll = scrolls.find(s => s.start - response > target.t);
-    const start = Math.max(0, target.t - lead, cutBefore(target.t), scrolledBefore, kept);
+    const kept = !held ? -Infinity : target.still ? held.t : Math.min(held.until ?? held.t, previous.end);
+    const start = Math.max(0, target.t - lead, wideUntil(target.t), kept);
     const leaves = target.still ? target.until ?? Infinity : Math.max(target.t, target.until ?? target.t) + hold;
-    const end = Math.min(last, cuts.find(cut => cut > target.t) ?? Infinity, nextScroll ? nextScroll.start - response : Infinity, leaves);
+    const end = Math.min(last, nextBreak(target.t), leaves);
     if (end <= start) continue;
     const shot = { t: target.t, box: target.box, zoom, start, end, ...(target.until !== undefined && { until: target.until }), ...(target.still && { still: true }) };
     if (previous && !previous.still && !target.still && start - previous.end <= chainGap && period(previous.shots[0].t) === period(target.t)) {
@@ -123,7 +126,7 @@ export function intents(segments, viewport, camera, pointerAt) {
 /**
  * The visible viewport crop for every output frame. The intent is followed by two critically damped
  * springs in series on center and log-zoom, which ease each move in and out and settle in about
- * `response` seconds. At each of the `cuts` the camera is wide at once.
+ * `response` seconds. At the start of each of the `cuts` the camera is wide at once.
  */
 export function cameraTrack({ targets, viewport, camera, duration, fps, pointerAt, cuts = [], scrolls = [] }) {
   const intentAt = intents(zoomSegments(targets, viewport, camera, duration, cuts, scrolls), viewport, camera, pointerAt);
@@ -136,12 +139,12 @@ export function cameraTrack({ targets, viewport, camera, duration, fps, pointerA
     velocity[key] += (omega * omega * (target[key] - position[key]) - 2 * omega * velocity[key]) * dt;
     position[key] += velocity[key] * dt;
   };
-  const track = [];
+  const track = [], cutTimes = cuts.map(c => c.start).toSorted((a, b) => a - b);
   let cut = 0;
   for (let i = 0, frames = Math.round(duration * fps); i < frames; i++) {
     const goal = intentAt(i / fps);
-    if (cut < cuts.length && i / fps >= cuts[cut]) {
-      while (cut < cuts.length && i / fps >= cuts[cut]) cut++;
+    if (cut < cutTimes.length && i / fps >= cutTimes[cut]) {
+      while (cut < cutTimes.length && i / fps >= cutTimes[cut]) cut++;
       for (const { position, velocity } of [aim, view]) Object.assign(position, { x: viewport.width / 2, y: viewport.height / 2, z: 0 }), Object.assign(velocity, { x: 0, y: 0, z: 0 });
       track.push(cropAround(viewport.width / 2, viewport.height / 2, 1, viewport));
       continue;

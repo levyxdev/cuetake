@@ -567,12 +567,12 @@ const SLOW_PAGE_FRAMES = 20;
 /**
  * Warns when the browser fell behind during Capture: the page got fewer than SLOW_PAGE_FRAMES animation
  * frames in at least two whole seconds. The Source's own frames cannot tell, since a still page sends few.
- * A second that a navigation or reload touches is left out, since no document draws while one loads.
+ * A second that a page load or reload touches is left out, since no document draws while one loads.
  * Lowering the resolution scale a step helps, except at 1. `tab`, the Timeline's Tab,
  * is named in a Take with several Tabs.
  */
 export function captureWarnings(capture, scale, tab = null) {
-  const loading = second => (capture.navigations ?? []).some(load => load.t < second + 1 && load.end >= second);
+  const loading = second => (capture.navigations ?? []).some(load => !load.sameDocument && load.t < second + 1 && load.end >= second);
   const whole = (capture.pageFrames ?? []).slice(0, Math.floor(capture.duration)).filter((_, second) => !loading(second));
   const slow = whole.filter(n => n < SLOW_PAGE_FRAMES);
   if (slow.length < 2) return [];
