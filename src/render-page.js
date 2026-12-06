@@ -849,13 +849,14 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
   await compositor.drawBackground(frame.background ?? [], pages.get(tabs[0].id));
   await compositor.loadEffects(frame.effects ?? []);
   const camera = finalCamera({ viewport, tabs, pointer, events }, edit, map), { maps, placed, shownTabs } = camera, byId = new Map(tabs.map(tab => [tab.id, tab]));
-  // What a cue must leave in view (cueOnTop): each target while the camera frames it, and the point each
-  // click lands on from `lead` before it to `hold` after it, since a click's box is what holds its target
-  // and can be larger than the view.
+  // What a cue must leave in view (cueOnTop): each shot while it holds the camera, and each action from
+  // `lead` before it to `hold` after it, whether the camera zooms on it or stays wide: every automatic
+  // target, and the point each click lands on, since a click's box is what holds its target and can be
+  // larger than the view.
   const clickPoints = retimed(placed.events.filter(event => event.type === 'click').map(event => ({ t: event.t, until: event.end, box: { x: event.x, y: event.y, width: 0, height: 0 } })), map, ['t', 'until']);
   const inView = [
-    ...camera.segments.flatMap(segment => segment.targets),
-    ...clickPoints.map(({ t, until, box }) => ({ box, start: t - lead, end: (until ?? t) + hold })),
+    ...camera.segments.flatMap(segment => segment.targets).filter(target => target.still),
+    ...[...camera.targets.filter(target => !target.still), ...clickPoints].map(({ t, until, box }) => ({ box, start: t - lead, end: (until ?? t) + hold })),
   ];
   const framing = { stage, viewport, fps: edit.output.fps };
   // Window CSS pixels → stage pixels; sprites are rasterized for the closest zoom and mipmapped below it.

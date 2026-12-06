@@ -10,10 +10,10 @@ import { retimed } from './time-map.js';
 
 /**
  * The camera of a Take from its Timeline's `viewport`, `tabs`, `pointer` and `events`, its Edit and its
- * time map: where each Tab sits in the window (`maps`), the input placed there (`placed`), the Tabs
- * shown (`shownTabs`), the zoom segments in Final time, and `crops(fps)`, the camera's crop for every
- * output frame. It follows the pointer at each moment's Source time and cuts to wide where the window
- * shows another tab or a page it shows navigates (tabTrack).
+ * time map: where each Tab sits in the window (`maps`), the input placed there (`placed`), the camera's
+ * `targets` and the zoom segments made of them, both in Final time, the Tabs shown (`shownTabs`), and
+ * `crops(fps)`, the camera's crop for every output frame. It follows the pointer at each moment's Source
+ * time and cuts to wide where the window shows another tab or a page it shows navigates (tabTrack).
  */
 export function finalCamera({ viewport, tabs, pointer, events }, edit, map) {
   const { camera } = edit;
@@ -21,7 +21,7 @@ export function finalCamera({ viewport, tabs, pointer, events }, edit, map) {
   const targets = retimed(placed.targets, map, ['t', 'until']), scrolls = retimed(camera.scrolls ?? [], map, ['start', 'end']);
   const shownTabs = tabTrack({ tabs, events, viewport }, edit.tabs, map);
   return {
-    maps, placed, shownTabs,
+    maps, placed, targets, shownTabs,
     segments: zoomSegments(targets, viewport, camera, map.duration, shownTabs.cuts, scrolls),
     crops: fps => cameraTrack({ targets, viewport, camera, duration: map.duration, fps, pointerAt: t => pointerAt(placed.pointer, map.sourceAt(t)), cuts: shownTabs.cuts, scrolls }),
   };
