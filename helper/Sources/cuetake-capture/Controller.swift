@@ -60,6 +60,7 @@ import CoreGraphics
     if let bar = message["titleBar"] as? [String: Any] { return titleBar(try element(bar["ref"])) }
     if let find = message["find"] as? [String: Any] { return try self.find(find) }
     if let read = message["read"] as? [String: Any] { return try self.read(element(read["ref"])) }
+    if let text = message["fontSize"] as? [String: Any] { return ["size": AX.fontSize(try element(text["ref"])).map { $0 as Any } ?? NSNull()] }
     if message["focused"] != nil {
       guard let i = front(), let focused = AX.value(ax[i], kAXFocusedUIElementAttribute), CFGetTypeID(focused) == AXUIElementGetTypeID() else { return ["role": NSNull(), "subrole": NSNull()] }
       let element = focused as! AXUIElement

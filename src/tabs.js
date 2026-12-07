@@ -123,6 +123,7 @@ export function inWindow({ pointer = [], events = [] }, targets = [], maps) {
     if (typeof item.x === 'number') Object.assign(moved, point(m, { x: item.x, y: item.y }));
     for (const key of ['from', 'to']) if (item[key]) moved[key] = point(m, item[key]);
     if (item.box) moved.box = box(m, item.box);
+    if (typeof item.fontSize === 'number') moved.fontSize = item.fontSize * m.scale;
     return moved;
   };
   return {

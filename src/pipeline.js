@@ -668,7 +668,7 @@ export async function verifyTake(directory) {
     sources: capture.tabs.map(stats => ({ tab: stats.tab, settings: stats.settings, ...summarizeFrames(stats), ...(stats.pageFrames && { pageFramesPerSecond: stats.pageFrames }) })), fullDecode: 'passed',
     ...(spoken && { narration: { lines: spoken.lines.map(({ id, start }) => ({ id, start, duration: lines.find(line => line.id === id).duration })), subtitles: SUBTITLE_FILES.map(([name]) => name), burned: burnsIn(edit.subtitles) } }),
     // Spans to suggest to the user as Fast-forwards, never applied here.
-    deadTime: deadTime(timeline, edit, map, spokenInFinal),
+    deadTime: deadTime(timeline, edit, map, spokenInFinal, (await readIfPresent(join(dir, 'render.json')))?.textScale),
   };
   await writeJson(join(dir, 'verification.json'), verification);
   await writeJson(join(dir, 'project.json'), { ...project, status: 'verified' });

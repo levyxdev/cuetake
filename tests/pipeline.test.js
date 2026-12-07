@@ -26,6 +26,7 @@ import { windowMaps, tabTrack, inWindow, carried, seenBy } from '../src/tabs.js'
 import { maskTrack, maskProblems, maskWarnings, mergedPast } from '../src/masks.js';
 import { soundProblems, heardInFinal, audioPowers, soundWarnings } from '../src/sound.js';
 import { deadTime } from '../src/dead-time.js';
+import { finalCamera } from '../src/final-camera.js';
 import { windowsAt, drawnWindows, desktopWarnings, titleBarSpot, desktopFor } from '../src/desktop.js';
 import { createAppDirector } from '../src/app-director.js';
 import { clockOf } from '../src/director.js';
@@ -208,16 +209,17 @@ test('places input from nested iframes in top-level CSS pixels, as each parent m
     // Before frame 1's first measure, its first one holds.
     { kind: 'move', frame: 1, ms: 95, x: 1, y: 2, shape: 'default' },
     { kind: 'move', frame: 2, ms: 200, x: 40, y: 60, shape: 'pointer' },
-    { kind: 'down', frame: 2, ms: 210, button: 'left', x: 40, y: 60, box: { x: 20, y: 40, width: 100, height: 40 } },
+    { kind: 'down', frame: 2, ms: 210, button: 'left', x: 40, y: 60, box: { x: 20, y: 40, width: 100, height: 40 }, fontSize: 16 },
     { kind: 'up', frame: 2, ms: 260, button: 'left', x: 40, y: 60 },
-    { kind: 'key', frame: 2, ms: 400, key: 'a', code: 'KeyA', field: true, box: { x: 0, y: 100, width: 200, height: 20 } },
+    { kind: 'key', frame: 2, ms: 400, key: 'a', code: 'KeyA', field: true, box: { x: 0, y: 100, width: 200, height: 20 }, fontSize: 14 },
   ];
   const placed = placeRecords(records.toReversed());
   expect(placed.pointer).toEqual([[90, 5, 5], [95, 51, 202], [200, 50 + 10 + 20, 200 + 20 + 30], [210, 80, 250]]);
-  expect(placed.downs).toEqual([{ ms: 210, button: 'left', x: 80, y: 250, box: { x: 70, y: 240, width: 50, height: 20 } }]);
+  // Text in a frame shown at half size is half as large in the top level.
+  expect(placed.downs).toEqual([{ ms: 210, button: 'left', x: 80, y: 250, box: { x: 70, y: 240, width: 50, height: 20 }, fontSize: 8 }]);
   expect(placed.ups).toEqual([{ ms: 260, button: 'left', x: 80, y: 250 }]);
   // After the scroll, the key's field box moves up with its frames.
-  expect(placed.keys).toEqual([{ ms: 400, key: 'a', code: 'KeyA', field: true, box: { x: 60, y: 160 + 20 + 50, width: 100, height: 10 } }]);
+  expect(placed.keys).toEqual([{ ms: 400, key: 'a', code: 'KeyA', field: true, box: { x: 60, y: 160 + 20 + 50, width: 100, height: 10 }, fontSize: 7 }]);
   expect(placed.shapes).toEqual([[90, 'default'], [200, 'pointer']]);
   expect(placed.turned).toEqual([]);
   expect(placed.unplaced).toEqual([]);
@@ -290,14 +292,17 @@ const centerAt = (track, t, fps = 60) => { const c = track[Math.round(t * fps)];
 
 test('the camera follows observed clicks, typing and drags, except during focus: false actions', () => {
   const timeline = { events: [
-    { type: 'click', t: 1, x: 2, y: 3, box },
-    { type: 'type', t: 2, end: 3, box },
-    { type: 'drag', t: 4, end: 5, from: { x: 50, y: 10 }, to: { x: 10, y: 40 } },
+    { type: 'click', t: 1, x: 2, y: 3, box, fontSize: 14 },
+    { type: 'type', t: 2, end: 3, box, fontSize: 16 },
+    { type: 'drag', t: 4, end: 5, from: { x: 50, y: 10 }, to: { x: 10, y: 40 }, fontSize: 12 },
+    { type: 'focused', t: 6, box: small(200, 200), role: 'AXTextField', fontSize: 13 },
   ] };
+  // Each keeps the size of its text, for the camera to zoom only as far as it needs.
   expect(cameraTargets(timeline, [])).toEqual([
-    { t: 1, box }, { t: 2, box, until: 3 }, { t: 4, box: { x: 10, y: 10, width: 40, height: 30 }, until: 5 },
+    { t: 1, box, fontSize: 14 }, { t: 2, box, until: 3, fontSize: 16 }, { t: 4, box: { x: 10, y: 10, width: 40, height: 30 }, until: 5, fontSize: 12 },
+    { t: 6, box: small(200, 200), fontSize: 13 },
   ]);
-  expect(cameraTargets(timeline, [], [{ start: 1.5, end: 4.5 }]).map(target => target.t)).toEqual([1]);
+  expect(cameraTargets(timeline, [], [{ start: 1.5, end: 4.5 }]).map(target => target.t)).toEqual([1, 6]);
   const edit = createEdit(scenarioSchema.parse({ name: 'demo', url: 'https://example.com' }), timeline, []);
   expect(edit.schemaVersion).toBe(4);
   expect(edit.camera).toMatchObject({ maxZoom: 3, follow: true, targets: expect.any(Array) });
@@ -341,6 +346,11 @@ test('a focus lasts the seconds it is given, or until its end(), keeping the cam
   expect(played.until - played.t).toBeLessThan(0.5);
   expect(() => clock.focus(box, { for: -1 })).toThrow('d.focus lasts a number of seconds of at least 0, not -1');
   expect(() => clock.focus(box, { for: '6' })).toThrow("d.focus lasts a number of seconds of at least 0, not '6'");
+  // A shot given a zoom keeps it, so it can stay looser than its box would frame.
+  await clock.focus(small(20, 110), { at: 9, zoom: 1.5 });
+  expect(notes.focus.at(-1)).toEqual({ t: 9, zoom: 1.5, box: small(20, 110), tab: 0 });
+  expect(() => clock.focus(box, { zoom: 0.5 })).toThrow('d.focus zooms to a number of at least 1, not 0.5');
+  notes.focus.pop();
   // A click inside the 6 s does not take the camera away from the box.
   const timeline = { events: [{ type: 'click', t: 4, x: 290, y: 20, box: small(280, 10) }] };
   const targets = cameraTargets(timeline, [read]);
@@ -388,6 +398,35 @@ test('the camera arrives as the action happens, holds, and returns wide', () => 
   expect(zoomAt(track, 3.4)).toBeCloseTo(2, 2);             // holding
   expect(zoomAt(track, 5)).toBeLessThan(1.02);              // back to wide after the hold
   for (const crop of track) expect(crop.w).toBeLessThanOrEqual(viewport.width + 1e-9);
+});
+
+test('an action zooms only until its text shows at textSize; a shot frames its box, or holds the zoom it was given', () => {
+  // 1.5 1080p pixels a CSS pixel at zoom 1: 16px text shows at 24, so it reaches 40 at zoom 5/3.
+  const wide = { width: 1280, height: 720 }, popup = { width: 2560, height: 1440 };
+  const tabs = [{ id: 0, opener: null, opened: 0, closed: null, viewport: wide, start: 0 }, { id: 1, opener: 0, opened: 0, closed: null, viewport: popup, start: 0 }];
+  const button = { x: 600, y: 300, width: 100, height: 30 };
+  const zooms = (targets, windows) => {
+    const edit = withDefaults({ camera: { targets } });
+    const timeline = { viewport: wide, tabs: windows ? tabs.slice(0, 1) : tabs, pointer: [], events: [], ...(windows && { windows }) };
+    return finalCamera(timeline, edit, timeMap([], 40), 1.5).segments.map(segment => +segment.zoom.toFixed(3));
+  };
+  expect(zooms([{ t: 1, box: button, fontSize: 16 }])).toEqual([1.667]);
+  // Text already large stays wide; a box the text would overflow is framed whole, and maxZoom caps any.
+  expect(zooms([{ t: 1, box: button, fontSize: 40 }])).toEqual([]);
+  expect(zooms([{ t: 1, box: { x: 0, y: 0, width: 800, height: 300 }, fontSize: 8 }])).toEqual([1.429]);
+  expect(zooms([{ t: 1, box: button, fontSize: 4 }])).toEqual([3]);
+  // A popup's page is scaled down in the window (to half here), and its text with it.
+  expect(zooms([{ t: 1, box: button, fontSize: 32, tab: 1 }])).toEqual([1.667]);
+  // In a Take of Apps an element without a text size is taken to hold appTextSize (13) points of text;
+  // on a page, such a target is framed whole.
+  expect(zooms([{ t: 1, box: button }], [])).toEqual([2.051]);
+  expect(zooms([{ t: 1, box: button }])).toEqual([3]);
+  // A shot frames its whole box up to maxZoom, or keeps the zoom the Scenario gave it.
+  expect(zooms([{ t: 1, box: button, fontSize: 16, still: true }])).toEqual([3]);
+  expect(zooms([{ t: 1, box: button, zoom: 1.5, still: true }])).toEqual([1.5]);
+  // Any zoom stops at maxZoom, which Render rasterizes for; one below minZoom holds the wide shot.
+  expect(zooms([{ t: 1, box: button, zoom: 8, still: true }])).toEqual([3]);
+  expect(zooms([{ t: 1, box: button, zoom: 1.1, still: true }])).toEqual([1]);
 });
 
 test('actions close together share one zoom; far apart ones zoom out between', () => {
@@ -2681,6 +2720,7 @@ function fakeHelper(windows, { covered = () => null, focused = { role: 'AXTextAr
       if (kind === 'find') return descendants(refs[body.within]).filter(e => (!body.roles || body.roles.some(r => r.role === e.role && (!r.subrole || r.subrole === e.subrole))) && (!body.identifier || e.identifier === body.identifier)).map(summary);
       if (kind === 'read') { const e = refs[body.ref]; return { value: e.value ?? null, text: e.text ?? '', frame: e.frame }; }
       if (kind === 'focused') return focused;
+      if (kind === 'fontSize') return { size: refs[body.ref].fontSize ?? null };
       // `covered` gives the covering app's name, or true where nothing at all lies under the point.
       if (kind === 'down' && covered(body)) return covered(body) === true ? { nothing: true } : { covered: covered(body) };
       posted.push({ [kind]: body });

@@ -59,7 +59,7 @@ What a page or App played aloud during Capture, recorded with the Source of its 
 _Avoid_: page audio, app audio, system audio
 
 **Timeline**:
-Every interaction observed during Capture (pointer path, presses and releases, the cursor shape the page asked for or macOS showed, typing, Shortcuts, focus targets, each element an App focused, where each Line was said and any of its words the Scenario waited for after the voice said it, the Fast-forwards the Scenario marked, where it hid the Cursor, where it let Sound be heard, each navigation of a page, from a page load or reload to a same-document one such as a `pushState` or a fragment jump, which Tab is in front, the boxes of each element a Mask follows), timed from the start of Capture and positioned in the CSS pixels of the Tab it happened in.
+Every interaction observed during Capture (pointer path, presses and releases, the cursor shape the page asked for or macOS showed, typing, Shortcuts, focus targets, each element an App focused, the font size of what each click, typing, drag and App focus landed on, where each Line was said and any of its words the Scenario waited for after the voice said it, the Fast-forwards the Scenario marked, where it hid the Cursor, where it let Sound be heard, each navigation of a page, from a page load or reload to a same-document one such as a `pushState` or a fragment jump, which Tab is in front, the boxes of each element a Mask follows), timed from the start of Capture and positioned in the CSS pixels of the Tab it happened in.
 _Avoid_: event log, camera events
 
 **Shortcut**:

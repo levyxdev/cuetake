@@ -18,6 +18,12 @@ export function atShortSide(edit, short) {
 export const unitOf = ({ width, height }) => Math.min(width, height) / 1080;
 
 /**
+ * 1080p pixels a window CSS pixel covers in the Final at camera zoom 1: the camera zooms on an action
+ * until its text, times this and the zoom, reaches the Edit's `camera.textSize` (camera.js actionZoom).
+ */
+export const textScale = stage => stage.scale / unitOf(stage);
+
+/**
  * Where the window, its chrome and the page sit on the stage, in stage pixels. `chrome` is the chrome
  * bar's height in CSS pixels; `scale` is stage px per CSS px. The window is as large as fits inside the
  * padding and centered in it, or at its top with the frame's `align: 'top'`. `zoomBox` is where the camera's

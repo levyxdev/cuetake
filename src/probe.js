@@ -24,10 +24,11 @@ function probe(contentOf, textField) {
   const on = (type, fn) => document.addEventListener(type, fn, { capture: true, passive: true, signal: abort.signal });
   const at = event => performance.timeOrigin + event.timeStamp;
   const interactive = 'a,button,input,textarea,select,label,summary,[role],[tabindex],[contenteditable]';
-  const box = element => {
+  // What the camera frames for an element: the control holding it, with the size of that control's text.
+  const framed = element => {
     const target = element?.closest?.(interactive) || element;
-    const r = target?.getBoundingClientRect?.();
-    return r ? { x: r.x, y: r.y, width: r.width, height: r.height } : null;
+    const r = target?.getBoundingClientRect?.(), size = target?.nodeType === Node.ELEMENT_NODE ? parseFloat(getComputedStyle(target).fontSize) : NaN;
+    return { box: r ? { x: r.x, y: r.y, width: r.width, height: r.height } : null, ...(size > 0 && { fontSize: size }) };
   };
   const BUTTONS = { 0: 'left', 2: 'right' };
   const where = e => ({ x: e.clientX, y: e.clientY });
@@ -77,7 +78,7 @@ function probe(contentOf, textField) {
   // Presses and releases are sent at once: a frame may be removed right after the click it took.
   on('pointerdown', e => {
     point = { x: e.clientX, y: e.clientY };
-    send(BUTTONS[e.button] ? { kind: 'down', ms: at(e), button: BUTTONS[e.button], ...where(e), box: box(e.target) } : { kind: 'move', ms: at(e), ...where(e) });
+    send(BUTTONS[e.button] ? { kind: 'down', ms: at(e), button: BUTTONS[e.button], ...where(e), ...framed(e.target) } : { kind: 'move', ms: at(e), ...where(e) });
     sampleShape(at(e));
   });
   on('pointerup', e => {
@@ -90,7 +91,7 @@ function probe(contentOf, textField) {
   on('keydown', e => {
     const element = focused();
     const { key, code, ctrlKey, altKey, shiftKey, metaKey, repeat } = e;
-    send({ kind: 'key', ms: at(e), box: box(element), key, code, ctrlKey, altKey, shiftKey, metaKey, repeat, field: Boolean(element && textField(element)) });
+    send({ kind: 'key', ms: at(e), ...framed(element), key, code, ctrlKey, altKey, shiftKey, metaKey, repeat, field: Boolean(element && textField(element)) });
     sampleShape(at(e));
   });
   on('keyup', e => sampleShape(at(e)));
@@ -302,11 +303,13 @@ export function placeRecords(records) {
     if (!map) { if (pressed) unplaced.push(r.ms); continue; }
     if (map.turned && pressed) turned.push(r.ms);
     const box = b => b && { x: map.x + b.x * map.sx, y: map.y + b.y * map.sy, width: b.width * map.sx, height: b.height * map.sy };
-    if (r.kind === 'key') { const { kind, frame, ms, box: own, ...key } = r; placed.keys.push({ ms, box: box(own), ...key }); continue; }
+    // Text grows and shrinks with its frame's height.
+    const text = typeof r.fontSize === 'number' ? { fontSize: r.fontSize * map.sy } : {};
+    if (r.kind === 'key') { const { kind, frame, ms, box: own, fontSize, ...key } = r; placed.keys.push({ ms, box: box(own), ...key, ...text }); continue; }
     const x = map.x + r.x * map.sx, y = map.y + r.y * map.sy;
     over = r.frame;
     if (r.kind === 'move' || r.kind === 'down') placed.pointer.push([r.ms, x, y]);
-    if (r.kind === 'down') placed.downs.push({ ms: r.ms, button: r.button, x, y, box: box(r.box) });
+    if (r.kind === 'down') placed.downs.push({ ms: r.ms, button: r.button, x, y, box: box(r.box), ...text });
     if (r.kind === 'up') placed.ups.push({ ms: r.ms, button: r.button, x, y });
   }
   return { ...placed, turned, unplaced };
@@ -316,7 +319,8 @@ const CLICK_SLOP = 6; // CSS px a press may travel and still count as a click
 
 /**
  * Rebases probe records to seconds since capture start and derives clicks and drags (from press to
- * release; a right click is marked `button: 'right'`), typing, Shortcuts with their keys, and the
+ * release; a right click is marked `button: 'right'`), typing, each with the size of the text where it
+ * started (`fontSize`, CSS px), Shortcuts with their keys, and the
  * cursor shapes: each change as [t, keyword], starting with the one shown when Capture began.
  * `turned` lists when a press or key landed in a rotated, skewed or 3D-transformed iframe, placed as
  * if it were only scaled, and `unplaced` when one landed in a frame that could not be placed at all.
@@ -336,16 +340,17 @@ export async function collectTimeline(page, startedAtMs) {
     const up = raw.ups.find(u => u.ms >= down.ms && u.button === down.button);
     // Only the left button drags; a right click opens a context menu wherever it is released.
     const moved = down.button === 'left' && up && Math.hypot(up.x - down.x, up.y - down.y) > CLICK_SLOP;
+    const text = down.fontSize === undefined ? {} : { fontSize: down.fontSize };
     events.push(moved
-      ? { type: 'drag', t: t(down.ms), end: t(up.ms), from: { x: down.x, y: down.y }, to: { x: up.x, y: up.y } }
-      : { type: 'click', t: t(down.ms), end: t(up?.ms ?? down.ms), x: down.x, y: down.y, box: down.box, ...(down.button === 'right' && { button: 'right' }) });
+      ? { type: 'drag', t: t(down.ms), end: t(up.ms), from: { x: down.x, y: down.y }, to: { x: up.x, y: up.y }, ...text }
+      : { type: 'click', t: t(down.ms), end: t(up?.ms ?? down.ms), x: down.x, y: down.y, box: down.box, ...text, ...(down.button === 'right' && { button: 'right' }) });
   }
   // Consecutive keys into the same field within a second form one typing burst.
   const keys = raw.keys.filter(k => k.ms >= startedAtMs), typing = [];
   for (const key of keys) {
     const last = typing.at(-1);
     if (last && t(key.ms) - last.end <= 1 && JSON.stringify(last.box) === JSON.stringify(key.box)) last.end = t(key.ms);
-    else typing.push({ type: 'type', t: t(key.ms), end: t(key.ms), box: key.box });
+    else typing.push({ type: 'type', t: t(key.ms), end: t(key.ms), box: key.box, ...(key.fontSize !== undefined && { fontSize: key.fontSize }) });
   }
   events.push(...typing);
   for (const key of keys) {

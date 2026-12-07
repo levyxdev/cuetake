@@ -63,7 +63,7 @@ export async function appChecks() {
  * - `start()`, which records and resolves with the wall-clock ms of the first frame;
  * - `stop()`, which ends the Source, quits the Apps and resolves with the sidecar: `duration`, `frames`
  *   ([t, scale] per frame), `windows` (the Apps' windows over time), `shapes` (the system cursor's, as
- *   [t, keyword]), `focused` (each element the App focused, { t, box, role }), `watched` (the boxes of
+ *   [t, keyword]), `focused` (each element the App focused, { t, box, role, fontSize? }, in points), `watched` (the boxes of
  *   each masked element, { id, boxes }), `otherInput` (input the Director did not make, as [t, kind]),
  *   the format of the Sound the Source holds (`audio`, null when it holds none, with `audioError` saying
  *   why when the helper could not record it) and the names of the Apps that did not quit (`unquit`);

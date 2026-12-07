@@ -40,13 +40,13 @@ const cursorMoves = pointer => pointer.slice(1).flatMap(([t, x, y, tab], i) => {
  * The Dead time of a Take, from its Timeline, its Edit (with defaults), its time map and its Lines
  * placed in the Final (`{ start, duration }`): each span of at least DEAD_TIME_MIN of the Final with no
  * Line, no Sound heard, the Cursor still (no move, press, typing or Shortcut), the camera still as Render
- * moves it (final-camera.js), and no `d.focus` shot the camera frames, spotlight or Fast-forward. Each span
+ * moved it (final-camera.js, with the `textScale` Render reported), and no `d.focus` shot the camera frames, spotlight or Fast-forward. Each span
  * is `final` and `source` `{ start, end }`, to the hundredth.
  */
-export function deadTime(timeline, edit, map, lines) {
+export function deadTime(timeline, edit, map, lines, textScale) {
   const pressed = timeline.events.filter(event => ['click', 'drag', 'type'].includes(event.type)).map(({ t, end }) => ({ start: t, end: end ?? t }));
   const shortcuts = retimed(edit.shortcuts, map), { fps } = edit.output;
-  const camera = finalCamera(timeline, edit, map);
+  const camera = finalCamera(timeline, edit, map, textScale);
   // What the viewer listens to, watches or looks at, in Final seconds.
   const busy = [
     ...lines.map(({ start, duration }) => ({ start, end: start + duration })),

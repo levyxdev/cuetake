@@ -263,19 +263,21 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAU
   }
   /**
    * Adds a camera target at `at` (now by default; a bare number is `at`), refusing at the call what the
-   * camera could not frame, such as a locator. The camera is on it by then and stays `for` seconds, or
+   * camera could not frame, such as a locator. It frames the box, or holds `zoom` when given, so the
+   * Scenario can keep what is around the box in view. The camera is on it by then and stays `for` seconds, or
    * until `end()` is called on the shot it resolves to, then leaves at once; with neither, it stays until
    * something else takes the camera (camera.js). Without `at` it first waits until the camera may take
    * it (cameraFree), so the Scenario awaits it before what should follow the camera's arrival.
    */
   function focus(box, opts) {
-    const { at: given, for: seconds } = opts !== null && typeof opts === 'object' ? opts : opts === undefined ? {} : { at: opts };
+    const { at: given, for: seconds, zoom } = opts !== null && typeof opts === 'object' ? opts : opts === undefined ? {} : { at: opts };
     const shown = value => typeof value === 'string' ? `'${value}'` : value;
     if (!isBox(box)) throw new Error(`d.focus needs a box { x, y, width, height } of finite numbers, but got ${notBox(box)}`);
     if (given !== undefined && !Number.isFinite(given)) throw new Error(`d.focus needs its time in seconds as a finite number, not ${shown(given)}`);
     if (seconds !== undefined && !(typeof seconds === 'number' && seconds >= 0 && Number.isFinite(seconds))) throw new Error(`d.focus lasts a number of seconds of at least 0, not ${shown(seconds)}`);
+    if (zoom !== undefined && !(typeof zoom === 'number' && zoom >= 1 && Number.isFinite(zoom))) throw new Error(`d.focus zooms to a number of at least 1, not ${shown(zoom)}`);
     const shot = t => {
-      const target = { t, ...(seconds !== undefined && { until: t + seconds }), box: { x: box.x, y: box.y, width: box.width, height: box.height }, tab: front() };
+      const target = { t, ...(seconds !== undefined && { until: t + seconds }), ...(zoom !== undefined && { zoom }), box: { x: box.x, y: box.y, width: box.width, height: box.height }, tab: front() };
       focusTargets.push(target);
       return { end() { if (target.until === undefined) target.until = Math.max(t, time()); } };
     };

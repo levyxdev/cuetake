@@ -14,17 +14,20 @@ import { retimed } from './time-map.js';
  * `targets` and the zoom segments made of them, both in Final time, the Tabs shown (`shownTabs`), and
  * `crops(fps)`, the camera's crop for every output frame. It follows the pointer at each moment's Source
  * time, cuts to wide where the window shows another tab, and steps back where a page it shows
- * navigates (tabTrack).
+ * navigates (tabTrack). An action zooms only until its text shows at the camera's `textSize`, from
+ * `textScale`, 1080p pixels a window CSS pixel at zoom 1 (stage.js textScale); in a Take of Apps
+ * (`windows`), an action whose element gave no font size is taken to hold `appTextSize` points of text.
  */
-export function finalCamera({ viewport, tabs, pointer, events }, edit, map) {
+export function finalCamera({ viewport, tabs, pointer, events, windows }, edit, map, textScale) {
   const { camera } = edit;
-  const maps = windowMaps(tabs, viewport, edit.tabs.placement), placed = inWindow({ pointer, events }, camera.targets, maps);
+  const sized = windows ? camera.targets.map(target => target.still || target.fontSize ? target : { ...target, fontSize: camera.appTextSize }) : camera.targets;
+  const maps = windowMaps(tabs, viewport, edit.tabs.placement), placed = inWindow({ pointer, events }, sized, maps);
   const targets = retimed(placed.targets, map, ['t', 'until']), scrolls = retimed(camera.scrolls ?? [], map, ['start', 'end']);
-  const shownTabs = tabTrack({ tabs, events, viewport }, edit.tabs, map), breaks = { cuts: shownTabs.cuts, navigations: shownTabs.navigations };
+  const shownTabs = tabTrack({ tabs, events, viewport }, edit.tabs, map), around = { cuts: shownTabs.cuts, navigations: shownTabs.navigations, scrolls, textScale };
   return {
     maps, placed, targets, shownTabs,
-    segments: zoomSegments(targets, viewport, camera, map.duration, { ...breaks, scrolls }),
-    crops: fps => cameraTrack({ targets, viewport, camera, duration: map.duration, fps, pointerAt: t => pointerAt(placed.pointer, map.sourceAt(t)), ...breaks, scrolls }),
+    segments: zoomSegments(targets, viewport, camera, map.duration, around),
+    crops: fps => cameraTrack({ targets, viewport, camera, duration: map.duration, fps, pointerAt: t => pointerAt(placed.pointer, map.sourceAt(t)), ...around }),
   };
 }
 

@@ -31,6 +31,8 @@ const NO_SOUND = 'has nothing to hear: this Mac records no Sound of Apps, since 
  *   { key: { keyCode, modifiers, down } }    presses or releases a key with modifiers held
  *   { text: char }                           types one character
  *   { focused: {} }                          the focused element's { role, subrole }
+ *   { fontSize: { ref } }                    the point size of the element's text, or of its first static text:
+ *                                            { size }, null where neither gives one
  *   { watch: { id, refs } }                  reads the frames of these elements at the capture rate, as the boxes of
  *                                            the masked element `id`, until watched again
  *   { titleBar: { ref } }                    samples the window's title bar along its middle, every 4 points of it on
@@ -75,18 +77,24 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     try { return await action(); }
     finally { if (follow === false) notes.wide.push({ start, end: time() }); }
   }
-  /** Where a target lies: an App locator's element, waited for, or a point or box in Desktop points. */
+  /**
+   * Where a target lies, `{ box, text }`: an App locator's element, waited for, with the size of its
+   * text where Accessibility gives one (`text`, { fontSize } or empty), or a point or box in Desktop points.
+   */
   async function boxOf(target, action) {
-    if (isAppLocator(target)) return (await resolveOne(target)).frame;
-    if (typeof target?.x === 'number' && typeof target?.y === 'number') return { width: 0, height: 0, ...target };
+    if (isAppLocator(target)) {
+      const { ref, frame } = await resolveOne(target), { size } = await helper.request({ fontSize: { ref } }) ?? {};
+      return { box: frame, text: size > 0 ? { fontSize: size } : {} };
+    }
+    if (typeof target?.x === 'number' && typeof target?.y === 'number') return { box: { width: 0, height: 0, ...target }, text: {} };
     throw new Error(`d.${action} needs a locator of the App, such as d.page.getByRole('button', { name: 'Save' }), or a point { x, y } in Desktop points`);
   }
-  /** Moves onto a target, landing a little off its center; returns its box and where it landed. */
+  /** Moves onto a target, landing a little off its center; returns its box, the size of its text (boxOf) and where it landed. */
   async function approach(target, duration, action) {
-    const box = await boxOf(target, action);
+    const { box, text } = await boxOf(target, action);
     const land = box.width && box.height ? landing(box, rand) : box, at = { x: round(land.x), y: round(land.y) };
     await glide(at, { size: Math.min(box.width, box.height) || undefined, duration });
-    return { box, at };
+    return { box, text, at };
   }
   /** Presses at `at`, refused when another app's window, or nothing, lies there: the App would never get the press. */
   async function down(at, button, action, target) {
@@ -95,23 +103,23 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     if (covered) throw new Error(`${named} is covered by a window of ${covered} at ${where}; close or move that window, then record again`);
     if (nothing) throw new Error(`${named} lands at ${where}, where no window shows; it may lie outside the Desktop`);
   }
-  /** Presses and releases at `at`, where the pointer is, noting a click on `box` for the Cursor, click effect and camera. */
-  async function clickAt(at, box, button, action, target) {
+  /** Presses and releases at `at`, where the pointer is, noting a click on `box`, with its `text` size, for the Cursor, click effect and camera. */
+  async function clickAt(at, box, button, action, target, text = {}) {
     await pause('beforePress');
     await down(at, button, action, target);
     const t = now();
     // A person holds the button for a moment, so the Cursor's press shows.
     await wait(pauseMs('press', speed, rand));
     await helper.request({ up: { ...at, button } });
-    notes.events.push({ type: 'click', t, end: now(), x: at.x, y: at.y, box, ...(button === 'right' && { button }) });
+    notes.events.push({ type: 'click', t, end: now(), x: at.x, y: at.y, box, ...text, ...(button === 'right' && { button }) });
     await pause('afterRelease');
   }
   /** `button: 'right'` opens the App's context menu instead. */
   function click(target, opts) {
     const { duration, button = 'left', ...rest } = options(opts, 'duration');
     return act(rest, async () => {
-      const { box, at } = await approach(target, duration, 'click');
-      await clickAt(at, box, button, 'click', isAppLocator(target) && String(target));
+      const { box, text, at } = await approach(target, duration, 'click');
+      await clickAt(at, box, button, 'click', isAppLocator(target) && String(target), text);
     });
   }
   /**
@@ -167,7 +175,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     const { msPerChar = 70 / speed, replace = false, ...rest } = options(opts, 'msPerChar');
     return act(rest, async () => {
       await click(target, rest);
-      const { box } = notes.events.at(-1), chars = [...text], delays = typingDelays(text, msPerChar, rand);
+      const { box, fontSize } = notes.events.at(-1), chars = [...text], delays = typingDelays(text, msPerChar, rand);
       if (replace) {
         const focused = await helper.request({ focused: {} }) ?? {};
         if (!isField(focused)) throw new Error(`d.type(${isAppLocator(target) ? target : `{ x: ${target.x}, y: ${target.y} }`}, { replace: true }) needs a text field, but after the click ${focused.role ?? 'nothing'} has focus`);
@@ -182,7 +190,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
         if (TYPED_AS_KEYS[chars[i]]) await key(TYPED_AS_KEYS[chars[i]], 0);
         else await helper.request({ text: chars[i] });
       }
-      notes.events.push({ type: 'type', t, end: now(), box });
+      notes.events.push({ type: 'type', t, end: now(), box, ...(fontSize !== undefined && { fontSize }) });
     });
   }
   function drag(from, to, opts) {

@@ -23,7 +23,7 @@
 import * as MB from '/mediabunny.js';
 import { finalCamera } from '/final-camera.js';
 import { cursorHiddenAt, cursorHiddenSpans, cursorTrack, drawnShape, presses, sparksAt } from '/cursor.js';
-import { layout, windowBox, pageBox, unitOf, outputSize, cameraView, onScreen as screenAt, cueOnTop, previewSheet, brandColor } from '/stage.js';
+import { layout, windowBox, pageBox, unitOf, textScale, outputSize, cameraView, onScreen as screenAt, cueOnTop, previewSheet, brandColor } from '/stage.js';
 import { burnsIn, cuesFor, lineProblems } from '/narration.js';
 import { keycapTrack } from '/shortcuts.js';
 import { badgeAt, linesInFinal, retimed, timeMap } from '/time-map.js';
@@ -831,7 +831,7 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
   upload(tabs[0].id, firstFrame);
   await compositor.drawBackground(frame.background ?? [], pages.get(tabs[0].id));
   await compositor.loadEffects(frame.effects ?? []);
-  const camera = finalCamera({ viewport, tabs, pointer, events }, edit, map), { maps, placed, shownTabs } = camera, byId = new Map(tabs.map(tab => [tab.id, tab]));
+  const camera = finalCamera({ viewport, tabs, pointer, events, windows }, edit, map, textScale(stage)), { maps, placed, shownTabs } = camera, byId = new Map(tabs.map(tab => [tab.id, tab]));
   // What a cue must leave in view (cueOnTop): each shot while it holds the camera, and each action from
   // `lead` before it to `hold` after it, whether the camera zooms on it or stays wide: every automatic
   // target, and the point each click lands on, since a click's box is what holds its target and can be
@@ -1154,6 +1154,8 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
   return {
     width, height, frames: frameCount, sourceFrames: [...sources.values()].reduce((sum, source) => sum + source.reader.stats().decoded, 0), codec: config.codec,
     rateControl, gpu: compositor.gpu,
+    // 1080p pixels a window CSS pixel covers at zoom 1, for verify to find the camera Render drew (dead-time.js).
+    textScale: textScale(scene.stage),
     // How many frames blurred the camera's and the Cursor's motion; a GPU without float render targets blurs none.
     motionBlur: { shutter: compositor.blurs ? shutterOf(edit.output.shutter) : 0, ...(!compositor.blurs && shutterOf(edit.output.shutter) > 0 && { note: 'This GPU cannot render to float textures, so the Final has no motion blur' }), frames: blurred },
     seconds: +((performance.now() - started) / 1000).toFixed(2),

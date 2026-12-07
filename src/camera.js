@@ -21,6 +21,17 @@ export function fitZoom(box, viewport, { maxZoom, padding }) {
   return clamp(Math.min(viewport.width / (box.width + 2 * padding), viewport.height / (box.height + 2 * padding)), 1, maxZoom);
 }
 
+/**
+ * The zoom a click, typing or drag asks for: the one that frames its box (fitZoom), or a lower one at
+ * which its text, `fontSize` CSS px high, shows at the camera's `textSize`, in 1080p pixels of the
+ * Final, `textScale` being 1080p pixels a CSS pixel at zoom 1. With the zoom no higher than the text
+ * needs, what is around the action stays in view. One whose font size is unknown is framed whole.
+ */
+export function actionZoom(target, viewport, camera, textScale) {
+  const fit = fitZoom(target.box, viewport, camera);
+  return target.fontSize > 0 && textScale > 0 ? Math.min(fit, camera.textSize / (target.fontSize * textScale)) : fit;
+}
+
 /** The viewport crop centered on (x, y) at `zoom`, kept inside the viewport. */
 export function cropAround(x, y, zoom, viewport) {
   zoom = Math.max(1, zoom);
@@ -33,14 +44,15 @@ export function cropAround(x, y, zoom, viewport) {
  * `still` on a segment that holds a shot. Every time, given and returned, is in seconds of the Final.
  *
  * A shot (`still`), a target the Scenario focused with `d.focus`, is a segment of its own, at its own
- * zoom: the camera heads to its box `lead` before its `t`, so it is there when the Scenario asked, and
+ * zoom, the one it was given or the one that frames its box: the camera heads to its box `lead` before its `t`, so it is there when the Scenario asked, and
  * leaves at once at its `until`, or, with none, when something else takes the camera. It replaces the
  * automatic targets (clicks, typing, drags) from `lead` before it to its end, or, open, to its `t`,
  * unless a break ends it first. A shot takes the camera from what came before it, though not
  * before the moment an earlier shot was called; one that would barely zoom (below `minZoom`) holds the
  * camera at zoom 1.
  *
- * An automatic target wants the camera from `lead` before it until `hold` after it (or after its typing
+ * An automatic target zooms no further than its text needs (actionZoom, with `textScale`), unless it
+ * was given a zoom. It wants the camera from `lead` before it until `hold` after it (or after its typing
  * ends), and shares one segment with those whose windows touch or sit within `chainGap`, at the closest
  * zoom that fits them all, so the camera never zooms within one. It takes the camera once a shot before
  * it ends, or from the moment an open one was called; one that would barely zoom stays wide.
@@ -55,8 +67,8 @@ export function cropAround(x, y, zoom, viewport) {
  * that comes too soon after a break, as when an Edit retimes the camera, is headed in to once the break
  * ends, late, rather than cutting the break short.
  */
-export function zoomSegments(targets, viewport, camera, duration, { cuts = [], navigations = [], scrolls = [] } = {}) {
-  const { lead, hold, chainGap, minZoom, endWide, response } = camera;
+export function zoomSegments(targets, viewport, camera, duration, { cuts = [], navigations = [], scrolls = [], textScale } = {}) {
+  const { lead, hold, chainGap, minZoom, maxZoom, endWide, response } = camera;
   const last = duration - endWide;
   const breaks = [
     ...cuts.map(t => ({ start: t, end: t })),
@@ -70,15 +82,18 @@ export function zoomSegments(targets, viewport, camera, duration, { cuts = [], n
   const period = t => started(t).length;
   const shots = targets.filter(target => target.still);
   const replaced = target => shots.some(shot => target.t >= shot.t - lead && target.t <= (shot.until ?? shot.t) && period(target.t) === period(shot.t));
-  // What each kind of target asks of the camera: its zoom from the fit (null to stay wide), when it may
-  // take the camera from a shot's segment before it (`after`), and when it leaves.
+  // What each kind of target asks of the camera: the zoom that fits it, its zoom from that or from the
+  // one it was given (null to stay wide), when it may take the camera from a shot's segment before it
+  // (`after`), and when it leaves.
   const kinds = {
     shot: {
+      fit: target => fitZoom(target.box, viewport, camera),
       zoom: fit => fit < minZoom ? 1 : fit,
       after: segment => segment.targets[0].t,
       leaves: target => target.until ?? Infinity,
     },
     automatic: {
+      fit: target => actionZoom(target, viewport, camera, textScale),
       zoom: fit => fit < minZoom ? null : fit,
       after: segment => Math.min(segment.targets[0].until ?? segment.targets[0].t, segment.end),
       leaves: target => Math.max(target.t, target.until ?? target.t) + hold,
@@ -87,7 +102,7 @@ export function zoomSegments(targets, viewport, camera, duration, { cuts = [], n
   const segments = [];
   for (const target of targets.filter(target => target.still || !replaced(target)).toSorted((a, b) => a.t - b.t)) {
     const kind = target.still ? kinds.shot : kinds.automatic;
-    const zoom = kind.zoom(target.zoom ?? fitZoom(target.box, viewport, camera));
+    const zoom = kind.zoom(Math.min(maxZoom, target.zoom ?? kind.fit(target)));
     if (zoom === null || target.t - lead >= last) continue;
     const previous = segments.at(-1);
     const start = Math.max(0, target.t - lead, wideUntil(target.t), previous?.still ? kind.after(previous) : -Infinity);
@@ -203,8 +218,8 @@ export function intents(segments, viewport, camera, pointerAt) {
  * the camera is wide at once; it eases out of the `navigations` and `scrolls` like anything else
  * (zoomSegments).
  */
-export function cameraTrack({ targets, viewport, camera, duration, fps, pointerAt, cuts = [], navigations = [], scrolls = [] }) {
-  const intentAt = intents(zoomSegments(targets, viewport, camera, duration, { cuts, navigations, scrolls }), viewport, camera, pointerAt);
+export function cameraTrack({ targets, viewport, camera, duration, fps, pointerAt, cuts = [], navigations = [], scrolls = [], textScale }) {
+  const intentAt = intents(zoomSegments(targets, viewport, camera, duration, { cuts, navigations, scrolls, textScale }), viewport, camera, pointerAt);
   const start = intentAt(0), pair = springs(camera, { x: start.x, y: start.y, z: Math.log(start.zoom) }), state = pair.view;
   const track = [], cutTimes = cuts.toSorted((a, b) => a - b);
   let cut = 0;

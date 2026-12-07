@@ -27,6 +27,40 @@ enum AX {
     AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, AXValueCreate(.cgPoint, &origin)!)
   }
 
+  /**
+   * The point size of the text an element shows, for the camera to zoom only as far as that text needs:
+   * the font of its own first character, else of its first static text, depth first and stopping there,
+   * within a few levels and elements so a large container costs little. Nil where neither gives one, as
+   * on an icon button or a custom-drawn control.
+   */
+  static func fontSize(_ element: AXUIElement) -> Double? {
+    if let size = characterFontSize(element) { return size }
+    var visited = 0
+    func firstText(under parent: AXUIElement, depth: Int) -> AXUIElement? {
+      guard depth < 4 else { return nil }
+      for child in value(parent, kAXChildrenAttribute) as? [AXUIElement] ?? [] {
+        visited += 1
+        if visited > 50 { return nil }
+        if role(child) == "AXStaticText" { return child }
+        if let text = firstText(under: child, depth: depth + 1) { return text }
+      }
+      return nil
+    }
+    return firstText(under: element, depth: 0).flatMap(characterFontSize)
+  }
+
+  /** The point size of the font of an element's first character, read as an attributed string. */
+  private static func characterFontSize(_ element: AXUIElement) -> Double? {
+    let count = (value(element, kAXNumberOfCharactersAttribute) as? Int) ?? (value(element, kAXValueAttribute) as? String)?.utf16.count ?? 0
+    var range = CFRange(location: 0, length: 1), result: CFTypeRef?
+    guard count > 0, AXUIElementCopyParameterizedAttributeValue(element, kAXAttributedStringForRangeParameterizedAttribute as CFString, AXValueCreate(.cfRange, &range)!, &result) == .success,
+          let string = result as? NSAttributedString, string.length > 0,
+          // Apps name the font `AXFont`, not the header's kAXFontTextAttribute (`AXFontText`); either is taken.
+          let font = (string.attribute(NSAttributedString.Key("AXFont"), at: 0, effectiveRange: nil) ?? string.attribute(NSAttributedString.Key("AXFontText"), at: 0, effectiveRange: nil)) as? [String: Any],
+          let size = (font["AXFontSize"] as? NSNumber)?.doubleValue, size > 0 else { return nil }
+    return size
+  }
+
   static func windows(_ app: AXUIElement) -> [AXUIElement] { value(app, kAXWindowsAttribute) as? [AXUIElement] ?? [] }
 
   /**

@@ -134,11 +134,11 @@ final class Observer {
   private func focused(_ element: AXUIElement) {
     guard let frame = AX.frame(element), frame.width > 0, frame.height > 0, frame.intersects(desktop) else { return }
     let r = inDesktop(frame), box: [String: Double] = ["x": r[0], "y": r[1], "width": r[2], "height": r[3]]
-    let role = AX.role(element) ?? ""
+    let role = AX.role(element) ?? "", fontSize = AX.fontSize(element)
     lock.lock(); defer { lock.unlock() }
     guard let t = elapsed() else { return }
     if let last = focusLog.last, last["box"] as? [String: Double] == box, last["role"] as? String == role { return }
-    focusLog.append(["t": t, "box": box, "role": role])
+    focusLog.append(["t": t, "box": box, "role": role].merging(fontSize.map { ["fontSize": $0] } ?? [:]) { a, _ in a })
   }
 
   // MARK: Other input, on the tap's own thread
