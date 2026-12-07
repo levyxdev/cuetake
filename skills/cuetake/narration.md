@@ -53,7 +53,7 @@ To change the picture as the voice names something, wait for that word of the Li
 const build = d.say('build');           // "First to-spec, then TDD."
 await d.focus(spec);
 await build.word('TDD');                // resolves as the voice starts "TDD"
-d.focus(tdd);
+await d.focus(tdd);
 await build;
 ```
 

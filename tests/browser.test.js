@@ -12,6 +12,7 @@ import { followTabs } from '../src/follow-tabs.js';
 import { timelineOf, recordScenario, renderTake, verifyTake } from '../src/pipeline.js';
 import { renderFinal, inspectFinal, extractFrame, composePreview } from '../src/render.js';
 import { merge, withDefaults } from '../src/edit.js';
+import { timeMap } from '../src/time-map.js';
 import { layout, previewSheet, outputSize } from '../src/stage.js';
 import { forRender } from '../src/styles.js';
 import { withRows } from '../src/narration.js';
@@ -429,6 +430,37 @@ test('Capture keeps one Source and one Timeline through a full navigation and a 
     expect(after[0]).toBeLessThan(80);
     expect(capture.pageFrames.length).toBeGreaterThan(0);
   } finally { await cleanup(); await browser.close(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 60_000);
+
+test('after a page change the Director holds the next action the camera follows until the camera can be on it in the Final', async () => {
+  const page = (color, next) => `<body style="margin:0;background:${color}"><a href="${next}" style="display:block;width:200px;height:100px">Next</a><button style="margin:200px">Go</button></body>`;
+  const server = await sites({ '/': page('rgb(220,30,30)', '/next'), '/next': page('rgb(30,180,60)', '/last'), '/last': page('rgb(30,60,200)', '/') });
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-navigation-pace-'));
+  try {
+    const { sessionId } = await startRecording(`http://127.0.0.1:${server.port}/`, { width: 640, height: 400, resolutionScale: 1, fps: 30, outputDir: dir, deferCapture: true });
+    const recorded = getRecordingPage(sessionId);
+    const capture = await beginCapture(sessionId), startedAtMs = Date.parse(capture.startedAt);
+    const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [] }, edit = withDefaults({});
+    const d = createDirector(capture.tabs, { startedAt: startedAtMs, fps: 30, speed: 4, edit }, notes);
+    // A click on a link, then a click on the new page; then a load fast-forwarded, then a focus.
+    await d.click(d.page.getByRole('link'));
+    await d.page.waitForURL('**/next');
+    await d.click(d.page.getByRole('button'));
+    await d.fastForward(() => d.page.goto(`http://127.0.0.1:${server.port}/last`));
+    await d.focus(await d.page.getByRole('button').boundingBox());
+    const timeline = await collectTimeline(recorded, startedAtMs);
+    const { tabs: [{ navigations }] } = await stopRecording(sessionId);
+    const [first, second] = navigations.filter(n => n.t > 0), { lead, response, rest } = edit.camera;
+    const clicks = timeline.events.filter(e => e.type === 'click');
+    expect(clicks).toHaveLength(2);
+    // No sooner than the camera has eased out, the page has loaded, the camera has rested and headed in.
+    expect(clicks[1].t).toBeGreaterThanOrEqual(Math.max(first.t + response, first.end) + rest + lead - 0.01);
+    // The second load plays faster in the Final, so the focus waits only for what the Final shows of it.
+    const map = timeMap(notes.forwarded.map(({ t, end, rate }) => ({ start: t, end, rate })), 60);
+    const due = Math.max(map.outputAt(second.t) + response, map.outputAt(second.end)) + rest + lead;
+    expect(map.outputAt(notes.focus[0].t)).toBeGreaterThanOrEqual(due - 0.01);
+    expect(map.outputAt(notes.focus[0].t)).toBeLessThan(due + 0.2);
+  } finally { await cleanup(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 60_000);
 
 test('Capture notes the same-document navigations that change the page, but not a replaceState', async () => {
@@ -936,7 +968,7 @@ test('the Director refuses a focus on a locator at the call, saying how to pass 
     expect(() => d.focus(save)).toThrow("d.focus needs a box { x, y, width, height } of finite numbers, but got the locator getByRole('button', { name: 'Save' }); pass its box in CSS pixels, as d.focus(await locator.boundingBox()), or d.focus(await d.scroll(locator)) to scroll it into view first");
     // A hidden element has no box, so boundingBox() gives null.
     expect(() => d.focus(null)).toThrow('d.focus needs a box { x, y, width, height } of finite numbers, but got null, as boundingBox() gives for an element that is hidden or gone');
-    d.focus(await save.boundingBox());
+    await d.focus(await save.boundingBox());
     expect(notes.focus).toMatchObject([{ box: { x: expect.any(Number), y: expect.any(Number), width: expect.any(Number), height: expect.any(Number) }, tab: 0 }]);
   } finally { await browser.close(); }
 }, 30_000);

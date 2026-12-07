@@ -215,7 +215,9 @@ async function capturePage(scenario, config, dir, { authState, headed, voiced })
     const startedAtMs = Date.parse(capture.startedAt);
     const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], elements: [], masks: [] };
     const ran = new AbortController();
-    const director = createDirector(capture.tabs, { startedAt: startedAtMs, fps: config.capture.fps, voiced, ...config.director, signal: ran.signal }, notes);
+    // The camera and Tabs as the first Edit will hold them (createEdit), so the Director paces the actions after a page change for that camera.
+    const edit = withDefaults({ camera: config.camera, tabs: config.tabs });
+    const director = createDirector(capture.tabs, { startedAt: startedAtMs, fps: config.capture.fps, voiced, ...config.director, signal: ran.signal, edit }, notes);
     const evidence = await scenario.run(director).finally(() => ran.abort());
     await capture.tabs.started();
     await capture.tabs.front.page.screenshot({ path: join(dir, 'poster.png') });

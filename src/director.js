@@ -5,6 +5,10 @@ import { carried, seenBy, windowMaps } from './tabs.js';
 import { EFFECT_NAMES, MASK_EFFECTS, paramProblems } from './masks.js';
 import { wordInLine } from './narration.js';
 import { isAppLocator } from './app-locators.js';
+import { DEFAULT_STYLE } from './edit.js';
+import { earliestTarget } from './final-camera.js';
+import { navigationsSince } from './tab-capture.js';
+import { timeMap } from './time-map.js';
 
 /** Milliseconds between the Director's checks of what a mask's locator matches, so a replaced element is followed. */
 const REWATCH_MS = 100;
@@ -190,6 +194,13 @@ function notBox(value) {
   return typeof value === 'string' ? `'${value}'` : String(value);
 }
 
+/** Seconds the camera waits for a page to finish loading before the next action that takes it fails the Take. */
+const LOAD_TIMEOUT_S = 30;
+/** Milliseconds between checks of whether a page has finished loading. */
+const LOAD_POLL_MS = 50;
+/** Seconds a fast-forward still running is taken to go on, so the Final's clock can place the moments inside it. */
+const RUNNING_S = 3600;
+
 /** How the Director's messages name what the viewer hears: a Take's page, or its Apps. */
 const PAGE = { is: 'the page is', it: 'it' };
 export const APPS = { is: 'the Apps are', it: 'them' };
@@ -203,28 +214,68 @@ export const options = (value, key) => typeof value === 'number' ? { [key]: valu
  * { t, end? }), timed from `startedAt` (epoch ms) and
  * noted in `notes`. `front()` is the Tab a focus target is in. `state.waited` turns true once the
  * Scenario first waits. `audible` names what is heard in its messages: the page, or the Apps (APPS).
+ * `timelineSoFar()` gives a page Take's Timeline so far, as far as the camera needs it after a page
+ * change (cameraFree), and `edit` the camera and Tabs settings the first Edit will hold.
  */
-export function clockOf({ startedAt, voiced = null, audible = PAGE }, notes, front) {
+export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAULT_STYLE, timelineSoFar = () => null }, notes, front) {
   const { focus: focusTargets, said, forwarded } = notes, hidden = notes.hidden ??= [], heard = notes.heard ??= [];
   const state = { waited: false, forwarding: null };
   // Node's clock, not a page's, since the page in front may close mid-wait.
   const wait = ms => { state.waited = true; return new Promise(resolve => setTimeout(resolve, Math.max(0, ms))); };
   const time = () => (Date.now() - startedAt) / 1000;
   /**
+   * The Final's clock so far: the time map of the fast-forwards noted. One still running is taken to go
+   * on at its rate, which places each moment inside it no later in the Final than it will be, and two
+   * moments no further apart.
+   */
+  function finalSoFar() {
+    const now = time(), running = state.forwarding ? [{ ...state.forwarding, end: now + RUNNING_S }] : [];
+    return timeMap([...forwarded, ...running].map(({ t, end, rate }) => ({ start: t, end, rate })), now + RUNNING_S);
+  }
+  /**
+   * Waits until the camera may take a target now: after a page change, a target the Scenario adds next
+   * comes no sooner in the Final than the camera can be on it, eased out to wide, the page loaded,
+   * rested, then `lead` to head in (final-camera.js earliestTarget, the code Render's camera follows).
+   * Capture knows the camera as the first Edit will hold it (`edit`), and places the Timeline so far in
+   * the Final by the fast-forwards noted, so a load inside `d.fastForward` waits only for what the Final
+   * shows of it, and a wait inside one lasts `rate` times longer. While a page is still loading (a
+   * navigation ending at Infinity, committed or not) it waits for the load to end. An Edit that later
+   * retimes the camera keeps the rest anyway: Render heads in later.
+   */
+  async function cameraFree() {
+    for (const since = time(); ;) {
+      const sofar = timelineSoFar();
+      if (!sofar) return;
+      const loading = sofar.events.find(event => event.type === 'navigate' && event.end === Infinity);
+      if (loading) {
+        if (time() - since > LOAD_TIMEOUT_S) throw new Error(`Tab ${loading.tab}'s page has been loading ${loading.url} since ${loading.t.toFixed(2)} s; the camera takes the next target only once the page has loaded, as its load event says`);
+        await wait(LOAD_POLL_MS);
+        continue;
+      }
+      const map = finalSoFar(), late = earliestTarget(sofar, edit, map) - map.outputAt(time());
+      if (late <= 0) return;
+      await wait(late * 1000 * (state.forwarding?.rate ?? 1));
+    }
+  }
+  /**
    * Adds a camera target at `at` (now by default; a bare number is `at`), refusing at the call what the
    * camera could not frame, such as a locator. The camera is on it by then and stays `for` seconds, or
-   * until `end()` is called on what it returns, then leaves at once; with neither, it stays until
-   * something else takes the camera (camera.js).
+   * until `end()` is called on the shot it resolves to, then leaves at once; with neither, it stays until
+   * something else takes the camera (camera.js). Without `at` it first waits until the camera may take
+   * it (cameraFree), so the Scenario awaits it before what should follow the camera's arrival.
    */
   function focus(box, opts) {
-    const { at: t = time(), for: seconds } = opts !== null && typeof opts === 'object' ? opts : opts === undefined ? {} : { at: opts };
+    const { at: given, for: seconds } = opts !== null && typeof opts === 'object' ? opts : opts === undefined ? {} : { at: opts };
     const shown = value => typeof value === 'string' ? `'${value}'` : value;
     if (!isBox(box)) throw new Error(`d.focus needs a box { x, y, width, height } of finite numbers, but got ${notBox(box)}`);
-    if (!Number.isFinite(t)) throw new Error(`d.focus needs its time in seconds as a finite number, not ${shown(t)}`);
+    if (given !== undefined && !Number.isFinite(given)) throw new Error(`d.focus needs its time in seconds as a finite number, not ${shown(given)}`);
     if (seconds !== undefined && !(typeof seconds === 'number' && seconds >= 0 && Number.isFinite(seconds))) throw new Error(`d.focus lasts a number of seconds of at least 0, not ${shown(seconds)}`);
-    const target = { t, ...(seconds !== undefined && { until: t + seconds }), box: { x: box.x, y: box.y, width: box.width, height: box.height }, tab: front() };
-    focusTargets.push(target);
-    return { end() { if (target.until === undefined) target.until = Math.max(t, time()); } };
+    const shot = t => {
+      const target = { t, ...(seconds !== undefined && { until: t + seconds }), box: { x: box.x, y: box.y, width: box.width, height: box.height }, tab: front() };
+      focusTargets.push(target);
+      return { end() { if (target.until === undefined) target.until = Math.max(t, time()); } };
+    };
+    return given === undefined ? cameraFree().then(() => shot(time())) : Promise.resolve(shot(given));
   }
   /**
    * Runs `action`, a wait the viewer need not sit through, such as `() => reply.waitFor()`;
@@ -313,7 +364,7 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE }, notes, fro
     if (!hearing()) throw new Error(`d.mute was called while ${audible.is} not heard; unmute ${audible.it} first with d.unmute()`);
     hearing().end = time();
   }
-  return { state, wait, time, at, focus, fastForward, say, hideCursor, showCursor, assertCursorShown, unmute, mute };
+  return { state, wait, time, at, cameraFree, focus, fastForward, say, hideCursor, showCursor, assertCursorShown, unmute, mute };
 }
 
 /**
@@ -327,13 +378,29 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE }, notes, fro
  * (`masks`). `voiced` maps the Narration's Line ids to their Lines ({ id, text, duration, words? }), or is null
  * without one. `speed` scales every move, pause and typing delay it chooses; `seed` picks one of many
  * equally human ways to move. `signal` aborts once the Scenario has run, when masks stop following.
+ * `edit` holds the camera and Tabs settings the first Edit will have, which pace the actions after a
+ * page change (clockOf, cameraFree).
  */
-export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1, seed = 1, signal }, notes) {
+export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1, seed = 1, signal, edit = DEFAULT_STYLE }, notes) {
   const { wide: wideWindows, pointer, elements = [], masks = [], scrolls = [], replaced = [] } = notes;
   Object.assign(notes, { elements, masks, scrolls, replaced });
   let cursor = { x: 0, y: 0, tab: tabs.front.id };
   const rand = random(seed);
-  const clock = clockOf({ startedAt, voiced }, notes, () => tabs.front.id), { wait, time, focus, fastForward, say, hideCursor, showCursor } = clock;
+  /**
+   * The Timeline so far, as far as the camera needs it after a page change: the Tabs, which is in front
+   * from when, and each navigation of a Tab still open, one still loading ending at Infinity.
+   */
+  const timelineSoFar = () => {
+    const list = tabs.list();
+    return {
+      viewport: list[0].viewport, tabs: list.map(({ id, opener, viewport }) => ({ id, opener, viewport })),
+      events: [
+        ...list.filter(tab => !tab.closedMs).flatMap(tab => navigationsSince(tab.page, startedAt).map(navigation => ({ type: 'navigate', ...navigation, tab: tab.id }))),
+        ...tabs.fronts.filter(front => front.ms > startedAt).map(front => ({ type: 'front', t: (front.ms - startedAt) / 1000, tab: front.tab })),
+      ],
+    };
+  };
+  const clock = clockOf({ startedAt, voiced, edit, timelineSoFar }, notes, () => tabs.front.id), { wait, time, focus, fastForward, say, hideCursor, showCursor } = clock;
   const pause = name => wait(pauseMs(name, speed, rand));
   /** Moves the front Tab's mouse; where its page cannot see the pointer, the Director notes the path itself. */
   async function point(front, x, y) {
@@ -371,7 +438,9 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
   }
   const move = (x, y, duration) => glide({ x, y }, { duration });
   // Clicks, typing, drags and cursor shapes are recorded by the in-page probe; only deliberate camera choices live here.
+  // An action the camera follows first waits until the camera may take it after a page change (cameraFree).
   async function act({ focus: follow = true }, action) {
+    if (follow !== false) await clock.cameraFree();
     const start = time();
     try { return await action(); }
     finally { if (follow === false) wideWindows.push({ start, end: time() }); }

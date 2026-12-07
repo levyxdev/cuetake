@@ -259,6 +259,15 @@ export function captureSeconds({ paints, navigations, sameDocument, startedAtMs 
   };
 }
 
+/**
+ * The navigations of a Tab's page noted so far, as captureSeconds gives them but in seconds since
+ * `startedAtMs`, one still loading ending at Infinity; none for a page that is not watched (watchNavigations).
+ */
+export function navigationsSince(page, startedAtMs) {
+  const state = captures.get(page);
+  return state ? captureSeconds({ ...state, paints: [], startedAtMs }, Infinity).navigations : [];
+}
+
 /** The times of the first `count` frames of the Source in `bytes`, in seconds. */
 async function packetTimes(bytes, count = 300) {
   const track = await new Input({ formats: ALL_FORMATS, source: new BufferSource(bytes) }).getPrimaryVideoTrack();

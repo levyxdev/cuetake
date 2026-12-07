@@ -7,7 +7,8 @@
  * it ends or something else takes the camera; the camera moves on critically damped springs, so it
  * eases in, never overshoots and settles quickly enough to keep text readable. Because
  * the whole Timeline is known in advance, the camera starts moving `lead` seconds before each
- * action and every Final ends on the wide shot.
+ * action and every Final ends on the wide shot. A page changes only in the wide shot: the camera
+ * leaves for each navigation as it starts, and rests wide once the new page has loaded.
  *
  * Everything here is in CSS pixels of the captured viewport and seconds of the Final.
  */
@@ -35,7 +36,7 @@ export function cropAround(x, y, zoom, viewport) {
  * zoom: the camera heads to its box `lead` before its `t`, so it is there when the Scenario asked, and
  * leaves at once at its `until`, or, with none, when something else takes the camera. It replaces the
  * automatic targets (clicks, typing, drags) from `lead` before it to its end, or, open, to its `t`,
- * unless a cut or a scroll ends it first. A shot takes the camera from what came before it, though not
+ * unless a break ends it first. A shot takes the camera from what came before it, though not
  * before the moment an earlier shot was called; one that would barely zoom (below `minZoom`) holds the
  * camera at zoom 1.
  *
@@ -46,16 +47,22 @@ export function cropAround(x, y, zoom, viewport) {
  *
  * A segment taken ends where the next starts, so the camera moves straight there, and each target's
  * `start` and `end` say when the camera frames it. Segments stop `endWide` before the Final ends. None
- * spans one of the `cuts` or the `scrolls` ({ start, end } each): the camera cuts to wide at a cut's
- * start, and is back wide `response` before a scroll starts, and it stays wide until either ends, so the
- * page never moves or changes under a zoom. A shot ends there, and the targets on either side never
- * share a segment.
+ * spans a break, where the camera is wide, so the page never moves or changes under a zoom: one of the
+ * `cuts` (times), where the window shows another Tab and the camera cuts to wide; one of the
+ * `navigations` ({ start, end }), which the camera leaves as it starts, easing out as it leaves a shot,
+ * until it rests (wideFor); or one of the `scrolls` ({ start, end }), wide from `response` before it
+ * until it ends. A shot ends there, and the targets on either side never share a segment. A target
+ * that comes too soon after a break, as when an Edit retimes the camera, is headed in to once the break
+ * ends, late, rather than cutting the break short.
  */
-export function zoomSegments(targets, viewport, camera, duration, cuts = [], scrolls = []) {
-  const { lead, hold, chainGap, minZoom, endWide, response = 0 } = camera;
+export function zoomSegments(targets, viewport, camera, duration, { cuts = [], navigations = [], scrolls = [] } = {}) {
+  const { lead, hold, chainGap, minZoom, endWide, response } = camera;
   const last = duration - endWide;
-  // Where the camera is wide: from each cut, and from `response` before each scroll, until it ends.
-  const breaks = [...cuts, ...scrolls.map(s => ({ start: s.start - response, end: s.end }))];
+  const breaks = [
+    ...cuts.map(t => ({ start: t, end: t })),
+    ...navigations.map(navigation => wideFor(navigation, camera)),
+    ...scrolls.map(s => ({ start: s.start - response, end: s.end })),
+  ];
   const started = t => breaks.filter(b => b.start <= t);
   const wideUntil = t => Math.max(-Infinity, ...started(t).map(b => b.end));
   const nextBreak = t => Math.min(Infinity, ...breaks.filter(b => b.start > t).map(b => b.start));
@@ -100,6 +107,13 @@ export function zoomSegments(targets, viewport, camera, duration, cuts = [], scr
   return segments;
 }
 
+/**
+ * The span of the Final a navigation ({ start, end }, the page loading until `end`) keeps the camera
+ * wide: from its start, as the camera eases out over `response`, until it is wide and the page has
+ * loaded, whichever is later, and `rest` seconds more, wide and still, before it may head in again.
+ */
+export const wideFor = ({ start, end }, { response, rest }) => ({ start, end: Math.max(start + response, end) + rest });
+
 /** The center nearest `center` whose view, `half` wide on each side, holds `low` to `high`. */
 const reach = (center, low, high, half) => clamp(center, high - half, low + half);
 
@@ -143,10 +157,11 @@ export function intents(segments, viewport, camera, pointerAt) {
 /**
  * The visible viewport crop for every output frame. The intent is followed by two critically damped
  * springs in series on center and log-zoom, which ease each move in and out and settle in about
- * `response` seconds. At the start of each of the `cuts` the camera is wide at once.
+ * `response` seconds. At each of the `cuts` (times) the camera is wide at once; it eases out of the
+ * `navigations` and `scrolls` like anything else (zoomSegments).
  */
-export function cameraTrack({ targets, viewport, camera, duration, fps, pointerAt, cuts = [], scrolls = [] }) {
-  const intentAt = intents(zoomSegments(targets, viewport, camera, duration, cuts, scrolls), viewport, camera, pointerAt);
+export function cameraTrack({ targets, viewport, camera, duration, fps, pointerAt, cuts = [], navigations = [], scrolls = [] }) {
+  const intentAt = intents(zoomSegments(targets, viewport, camera, duration, { cuts, navigations, scrolls }), viewport, camera, pointerAt);
   // The pair settles about as fast as one spring with omega 4 / response.
   const omega = 6.8 / camera.response, steps = 4, dt = 1 / (fps * steps);
   const start = intentAt(0);
@@ -156,7 +171,7 @@ export function cameraTrack({ targets, viewport, camera, duration, fps, pointerA
     velocity[key] += (omega * omega * (target[key] - position[key]) - 2 * omega * velocity[key]) * dt;
     position[key] += velocity[key] * dt;
   };
-  const track = [], cutTimes = cuts.map(c => c.start).toSorted((a, b) => a - b);
+  const track = [], cutTimes = cuts.toSorted((a, b) => a - b);
   let cut = 0;
   for (let i = 0, frames = Math.round(duration * fps); i < frames; i++) {
     const goal = intentAt(i / fps);

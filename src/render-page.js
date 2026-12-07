@@ -976,7 +976,7 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
      */
     draw(t, cropAt) {
       const viewAt = time => cameraView(cropAt(time), stage, viewport), view = viewAt(t), source = map.sourceAt(t);
-      const span = compositor.blurs ? exposure(t, edit.output.fps, edit.output.shutter, shownTabs.cuts.map(cut => cut.start)) : null, startView = span && viewAt(span.start);
+      const span = compositor.blurs ? exposure(t, edit.output.fps, edit.output.shutter, shownTabs.cuts) : null, startView = span && viewAt(span.start);
       const views = moments(t, span, span ? cameraMoved(startView, view) : 0, spacing).map(time => time === t ? view : viewAt(time));
       // The window's effects are drawn once, under the tab it shows first. Each window carries the masks on its Tab.
       const maskedNow = masks.at(t);

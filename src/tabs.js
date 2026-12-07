@@ -53,11 +53,11 @@ export function windowMaps(tabs, viewport, placement = []) {
  * What the Final shows of the Tabs through the Take. `at(t)` lists, at Final time `t`, what to draw in
  * order, each as `{ tab, popup, opacity, scale }`: the tab the window shows (two while one fades into
  * the next), then each popup window over it, opener first. The window shows the Tab in front, or, while
- * a popup is in front, the tab beneath it; the popups between them show over it. `cuts` are where the
- * camera cuts to wide, as Final spans { start, end } it stays wide through (camera.js): each time the
- * window starts showing another tab, for an instant, and each navigation of a page drawn as it starts
- * (pageChanges: a page load until it has loaded, a same-document one for an instant), so a page changes
- * only in the wide shot.
+ * a popup is in front, the tab beneath it; the popups between them show over it. `cuts` are the Final
+ * times the window starts showing another tab, where the camera cuts to wide; `navigations` are the
+ * Final spans { start, end } of each navigation of a page drawn as it starts (pageChanges: a page load
+ * until it has loaded, a same-document one for an instant), which the camera steps back for (camera.js),
+ * so a page changes only in the wide shot.
  *
  * Tabs switch in Source time (the Timeline's `front` events; the first Tab is in front until one) and
  * their transitions keep their pace in Final time: `style` is the Edit's `tabs`, whose `transition` is
@@ -105,9 +105,9 @@ export function tabTrack({ tabs, events = [], viewport }, style, map) {
     return [...shown, ...popups.map(({ from, ...drawn }) => drawn)];
   };
   const navigations = pageChanges(events).map(({ t, end, tab }) => ({ start: map.outputAt(t), end: map.outputAt(end), tab }))
-    .filter(navigation => at(navigation.start).some(drawn => drawn.tab === navigation.tab));
-  const cuts = [...switches.map(({ t }) => ({ start: t, end: t })), ...navigations.map(({ start, end }) => ({ start, end }))];
-  return { cuts: cuts.toSorted((a, b) => a.start - b.start), at };
+    .filter(navigation => at(navigation.start).some(drawn => drawn.tab === navigation.tab))
+    .map(({ start, end }) => ({ start, end })).toSorted((a, b) => a.start - b.start);
+  return { cuts: switches.map(({ t }) => t), navigations, at };
 }
 
 /**

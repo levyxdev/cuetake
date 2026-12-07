@@ -24,6 +24,7 @@ export const config = {
     hold: 1.5,
     chainGap: 2,
     response: 0.6,
+    rest: 0.3,
     follow: true,
     endWide: 1.5,
   },
@@ -44,7 +45,7 @@ export async function run(d) {
 
 Only `name` and `url` are required in config; a Scenario of a desktop App names `app` instead of `url` (see Apps below). Other fields use the shown defaults, except that the `viewport` defaults to the one its Look names, if any, and an App's Desktop is decided at Capture (see Apps below). `director.speed` scales how fast the Director moves, pauses and types (`1.25` is a quarter faster); `director.seed` picks another, equally human way to move. `look` names the Look the Scenario records with, so it records the same way each time: a Scenario written for `vertical`, whose focus boxes assume its 1280×960 viewport, names `look: 'vertical'`. `record --look` replaces it for one Take, and `record` stops when the Look named is in no Home and comes with no CueTake; it reports the Look it used under `look`. Capture FPS accepts 30 or 60. Resolution scale accepts 1 to 4: how many device pixels Capture draws for each CSS pixel, so text the camera zooms in on stays sharp, as does an image the page shows smaller than its own size. Left unset, it is 2, or 1 when `doctor` finds Chromium drawing without a GPU, which `record` reports under `capture`. 3 or 4 keeps text sharper when a `vertical` Look zooms in to 5, but the browser may not record a page that moves all over, such as a scroll or a full-page animation, that large without dropping frames (on an Apple M4, 3 kept about 35 frames a second and 4 about 20): choose it for a page that mostly holds still. When `record` warns that the browser fell behind, lower the scale a step. Widths and heights must be even. `title` names the Title, the demo's name shown above the window for the whole Final, as a little HTML that marks the words to style apart, such as `<b>` or `<span class="accent">`; `record` copies it into the Edit's `title.html`, where it can be changed and rendered again, and a Look that styles it shows it ([styling.md](styling.md)). The default styling shows none, so the same Take renders as a 16:9 Final without it. Capture records what each Tab, or the Apps, play aloud, their Sound, but the Final plays it only where the Scenario unmutes it (see Sound below); a voiced Narration is added with `record --narration` ([narration.md](narration.md)).
 
-`run` may navigate, submit forms and reload: one Take records through each, and the Timeline notes each navigation of a Tab's page as a `navigate` event, from its request until the page has loaded. Which navigations change the page, and how the camera cuts to wide for each, is in [directing.md](directing.md), A page change. Login still happens in `prepare`, before capture. Capture runs headless; pass `--headed` to `record` to watch it. Headless Chromium renders the generic `monospace` family as Courier rather than Menlo, so record with `--headed` when a page relies on it. Capture is variable frame rate: static scenes reduce cadence and moving scenes can drop frames, so report the observed stats in `capture.json`, not a promise of 60 independent page frames each second.
+`run` may navigate, submit forms and reload: one Take records through each, and the Timeline notes each navigation of a Tab's page as a `navigate` event, from its request until the page has loaded. Which navigations change the page, how the camera steps back and rests wide for each, and how the Take holds the next action for it, is in [directing.md](directing.md), A page change. Login still happens in `prepare`, before capture. Capture runs headless; pass `--headed` to `record` to watch it. Headless Chromium renders the generic `monospace` family as Courier rather than Menlo, so record with `--headed` when a page relies on it. Capture is variable frame rate: static scenes reduce cadence and moving scenes can drop frames, so report the observed stats in `capture.json`, not a promise of 60 independent page frames each second.
 
 ## Director
 
@@ -60,7 +61,7 @@ Only `name` and `url` are required in config; a Scenario of a desktop App names 
 | `type(locator, text, { msPerChar=70, replace, focus })` | Click a field, then type with uneven per-character delays averaging `msPerChar`, longer after a word. It types after what the field holds; `replace: true` first selects it with Select All, so the new text types over it and the field never shows empty, as when searching again in the same box. With `''`, it empties the field, and on a target that is not a text field it fails the Take. |
 | `drag({x,y}, {x,y}, { duration, focus })` | Move to the start, press, move more slowly than an empty-handed move, then release. |
 | `scroll(locator, { block='start', inline='nearest', duration })` | Scroll until the target shows where `block` (vertically) and `inline` (sideways) put it in what scrolls it, named as `scrollIntoView` names them: `'start'`, `'center'`, `'end'` or `'nearest'`; `start` and `end` leave a tenth of the view at the edge. It turns the wheel a little each frame, the page first, then each container inside it, diagonally where one scrolls both ways, and moves the cursor onto a container first when a wheel where it rests would scroll something else. Returns the target's box on the page. See Scrolling below. |
-| `focus({x,y,width,height}, { at, for })` | Put the camera on a box in CSS pixels (Desktop points for an App) at `at` seconds, the current time by default; a bare number is `at`. The camera is already on it then, stays `for` seconds, or until `end()` is called on what it returns, and leaves at once. With neither, it stays until something else takes the camera. It takes a box, not a locator: `d.focus(await locator.boundingBox())`. See [directing.md](directing.md), Camera. |
+| `focus({x,y,width,height}, { at, for })` | Put the camera on a box in CSS pixels (Desktop points for an App) at `at` seconds, the current time by default; a bare number is `at`. The camera is already on it then, stays `for` seconds, or until `end()` is called on the shot it resolves to, and leaves at once. With neither, it stays until something else takes the camera. Await it: without `at`, after a page change it resolves once the camera can be on the box ([directing.md](directing.md), A page change). It takes a box, not a locator: `await d.focus(await locator.boundingBox())`. See [directing.md](directing.md), Camera. |
 | `say(id, text?)` | Start a Narration Line. With `--narration` it waits until the Line's audio ends; without, `text` is required and it does not wait. Its `word(text)` waits until the voice reaches that text of the Line. See [narration.md](narration.md). |
 | `fastForward(wait, { rate=4, badge })` | Run `wait`, a function that waits on the page, such as `() => reply.waitFor()`, and return its result; the Final plays that span `rate` times faster. `badge: true` or `false` shows or hides the fast-forward badge whatever the span's length (see below). |
 | `mask(locator, { effect='blur', ... })` | Mask every element the locator matches, in any Tab, from now until the returned `end()` is called or the Take ends. `effect` is `'blur'`, `'cover'` or `'spotlight'`. See Masks below. |
@@ -93,7 +94,7 @@ Capture records the Sound of every Tab into its Source, unprocessed and on the S
 
 ```js
 await d.click(d.page.getByRole('button', { name: 'Play' }));
-const lesson = d.focus(await d.page.locator('video').boundingBox());   // the camera stays on what plays
+const lesson = await d.focus(await d.page.locator('video').boundingBox());   // the camera stays on what plays
 d.unmute();
 await d.page.getByText('Lesson complete').waitFor();
 d.mute();
@@ -114,7 +115,7 @@ Scroll to the element the viewer should see, never by a distance: the page's lay
 
 ```js
 const install = d.page.getByRole('heading', { name: 'Installation' });
-d.focus(await d.scroll(install));               // the section, framed once the page has stopped
+await d.focus(await d.scroll(install));         // the section, framed once the page has stopped
 await d.scroll(d.page.getByRole('cell', { name: 'Total' }), { block: 'center', inline: 'nearest' });
 ```
 
