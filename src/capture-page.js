@@ -1,8 +1,8 @@
 /**
  * Runs inside Chromium, in the recorder page (see tab-capture.js). Records each Tab it is given into its
  * Source: the tab's frames go through a WebCodecs encoder chosen for this machine (firstEncoder) and its
- * Sound through Opus, into an MP4 that Mediabunny writes in positioned chunks. The chunks wait as Blobs,
- * which the browser keeps outside the page, and go to Node once the Tab stops (heldSource).
+ * Sound through Opus, into an MP4 that Mediabunny writes in positioned chunks, each downloaded to Node as
+ * it is written (sourceDownloads).
  *
  * Times: a Source starts at its first frame. A frame carries a timestamp on a clock of its own, so a frame
  * is placed by its distance from the first, and the first is tied to the epoch by the frame that reached
@@ -51,20 +51,24 @@ const captures = new Map();
 const stage = name => { window.__cuetakeCaptureStage = name; };
 
 /**
- * Holds Mediabunny's positioned chunks of a Source until `send` posts them to Node, in the order they were
- * written. Posting them while the Tab records cost it about a quarter of its frames at resolution scale 2
- * on an Apple M4; holding them as Blobs cost none.
+ * Hands Mediabunny's positioned chunks of the Source `key` to Node as they are written, each as a download
+ * named `cuetake-source-<key>-<index>-<byte offset>.bin`, which the browser saves to disk itself and Node
+ * writes into the Source (tab-capture.js). On an Apple M4, posting them from the page cost the tab about a
+ * quarter of its frames at resolution scale 2, and holding them until the Tab stopped ran out of Blob
+ * storage near 500 MB, about a minute of a page that moves; a download costs neither. `sent` counts them.
  */
-function heldSource() {
-  const chunks = [];
+function sourceDownloads(key) {
+  let sent = 0;
   return {
-    writable: new WritableStream({ write({ data, position }) { chunks.push({ blob: new Blob([data]), position }); } }),
-    async send(key) {
-      for (const { blob, position } of chunks.splice(0)) {
-        const response = await fetch(`/source/${key}?at=${position}`, { method: 'POST', body: blob });
-        if (!response.ok) throw new Error(`Writing the Source failed: ${response.status}`);
-      }
-    },
+    writable: new WritableStream({
+      write({ data, position }) {
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(new Blob([data], { type: 'application/octet-stream' }));
+        link.download = `cuetake-source-${key}-${sent++}-${position}.bin`;
+        link.click();
+      },
+    }),
+    sent: () => sent,
   };
 }
 
@@ -103,8 +107,8 @@ export async function start({ key, width, height, fps }) {
     if (!chosen) { first.value.close(); throw new Error(`No video encoder in this browser records ${size.width}×${size.height} at ${fps} fps`); }
 
     stage('opening the Source');
-    state.held = heldSource();
-    state.output = new MB.Output({ format: new MB.Mp4OutputFormat({ fastStart: false }), target: new MB.StreamTarget(state.held.writable, { chunked: true, chunkSize: 8 << 20 }) });
+    state.downloads = sourceDownloads(key);
+    state.output = new MB.Output({ format: new MB.Mp4OutputFormat({ fastStart: false }), target: new MB.StreamTarget(state.downloads.writable, { chunked: true, chunkSize: 8 << 20 }) });
     const video = new MB.EncodedVideoPacketSource(chosen.name);
     state.output.addVideoTrack(video);
     const audio = soundTwin && new MB.EncodedAudioPacketSource('opus');
@@ -206,7 +210,8 @@ function closeEncoders({ encoder, soundEncoder }) {
 
 /**
  * Stops recording `key`, or reads what it recorded until its tab closed, and finishes its Source. Returns
- * when the Source started and stopped on the epoch; its `frames`, the `droppedFrames` the encoder could not
+ * how many `chunks` of it the page downloaded, which Node waits for; when the Source started and stopped
+ * on the epoch; its `frames`, the `droppedFrames` the encoder could not
  * take in time and the `behindFrames` that reached it while it was behind (BEHIND_QUEUE), each in
  * milliseconds from its start; the track settings and the encoder.
  */
@@ -228,14 +233,13 @@ export async function stop(key) {
     await state.muxed;
     if (state.error) throw new Error(state.error);
     await state.output.finalize();
-    await state.held.send(key);
   } catch (error) {
     await state.output.cancel().catch(() => {});
     throw error;
   } finally { closeEncoders(state); }
   const { config, rateControl } = state.chosen;
   return {
-    startedAtMs: state.startedAtMs, stoppedAtMs, settings: state.settings, audio: state.audio, frames: state.frames, droppedFrames: state.droppedFrames, behindFrames: state.behindFrames,
+    chunks: state.downloads.sent(), startedAtMs: state.startedAtMs, stoppedAtMs, settings: state.settings, audio: state.audio, frames: state.frames, droppedFrames: state.droppedFrames, behindFrames: state.behindFrames,
     encoder: { codec: config.codec, hardwareAcceleration: config.hardwareAcceleration, rateControl },
   };
 }
