@@ -1,0 +1,18 @@
+# A Tab's Source is encoded by what the machine offers
+
+Capture encodes each Tab's frames with WebCodecs in the recorder page and writes the Source as an MP4, instead of handing the tab's stream to MediaRecorder. Before a Tab records, the page asks the browser which encoder takes the Source's size and uses the first of: hardware H.264, hardware HEVC, software VP9. A quantizer keeps the picture at a constant quality where the encoder offers one, as Render does (ADR 0001). The Sound goes through Opus into the same file. MediaRecorder's software VP9 was what kept a page that moves from recording at resolution scale 3 and 4 (#89): on an Apple M4 it took six cores at scale 2, got about 33 and 16 frames a second at 3 and 4, and slowed the page itself. This amends ADR 0001, whose Source was VP9, and ADR 0014, whose Sound lag was MediaRecorder's.
+
+## Considered options
+
+- **MediaRecorder with H.264.** It encodes in hardware with no code of ours. Rejected: it gives only the Baseline profile at a bitrate it picks itself, so the picture's quality cannot be held, and past 4096×2304 it writes an empty file without an error.
+- **A native encoder fed from Chromium.** VideoToolbox in real-time mode encodes 3840×2880 at 74 frames a second where Chromium's own use of it reaches about 44. Rejected: every frame would leave Chromium, about 2.6 GB a second at scale 3, and it would work on macOS only.
+- **Writing the Source to disk while it records.** Rejected: posting its chunks out of the recorder page while the tab records cost the tab about a quarter of its frames at scale 2 on an M4, through Playwright's route or a local port, from the page or a worker alike. The chunks wait as Blobs, which the browser keeps outside the page at no cost to the tab, and go to disk when the Tab stops, about 2.5 s for 10 s at scale 3.
+
+## Consequences
+
+- The machine decides the codec, so `capture.json` names each Source's encoder. A machine without a hardware encoder records with software VP9, as before.
+- Hardware encoding does not lift Chromium's ceiling of about 490 million pixels a second, measured on an M4: 3840×2880 at 60 fps needs 663, so scale 3 still drops frames on a page that moves all over, with the page itself and the rest of the machine unhurried. An encoder that falls behind holds the tab's buffers, so the tab skips frames before any reach the page and none counts as dropped. Capture therefore notes each frame that reaches the encoder with two or more still waiting, which an encoder that keeps up almost never has, and `verify` warns where the Source kept fewer than 3/4 of the frame rate while most of a second's frames did. Past eight waiting, Capture drops a frame rather than queue it.
+- On text, H.264 at quantizer 16 and HEVC at 18 measured about 52 dB PSNR against the frames they were given, where Chromium's real-time VP9 stays near 39 dB at any bitrate.
+- A frame's timestamp is on a clock of its own, so the Source's start is tied to the epoch by the frame that reached the page soonest after its capture. The Sound's timestamps are on the page's clock, so it is placed by when it was played: it lands 11–22 ms after the page played it, not MediaRecorder's 53–86 ms.
+- A hardware encoder takes about half a second to open, so a Tab starts recording once its first frame is encoded; frames sent before would queue up and be dropped.
+- On an Apple M4 the 64-card page that moves every frame kept about 54 frames a second at scale 2 (as with no encoder at all), 35 at 3 and 20 at 4, using about 1.1, 1.6 and 1.9 cores where VP9 took six at scale 2. At 30 fps, scale 3 kept up and 4 kept about 20.

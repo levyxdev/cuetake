@@ -1,5 +1,5 @@
 /**
- * Runs inside Chromium (see render.js). Source WebM → VideoDecoder → WebGL2 → VideoEncoder (H.264) →
+ * Runs inside Chromium (see render.js). Source → VideoDecoder → WebGL2 → VideoEncoder (H.264) →
  * MP4, streamed back to Node in chunks.
  *
  * Each output frame is the Background (drawn once, still in output pixels), the window effects (drawn
@@ -31,6 +31,7 @@ import { cropAt, exposure, moments, shutterOf } from '/shutter.js';
 import { mergedPast, maskProblems, maskTrack } from '/masks.js';
 import { drawnWindows, windowsAt } from '/desktop.js';
 import { SOUND_FADE, SOUND_LAG, audioPowers, heardInFinal, soundProblems } from '/sound.js';
+import { firstEncoder } from '/encoders.js';
 
 const VERTEX = `#version 300 es
 in vec2 p; void main() { gl_Position = vec4(p, 0, 1); }`;
@@ -772,14 +773,6 @@ function brandOf(firstFrame) {
   return brandColor(ctx.getImageData(0, 0, 96, 60).data);
 }
 
-/** Smallest H.264 High level whose frame-size and macroblock-rate limits fit. */
-export function avcCodec(width, height, fps) {
-  const frame = Math.ceil(width / 16) * Math.ceil(height / 16), rate = frame * fps;
-  const levels = [[42, 8704, 522240], [50, 22080, 589824], [51, 36864, 983040], [52, 36864, 2073600], [60, 139264, 4177920], [61, 139264, 8355840], [62, 139264, 16711680]];
-  const [level] = levels.find(([, maxFrame, maxRate]) => frame <= maxFrame && rate <= maxRate) ?? levels.at(-1);
-  return `avc1.6400${level.toString(16).toUpperCase().padStart(2, '0')}`;
-}
-
 /**
  * Frames decoded at most this many packets ahead. An H.264 decoder may hold back up to its 16-frame
  * buffer before it outputs one, as with an App's MP4 Source, so fewer would wait on it forever.
@@ -812,16 +805,6 @@ function frameReader(track, decoderConfig) {
   };
 }
 
-
-/** Prefers constant-quality hardware encoding; software encoders only offer a bitrate. */
-async function encoderConfig(width, height, fps, quality) {
-  const base = { codec: avcCodec(width, height, fps), width, height, framerate: fps, latencyMode: 'quality', avc: { format: 'avc' } };
-  const quantizer = { ...base, hardwareAcceleration: 'prefer-hardware', bitrateMode: 'quantizer' };
-  if ((await VideoEncoder.isConfigSupported(quantizer)).supported) return { config: quantizer, quantizer: quality };
-  const bitrate = { ...base, bitrateMode: 'variable', bitrate: Math.round(width * height * fps * 0.07) };
-  if ((await VideoEncoder.isConfigSupported(bitrate)).supported) return { config: bitrate };
-  throw new Error(`No H.264 encoder supports ${width}×${height} at ${fps} fps`);
-}
 
 /**
  * Everything Render draws for one Edit (as forRender in styles.js serves it). `timeline` holds the
@@ -1112,7 +1095,13 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
     while (audio.encoder.encodeQueueSize > 2) await new Promise(resolve => audio.encoder.addEventListener('dequeue', resolve, { once: true }));
   };
   await output.start();
-  const { config, quantizer } = await encoderConfig(width, height, fps, quality);
+  // Constant quality in hardware; any other H.264 encoder at a bitrate.
+  const chosen = await firstEncoder([
+    { codec: 'avc', hardwareAcceleration: 'prefer-hardware', quantizer: quality },
+    { codec: 'avc', hardwareAcceleration: 'no-preference', bitsPerPixel: 0.07 },
+  ], { width, height, fps, latencyMode: 'quality' });
+  if (!chosen) throw new Error(`No H.264 encoder supports ${width}×${height} at ${fps} fps`);
+  const { config, encodeOptions, rateControl } = chosen;
   const encoder = new VideoEncoder({
     output(chunk, meta) {
       // Chromium tags the stream sRGB; the pixels are BT.709, so label them as such.
@@ -1147,7 +1136,7 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
       if (keycap) keycapFrames[keycap.index] = [keycapFrames[keycap.index]?.[0] ?? i, i];
       if (badge) badgeFrames[badge.index] = [badgeFrames[badge.index]?.[0] ?? i, i];
       const videoFrame = new VideoFrame(compositor.canvas, { timestamp: Math.round(i * 1e6 / fps), duration: Math.round(1e6 / fps) });
-      encoder.encode(videoFrame, { keyFrame: i % (fps * 2) === 0, ...(quantizer ? { avc: { quantizer } } : {}) });
+      encoder.encode(videoFrame, { keyFrame: i % (fps * 2) === 0, ...encodeOptions });
       videoFrame.close();
       while (encoder.encodeQueueSize > 4) await new Promise(resolve => encoder.addEventListener('dequeue', resolve, { once: true }));
     }
@@ -1164,7 +1153,7 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
   }
   return {
     width, height, frames: frameCount, sourceFrames: [...sources.values()].reduce((sum, source) => sum + source.reader.stats().decoded, 0), codec: config.codec,
-    rateControl: quantizer ? `quantizer ${quantizer}` : `variable ${config.bitrate} bps`, gpu: compositor.gpu,
+    rateControl, gpu: compositor.gpu,
     // How many frames blurred the camera's and the Cursor's motion; a GPU without float render targets blurs none.
     motionBlur: { shutter: compositor.blurs ? shutterOf(edit.output.shutter) : 0, ...(!compositor.blurs && shutterOf(edit.output.shutter) > 0 && { note: 'This GPU cannot render to float textures, so the Final has no motion blur' }), frames: blurred },
     seconds: +((performance.now() - started) / 1000).toFixed(2),

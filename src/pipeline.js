@@ -27,7 +27,7 @@ import { deadTime } from './dead-time.js';
 import { loadsDocument } from './tabs.js';
 import pkg from '../package.json' with { type: 'json' };
 
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 /**
  * The resolution scale Capture draws a page at unless the Scenario chooses one. A larger one keeps zoomed
  * text sharper, but on an Apple M4 a page that moves all over kept only about 35 frames a second at 3.
@@ -190,7 +190,7 @@ export function desktopTimelineOf({ apps, viewport, scale }, stopped, notes) {
 }
 
 /** The Source of each of a Take's Tabs, by Tab id. */
-const sourcesOf = (dir, timeline) => Object.fromEntries(timeline.tabs.map(tab => [tab.id, join(dir, `source-${tab.id}.${timeline.windows ? 'mp4' : 'webm'}`)]));
+const sourcesOf = (dir, timeline) => Object.fromEntries(timeline.tabs.map(tab => [tab.id, join(dir, `source-${tab.id}.mp4`)]));
 
 /**
  * Refuses what does not apply to an App: an Auth profile, since the App runs with the user's own login
@@ -224,7 +224,7 @@ async function capturePage(scenario, config, dir, { authState, headed, voiced })
     const observed = new Map();
     for (const tab of capture.tabs.list()) if (tab.recorded) observed.set(tab.id, await collectTimeline(tab.page, startedAtMs));
     const stopped = await stopRecording(session.sessionId);
-    for (const tab of stopped.tabs) await fs.rename(tab.webmPath, join(dir, `source-${tab.id}.webm`));
+    for (const tab of stopped.tabs) await fs.rename(tab.path, join(dir, `source-${tab.id}.mp4`));
     await writeJson(join(dir, 'capture.json'), { tabs: stopped.tabs.map(tab => ({ tab: tab.id, ...tab.stats })) });
     const timeline = timelineOf({ url: capture.url, viewport: config.viewport, scale: config.capture.resolutionScale }, stopped, observed, notes, startedAtMs);
     return { timeline, notes, evidence };
@@ -558,33 +558,53 @@ async function narrationProblems(dir, edit, narration, media, map, end) {
   return problems;
 }
 
-export function summarizeFrames(frames, duration) {
+/**
+ * A Source's frames per second of its `duration`, and for a Tab's Source the frames its encoder dropped
+ * (`droppedFrames`) and those that reached it while it was behind (`behindFrames`); an App's helper counts
+ * only how many it dropped.
+ */
+export function summarizeFrames({ frames, droppedFrames, behindFrames, duration }) {
   const intervals = frames.slice(1).map((f, i) => f.timeMs - frames[i].timeMs);
   const sorted = intervals.toSorted((a, b) => a - b);
-  const seconds = Array.from({ length: Math.ceil(duration) }, (_, second) => ({ second, callbacks: frames.filter(f => f.timeMs >= second * 1000 && f.timeMs < (second + 1) * 1000).length }));
-  return { callbacks: frames.length, medianIntervalMs: sorted[Math.floor(sorted.length / 2)] ?? null, maxIntervalMs: sorted.at(-1) ?? null, perSecond: seconds, note: 'Source capture is variable frame rate. Static sections reduce cadence; callback counts are observations, not a guarantee of unique encoded frames. Final output uses constant frame rate without motion interpolation.' };
+  const inSecond = (times, second) => times.filter(ms => ms >= second * 1000 && ms < (second + 1) * 1000).length;
+  const perSecond = Array.from({ length: Math.ceil(duration) }, (_, second) => ({ second, frames: inSecond(frames.map(f => f.timeMs), second), ...(droppedFrames && { dropped: inSecond(droppedFrames, second), behind: inSecond(behindFrames, second) }) }));
+  return {
+    frames: frames.length, ...(droppedFrames && { dropped: droppedFrames.length, behind: behindFrames.length }), medianIntervalMs: sorted[Math.floor(sorted.length / 2)] ?? null, maxIntervalMs: sorted.at(-1) ?? null, perSecond,
+    note: 'A Source is variable frame rate: a page sends a frame only when it changes, so a still page has few. The Final is constant frame rate without motion interpolation.',
+  };
 }
 
 /** Animation frames per second below which the page in a Final visibly jumps. */
 const SLOW_PAGE_FRAMES = 20;
 
+/** The share of the capture frame rate below which a second of a page that changes visibly jumps. */
+const KEPT_SHARE = 3 / 4;
+
+/** What to do when Capture fell behind at resolution `scale`, which `atOne` says at scale 1. */
+const lowerScale = (scale, atOne) => scale > 1 ? `Record again with capture: { resolutionScale: ${scale - 1} } in the Scenario, or close other work` : atOne;
+
 /**
- * Warns when the browser fell behind during Capture: the page got fewer than SLOW_PAGE_FRAMES animation
- * frames in at least two whole seconds. The Source's own frames cannot tell, since a still page sends few.
- * A second that a page load or reload touches is left out, since no document draws while one loads.
- * Lowering the resolution scale a step helps, except at 1. `tab`, the Timeline's Tab,
- * is named in a Take with several Tabs.
+ * Warns when Capture fell behind, so the page in the Final jumps while the Cursor moves smoothly. The
+ * browser fell behind when the page got fewer than SLOW_PAGE_FRAMES animation frames in at least two whole
+ * seconds; a second that a page load or reload touches is left out, since no document draws while one
+ * loads. The encoder fell behind when, in at least two seconds, the Source kept fewer than KEPT_SHARE of
+ * `fps` while most frames reached the encoder behind, so the page was changing faster than it kept; the
+ * Source's frames alone cannot tell, since a still page sends few. Lowering the resolution `scale` a step helps, except at 1. `tab`, the Timeline's
+ * Tab, is named in a Take with several Tabs.
  */
-export function captureWarnings(capture, scale, tab = null) {
-  const loading = second => (capture.navigations ?? []).some(load => loadsDocument(load) && load.t < second + 1 && load.end >= second);
-  const whole = (capture.pageFrames ?? []).slice(0, Math.floor(capture.duration)).filter((_, second) => !loading(second));
+export function captureWarnings(capture, { scale, fps }, tab = null) {
+  const lead = tab ? `In Tab ${tab.id}, opened at ${tab.opened.toFixed(2)} s, the` : 'The';
+  const loading = second => capture.navigations.some(load => loadsDocument(load) && load.t < second + 1 && load.end >= second);
+  const whole = capture.pageFrames.slice(0, Math.floor(capture.duration)).filter((_, second) => !loading(second));
   const slow = whole.filter(n => n < SLOW_PAGE_FRAMES);
-  if (slow.length < 2) return [];
-  const fix = scale > 1
-    ? `Record again with capture: { resolutionScale: ${scale - 1} } in the Scenario, or close other work`
-    : 'Capture already used resolutionScale 1: close other work, use a smaller viewport, or record on a machine with a GPU';
-  const lead = tab ? `In Tab ${tab.id}, opened at ${tab.opened.toFixed(2)} s, the browser` : 'The browser';
-  return [`${lead} fell behind during Capture: the page got fewer than ${SLOW_PAGE_FRAMES} frames per second for ${slow.length} of ${whole.length} s (lowest ${Math.min(...slow)}), so the page in the Final jumps while the Cursor moves smoothly. ${fix}.`];
+  const short = summarizeFrames(capture).perSecond
+    .filter(({ second, frames, dropped, behind }) => second + 1 <= capture.duration && frames < fps * KEPT_SHARE && behind * 2 > frames + dropped);
+  const at = short.slice(0, 5).map(({ second }) => `${second} s`), more = short.length - at.length;
+  const seconds = more ? `${at.join(', ')} and ${more} more` : at.length > 1 ? `${at.slice(0, -1).join(', ')} and ${at.at(-1)}` : at[0];
+  return [
+    slow.length >= 2 && `${lead} browser fell behind during Capture: the page got fewer than ${SLOW_PAGE_FRAMES} frames per second for ${slow.length} of ${whole.length} s (lowest ${Math.min(...slow)}), so the page in the Final jumps while the Cursor moves smoothly. ${lowerScale(scale, 'Capture already used resolutionScale 1: close other work, use a smaller viewport, or record on a machine with a GPU')}.`,
+    short.length >= 2 && `${lead} encoder (${capture.encoder.codec}) fell behind during Capture: while the page changed, the Source kept fewer than ${Math.ceil(fps * KEPT_SHARE)} of ${fps} frames per second at ${seconds} (lowest ${Math.min(...short.map(s => s.frames))}), so the page in the Final jumps there. ${lowerScale(scale, 'Capture already recorded at the lowest resolution scale: close other work, use a smaller viewport, or record on a machine whose GPU encodes video')}.`,
+  ].filter(Boolean);
 }
 
 /**
@@ -634,9 +654,9 @@ export async function verifyTake(directory) {
   const heard = heardInFinal(edit.sound.heard, take);
   const verification = {
     passed: true, checkedAt: new Date().toISOString(), media: final,
-    warnings: [...capture.tabs.flatMap(stats => captureWarnings(stats, config.capture.resolutionScale, several ? tabOf(stats.tab) : null)), ...timelineWarnings(timeline), ...maskWarnings(edit.masks, timeline.elements), ...(timeline.windows ? desktopWarnings(timeline, capture.tabs[0]) : []),
+    warnings: [...(timeline.windows ? [] : capture.tabs.flatMap(stats => captureWarnings(stats, { scale: config.capture.resolutionScale, fps: config.capture.fps }, several ? tabOf(stats.tab) : null))), ...timelineWarnings(timeline), ...maskWarnings(edit.masks, timeline.elements), ...(timeline.windows ? desktopWarnings(timeline, capture.tabs[0]) : []),
       ...soundWarnings({ volume: edit.sound.volume, heard, lines: spokenInFinal, powers })],
-    sources: capture.tabs.map(stats => ({ tab: stats.tab, settings: stats.settings, ...summarizeFrames(stats.frames, stats.duration), ...(stats.pageFrames && { pageFramesPerSecond: stats.pageFrames }) })), fullDecode: 'passed',
+    sources: capture.tabs.map(stats => ({ tab: stats.tab, settings: stats.settings, ...summarizeFrames(stats), ...(stats.pageFrames && { pageFramesPerSecond: stats.pageFrames }) })), fullDecode: 'passed',
     ...(spoken && { narration: { lines: spoken.lines.map(({ id, start }) => ({ id, start, duration: lines.find(line => line.id === id).duration })), subtitles: SUBTITLE_FILES.map(([name]) => name), burned: burnsIn(edit.subtitles) } }),
     // Spans to suggest to the user as Fast-forwards, never applied here.
     deadTime: deadTime(timeline, edit, map, spokenInFinal),

@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import pkg from '../package.json' with { type: 'json' };
 import { scenarioSchema, summarizeFrames, captureWarnings, timelineWarnings, captureScale, narrationSchema, timelineOf, desktopTimelineOf, appReport, recordScenario, atScenario, scenarioOverLook, scenarioLook, saveLookFromTake, applyLookToTake } from '../src/pipeline.js';
 import { placeRecords } from '../src/probe.js';
-import { captureSeconds, sourceStart } from '../src/tab-capture.js';
+import { captureSeconds } from '../src/tab-capture.js';
 import { drawsWithGpu } from '../src/environment.js';
 import { fitZoom, cropAround, zoomSegments, cameraTrack } from '../src/camera.js';
 import { cameraTargets, createEdit, DEFAULT_STYLE, withDefaults, addressBar, addressOf, merge } from '../src/edit.js';
@@ -52,35 +52,54 @@ test('validates capture settings but passes styling through untouched', () => {
   expect(scenarioSchema.parse({ ...base, ...styling })).toMatchObject(styling);
 });
 
+/** A Tab's capture stats: a still page whose encoder kept up, with `overrides`. */
+const tabStats = overrides => ({ duration: 3, frames: [], droppedFrames: [], behindFrames: [], pageFrames: [60, 60, 60], navigations: [], encoder: { codec: 'avc1.640033' }, ...overrides });
+
 test('reports sparse static capture honestly rather than labeling it 60 unique fps', () => {
-  const stats = summarizeFrames([{ timeMs: 0 }, { timeMs: 17 }, { timeMs: 34 }, { timeMs: 1034 }], 2);
+  const frames = [{ timeMs: 0 }, { timeMs: 17 }, { timeMs: 34 }, { timeMs: 1034 }];
+  const stats = summarizeFrames({ frames, droppedFrames: [20, 1040], behindFrames: [17, 20, 1040], duration: 2 });
   expect(stats.maxIntervalMs).toBe(1000);
-  expect(stats.perSecond.map(s => s.callbacks)).toEqual([3, 1]);
+  expect(stats.perSecond).toEqual([{ second: 0, frames: 3, dropped: 1, behind: 2 }, { second: 1, frames: 1, dropped: 1, behind: 1 }]);
+  // An App's helper counts its dropped frames but not when.
+  expect(summarizeFrames({ frames, duration: 2 }).perSecond).toEqual([{ second: 0, frames: 3 }, { second: 1, frames: 1 }]);
 });
 
 test('does not count a page load as falling behind, since no document draws while one loads', () => {
-  const capture = { duration: 6.5, pageFrames: [60, 8, 3, 60, 60, 60], navigations: [{ t: 1.4, end: 2.6, url: 'https://cuetake.test/next' }] };
-  expect(captureWarnings(capture, 2)).toEqual([]);
+  const capture = tabStats({ duration: 6.5, pageFrames: [60, 8, 3, 60, 60, 60], navigations: [{ t: 1.4, end: 2.6, url: 'https://cuetake.test/next' }] });
+  expect(captureWarnings(capture, { scale: 2, fps: 60 })).toEqual([]);
   // Slow seconds away from the load still count.
-  const [behind] = captureWarnings({ ...capture, pageFrames: [60, 8, 3, 60, 9, 7] }, 2);
+  const [behind] = captureWarnings({ ...capture, pageFrames: [60, 8, 3, 60, 9, 7] }, { scale: 2, fps: 60 });
   expect(behind).toContain('for 2 of 4 s (lowest 7)');
   // A same-document navigation loads nothing, so the second it lands in still counts.
   const pushed = { ...capture, navigations: [...capture.navigations, { t: 4.5, end: 4.5, commit: 4.5, url: 'https://cuetake.test/next#more', sameDocument: true }] };
-  expect(captureWarnings({ ...pushed, pageFrames: [60, 8, 3, 60, 9, 7] }, 2)[0]).toContain('for 2 of 4 s (lowest 7)');
+  expect(captureWarnings({ ...pushed, pageFrames: [60, 8, 3, 60, 9, 7] }, { scale: 2, fps: 60 })[0]).toContain('for 2 of 4 s (lowest 7)');
 });
 
-test('finds when the Source\'s first frame was captured, whichever frames the second reader saw', () => {
-  // Frames on the capture clock, which runs 1,000,000 ms behind the epoch; the recorder missed the first.
-  const captured = [100, 133.4, 190.2, 214.9, 260, 318.7, 349.1, 420.5], clock = 1_000_000;
-  const times = captured.slice(1).map(ms => Math.floor(ms - 133.4) / 1000);
-  // The reader saw that frame too, and the page held the first two back while the recorder started.
-  const read = captured.map((ms, i) => [ms, ms + clock + (i < 2 ? 70 : 3)]);
-  expect(sourceStart(read, times)).toBe(133.4 + clock + 3);
-  // A reader that dropped the recorder's first frame still finds it, to the Source's millisecond.
-  expect(Math.abs(sourceStart(read.filter(([ms]) => ms !== 133.4), times) - (133.4 + clock + 3))).toBeLessThan(1.5);
-  // A single Source frame, or a reader that saw none, gives no answer.
-  expect(sourceStart(read, [0])).toBeNull();
-  expect(sourceStart([], times)).toBeNull();
+/** Frames at `count` per second through each second, in milliseconds from `from` seconds. */
+const framesAt = (from, counts) => counts.flatMap((count, i) => Array.from({ length: count }, (_, n) => (from + i) * 1000 + n * 1000 / count));
+
+test('warns when the encoder fell behind while the page changed, naming those seconds and a lower scale', () => {
+  const still = tabStats({ duration: 6.5, pageFrames: [60, 60, 60, 60, 60, 60], encoder: { codec: 'hvc1.1.6.L183.B0' } });
+  const at = (counts, behind, dropped = []) => ({ ...still, frames: framesAt(0, counts).map(timeMs => ({ timeMs })), behindFrames: behind, droppedFrames: dropped });
+  // A page that holds still sends few frames, and the encoder keeps up: nothing to warn about.
+  expect(captureWarnings(at([3, 1, 0, 2, 1, 1], []), { scale: 3, fps: 60 })).toEqual([]);
+  // One short second is not enough.
+  expect(captureWarnings(at([60, 33, 60, 60, 60, 60], framesAt(1, [30])), { scale: 3, fps: 60 })).toEqual([]);
+  // Seconds where the Source kept fewer than 3/4 of the frame rate while most frames found the encoder
+  // behind, dropped frames among them.
+  const behind = at([60, 33, 40, 60, 20, 58], framesAt(1, [30, 40, 0, 20, 2]), framesAt(4, [10]));
+  const [warning] = captureWarnings(behind, { scale: 3, fps: 60 });
+  expect(warning).toContain('at 1 s, 2 s and 4 s');
+  expect(warning).toContain('lowest 20');
+  expect(warning).toContain('resolutionScale: 2');
+  // A second in which only some frames found the encoder behind is the page's own pace.
+  expect(captureWarnings(at([60, 33, 40, 60, 20, 58], framesAt(1, [30, 10, 0, 20])), { scale: 3, fps: 60 })[0]).toContain('at 1 s and 4 s');
+  // A Source short of frames while the encoder kept up is the page's own pace, not the encoder's.
+  expect(captureWarnings({ ...behind, behindFrames: [], droppedFrames: [] }, { scale: 3, fps: 60 })).toEqual([]);
+  // At scale 1 there is no lower scale to suggest.
+  expect(captureWarnings(behind, { scale: 1, fps: 60 })[0]).not.toContain('resolutionScale');
+  // At 30 fps, 3/4 is 22.5 frames a second.
+  expect(captureWarnings(at([30, 24, 20, 21, 30, 30], framesAt(1, [20, 15, 15])), { scale: 2, fps: 30 })[0]).toContain('at 2 s and 3 s');
 });
 
 test('places animation frames and navigations in seconds since Capture started', () => {
@@ -154,21 +173,19 @@ test('each Tab\'s address bar shows its own host, and stays empty until a new Ta
 
 test('warns when the page got too few animation frames during Capture, not when it merely sat still', () => {
   // A still page sends few Source frames but keeps its animation frames at the display rate.
-  expect(captureWarnings({ duration: 4.5, frames: [{ timeMs: 0 }], pageFrames: [60, 59, 60, 58, 20] }, 2)).toEqual([]);
+  expect(captureWarnings(tabStats({ duration: 4.5, frames: [{ timeMs: 0 }], pageFrames: [60, 59, 60, 58, 20] }), { scale: 2, fps: 60 })).toEqual([]);
   // One slow second, such as the last partial one or a single hitch, is not enough.
-  expect(captureWarnings({ duration: 4.5, pageFrames: [60, 12, 60, 60, 3] }, 2)).toEqual([]);
-  const [behind] = captureWarnings({ duration: 5.2, pageFrames: [55, 9, 11, 6, 40, 2] }, 2);
+  expect(captureWarnings(tabStats({ duration: 4.5, pageFrames: [60, 12, 60, 60, 3] }), { scale: 2, fps: 60 })).toEqual([]);
+  const [behind] = captureWarnings(tabStats({ duration: 5.2, pageFrames: [55, 9, 11, 6, 40, 2] }), { scale: 2, fps: 60 });
   expect(behind).toContain('for 3 of 5 s (lowest 6)');
   expect(behind).toContain('resolutionScale: 1');
-  const [atThree] = captureWarnings({ duration: 5.2, pageFrames: [55, 9, 11, 6, 40, 2] }, 3);
+  const [atThree] = captureWarnings(tabStats({ duration: 5.2, pageFrames: [55, 9, 11, 6, 40, 2] }), { scale: 3, fps: 60 });
   expect(atThree).toContain('resolutionScale: 2');
-  const [atOne] = captureWarnings({ duration: 3, pageFrames: [9, 8, 7] }, 1);
+  const [atOne] = captureWarnings(tabStats({ duration: 3, pageFrames: [9, 8, 7] }), { scale: 1, fps: 60 });
   expect(atOne).toContain('already used resolutionScale 1');
   expect(atOne).toContain('GPU');
-  // Takes recorded before the page's frames were counted are not judged.
-  expect(captureWarnings({ duration: 3, frames: [] }, 2)).toEqual([]);
   // In a Take with several Tabs, each is judged over its own seconds and named.
-  const [inTab] = captureWarnings({ duration: 3, pageFrames: [9, 8, 7] }, 2, { id: 2, opened: 4.25 });
+  const [inTab] = captureWarnings(tabStats({ duration: 3, pageFrames: [9, 8, 7] }), { scale: 2, fps: 60 }, { id: 2, opened: 4.25 });
   expect(inTab).toStartWith('In Tab 2, opened at 4.25 s, the browser fell behind');
 });
 
@@ -1632,8 +1649,8 @@ test('look rm of a Look saved only in the other Home names that Home and the fla
 test('a Look saved from a Take of a page keeps the viewport it was captured at; one from a Take of Apps names none', async () => {
   const project = await tmp('cuetake-project-'), user = await tmp('cuetake-user-'), page = await tmp('cuetake-take-'), apps = await tmp('cuetake-take-');
   const writeTake = async (dir, config) => {
-    await fs.writeFile(join(dir, 'project.json'), JSON.stringify({ schemaVersion: 6, config }));
-    await fs.writeFile(join(dir, 'timeline.json'), JSON.stringify({ schemaVersion: 6, viewport: { width: 1280, height: 960 }, scale: 2, duration: 3, events: [] }));
+    await fs.writeFile(join(dir, 'project.json'), JSON.stringify({ schemaVersion: 7, config }));
+    await fs.writeFile(join(dir, 'timeline.json'), JSON.stringify({ schemaVersion: 7, viewport: { width: 1280, height: 960 }, scale: 2, duration: 3, events: [] }));
     await fs.writeFile(join(dir, 'edit.json'), JSON.stringify(takeEdit()));
   };
   try {
@@ -1651,8 +1668,8 @@ test('a Look saved from a Take of a page keeps the viewport it was captured at; 
 test('look save and look apply carry the Title\'s styling and leave its words with each Take', async () => {
   const project = await tmp('cuetake-project-'), user = await tmp('cuetake-user-'), styled = await tmp('cuetake-take-'), other = await tmp('cuetake-take-');
   const writeTake = async (dir, title) => {
-    await fs.writeFile(join(dir, 'project.json'), JSON.stringify({ schemaVersion: 6, config: { name: 'demo', url: 'https://example.com' } }));
-    await fs.writeFile(join(dir, 'timeline.json'), JSON.stringify({ schemaVersion: 6, viewport: { width: 1280, height: 960 }, scale: 2, duration: 3, events: [] }));
+    await fs.writeFile(join(dir, 'project.json'), JSON.stringify({ schemaVersion: 7, config: { name: 'demo', url: 'https://example.com' } }));
+    await fs.writeFile(join(dir, 'timeline.json'), JSON.stringify({ schemaVersion: 7, viewport: { width: 1280, height: 960 }, scale: 2, duration: 3, events: [] }));
     await fs.writeFile(join(dir, 'edit.json'), JSON.stringify({ ...takeEdit(), title }));
   };
   try {

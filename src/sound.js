@@ -9,13 +9,12 @@
 /** Seconds of the Final over which a span of Sound fades in at its start and out at its end. */
 export const SOUND_FADE = 0.05;
 /**
- * Seconds a Tab's Sound reaches its Source after the picture it goes with, which Render takes back. Chromium's
- * path from the page's audio to tab capture adds it whatever plays the Sound: 53–86 ms on a Mac and on Linux,
- * headless and headed, with or without an output device (#69). An `<audio>` element adds its own start, about
- * 50 ms more, which a visitor waits for too, so it stays. The floor, not the median, so Sound is never early by
- * more than a few milliseconds.
+ * Seconds a Tab's Sound reaches its Source after the page played it, which Render takes back. Capture places
+ * the Sound by the timestamps tab capture gives it (capture-page.js); Chromium's path from the page's audio
+ * to them adds 11–22 ms on a Mac (#89). An `<audio>` element adds its own start, about 50 ms more, which a
+ * visitor waits for too, so it stays. Just below the floor, not the median, so Sound is never early.
  */
-export const SOUND_LAG = 0.06;
+export const SOUND_LAG = 0.01;
 const EPSILON = 0.005;
 const seconds = s => `${s.toFixed(2)} s`;
 const named = span => `The span of Sound ${typeof span?.start === 'number' ? `from ${seconds(span.start)}` : JSON.stringify(span)}`;

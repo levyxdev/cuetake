@@ -54,7 +54,7 @@ export async function beginCapture(sessionId) {
     async start(tab) {
       await installProbe(tab.page);
       const { width, height } = tab.viewport;
-      tab.capture = await startTabCapture(tab.page, recorder, { width: width * scale, height: height * scale, fps: session.options.fps || 60, bitrate: 40_000_000 });
+      tab.capture = await startTabCapture(tab.page, recorder, { width: width * scale, height: height * scale, fps: session.options.fps || 60, path: join(session.outputDir, `recording-${sessionId}-${tab.id}.mp4`) });
     },
   });
   await session.tabs.ready(session.page);
@@ -63,7 +63,7 @@ export async function beginCapture(sessionId) {
 
 /**
  * Stops recording every Tab and closes the session. Each recorded Tab's Source is written to
- * `recording-<session>-<tab>.webm` beside its stats; times are seconds since Capture started, when the
+ * `recording-<session>-<tab>.mp4` while it records, and returned as `path` beside its stats; times are seconds since Capture started, when the
  * first Tab began recording, except in each Tab's stats, which count from its Source's first frame, at
  * the Tab's `start`. `fronts` lists when each Tab came in front.
  */
@@ -75,13 +75,12 @@ export async function stopRecording(sessionId) {
   const tabs = session.tabs.list().filter(tab => tab.recorded);
   const startedAtMs = Date.parse(tabs[0].capture.startedAt), t = ms => ms === null ? null : Math.round(Math.max(0, ms - startedAtMs)) / 1000;
   const stopped = await Promise.all(tabs.map(async tab => {
-    const webmPath = join(session.outputDir, `recording-${sessionId}-${tab.id}.webm`);
     // The stats count from the start of the Tab's Source, its first frame, which `start` places on the
     // Timeline; for the first Tab it may lie a little before or after the start of Capture.
-    const stats = await stopTabCapture(tab.page, webmPath), start = Math.round(Date.parse(stats.startedAt) - startedAtMs) / 1000;
+    const stats = await stopTabCapture(tab.page), start = Math.round(Date.parse(stats.startedAt) - startedAtMs) / 1000;
     const at = s => Math.max(0, Math.round((s + start) * 1000) / 1000);
     const navigations = stats.navigations.filter(load => load.end + start >= 0).map(({ t, end, commit, ...load }) => ({ t: at(t), end: at(end), ...(commit !== undefined && { commit: at(commit) }), ...load }));
-    return { id: tab.id, opener: tab.opener, opened: t(tab.openedMs), closed: t(tab.closedMs), viewport: tab.viewport, url: tab.id === 0 ? tab.capture.url : tab.url, start, webmPath, stats, navigations };
+    return { id: tab.id, opener: tab.opener, opened: t(tab.openedMs), closed: t(tab.closedMs), viewport: tab.viewport, url: tab.id === 0 ? tab.capture.url : tab.url, start, path: tab.capture.path, stats, navigations };
   }));
   const recorded = new Set(tabs.map(tab => tab.id));
   await session.context.close();

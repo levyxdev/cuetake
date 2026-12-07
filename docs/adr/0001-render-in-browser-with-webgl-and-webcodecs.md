@@ -1,6 +1,6 @@
 # Render in the browser with WebGL and WebCodecs
 
-Render runs inside Chromium: Mediabunny demuxes the VP9 Source, WebCodecs decodes it, a WebGL shader composes camera, cursor and frame styling, and WebCodecs encodes H.264 that Mediabunny muxes into the Final MP4. We replaced the FFmpeg filtergraph because Screen Studio-style effects (backgrounds, rounded corners, shadows, window chrome, later motion blur) are simple in a shader and painful in filtergraphs, and because it removes FFmpeg from the user's install. Chromium is already required for Capture.
+Render runs inside Chromium: Mediabunny demuxes the Source (VP9 at first, now encoded as ADR 0016 says), WebCodecs decodes it, a WebGL shader composes camera, cursor and frame styling, and WebCodecs encodes H.264 that Mediabunny muxes into the Final MP4. We replaced the FFmpeg filtergraph because Screen Studio-style effects (backgrounds, rounded corners, shadows, window chrome, later motion blur) are simple in a shader and painful in filtergraphs, and because it removes FFmpeg from the user's install. Chromium is already required for Capture.
 
 ## Consequences
 

@@ -20,6 +20,7 @@ import { withRows } from '../src/narration.js';
 import { startRecording, getRecordingPage, beginCapture, stopRecording, cleanup } from '../src/recorder.js';
 import { openRecorder, startTabCapture, stopTabCapture, captureArgs } from '../src/tab-capture.js';
 import { Input, BufferSource, ALL_FORMATS } from 'mediabunny';
+import { SOUND_LAG } from '../src/sound.js';
 
 /** Preview tiles as composePreview takes them: Edits with their files served from `dir`. */
 const previewOf = (dir, tiles) => { const files = {}; return { files, tiles: tiles.map(([name, edit]) => ({ name, edit: forRender(edit, dir, files).edit })) }; };
@@ -402,7 +403,7 @@ test('Capture keeps one Source and one Timeline through a full navigation and a 
     await recorded.mouse.move(200, 50, { steps: 4 });
     await recorded.waitForTimeout(500);
     const timeline = await collectTimeline(recorded, startedAtMs);
-    const { durationSeconds, tabs: [{ webmPath, navigations, start, stats: capture }] } = await stopRecording(sessionId);
+    const { durationSeconds, tabs: [{ path, navigations, start, stats: capture }] } = await stopRecording(sessionId);
     // Both loads are noted, in order, each from its request until its document loaded.
     expect(navigations.map(n => new URL(n.url).pathname)).toEqual(['/next', '/next']);
     expect(navigations[0].t).toBeGreaterThan(0.4);
@@ -420,12 +421,12 @@ test('Capture keeps one Source and one Timeline through a full navigation and a 
     expect(timeline.pointer.at(-1)).toEqual([expect.any(Number), 200, 50]);
     expect(timeline.pointer.at(-1)[0]).toBeGreaterThan(navigations[1].end);
     // The Source kept recording after each load, and shows the first page, then the second.
-    // A still page may paint the reloaded document before it finishes loading.
-    expect(capture.frames.some(f => f.timeMs / 1000 > navigations[1].commit)).toBe(true);
+    // The reloaded document's first paint is captured as it commits, which Node may hear of a little later.
+    expect(capture.frames.some(f => f.timeMs / 1000 > navigations[1].t)).toBe(true);
     expect(capture.settings.width).toBe(640);
     expect(durationSeconds).toBeGreaterThan(navigations[1].end);
-    const [before] = await pixelsAt(browser, await extractFrame(webmPath, 0.2), [[300, 220]]);
-    const [after] = await pixelsAt(browser, await extractFrame(webmPath, durationSeconds - 0.2), [[300, 220]]);
+    const [before] = await pixelsAt(browser, await extractFrame(path, 0.2), [[300, 220]]);
+    const [after] = await pixelsAt(browser, await extractFrame(path, durationSeconds - 0.2), [[300, 220]]);
     expect(before[0]).toBeGreaterThan(180);
     expect(after[1]).toBeGreaterThan(150);
     expect(after[0]).toBeLessThan(80);
@@ -534,13 +535,13 @@ test('the Tab\'s Source sits on the Timeline where its first frame was captured,
     for (const color of ['#fff', '#000']) { await recorded.waitForTimeout(500); await recorded.evaluate(color => window.flip(color), color); }
     await recorded.waitForTimeout(400);
     const flips = await recorded.evaluate(() => window.flips);
-    const { tabs: [{ webmPath, start, stats }] } = await stopRecording(sessionId);
+    const { tabs: [{ path, start, stats }] } = await stopRecording(sessionId);
     expect(start).toBe(Math.round(Date.parse(stats.startedAt) - startedAtMs) / 1000);
     // Each change is in the Source within the 25 ms that painting and capturing it take, and not before.
     for (const [i, ms] of flips.entries()) {
       const at = (ms - startedAtMs) / 1000 - start, white = i === 0;
-      const [[before]] = await pixelsAt(browser, await extractFrame(webmPath, at - 0.02), [[320, 200]]);
-      const [[after]] = await pixelsAt(browser, await extractFrame(webmPath, at + 0.025), [[320, 200]]);
+      const [[before]] = await pixelsAt(browser, await extractFrame(path, at - 0.02), [[320, 200]]);
+      const [[after]] = await pixelsAt(browser, await extractFrame(path, at + 0.025), [[320, 200]]);
       expect([before > 128, after > 128]).toEqual([!white, white]);
     }
   } finally { await cleanup(); await browser.close(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
@@ -569,17 +570,17 @@ test('Capture records the Tab\'s Sound unprocessed into its Source, on the Sourc
     await recorded.mouse.click(320, 200);
     await recorded.waitForTimeout(800);
     const played = await recorded.evaluate(() => window.played);
-    const { tabs: [{ webmPath, stats }] } = await stopRecording(sessionId);
+    const { tabs: [{ path, stats }] } = await stopRecording(sessionId);
     expect(stats.audio).toMatchObject({ echoCancellation: false, noiseSuppression: false, autoGainControl: false, suppressLocalAudioPlayback: true });
     // The tone starts in the Source after the page started it, by at least the lag Render takes back (SOUND_LAG):
     // a Chromium that records Sound sooner would make the Final's Sound early.
     const at = (played - Date.parse(stats.startedAt)) / 1000;
-    const [before, after] = await audioLevels(browser, webmPath, [[at - 0.4, at - 0.1], [at + 0.15, at + 0.6]]);
+    const [before, after] = await audioLevels(browser, path, [[at - 0.4, at - 0.1], [at + 0.15, at + 0.6]], sourceAudio);
     expect(before).toBeLessThan(0.01);
     expect(after).toBeGreaterThan(0.2);
-    const [onset] = await audioOnsets(browser, webmPath, [at - 0.3]);
-    expect(onset - at).toBeGreaterThanOrEqual(0.04);
-    expect(onset - at).toBeLessThanOrEqual(0.15);
+    const [onset] = await audioOnsets(browser, path, [at - 0.3], sourceAudio);
+    expect(onset - at).toBeGreaterThanOrEqual(SOUND_LAG);
+    expect(onset - at).toBeLessThanOrEqual(0.06);
   } finally { await cleanup(); await browser.close(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 60_000);
 
@@ -600,14 +601,43 @@ test('Capture records the picture alone when tab capture gives no audio track, n
         return stream;
       };
     });
-    expect((await startTabCapture(page, recorder, { width: 640, height: 400, fps: 30, bitrate: 4_000_000 })).audio).toBeNull();
+    expect((await startTabCapture(page, recorder, { width: 640, height: 400, fps: 30, path: join(dir, 'source.mp4') })).audio).toBeNull();
     await page.waitForTimeout(600);
-    const stats = await stopTabCapture(page, join(dir, 'source.webm'));
+    const stats = await stopTabCapture(page);
     expect(stats.audio).toBeNull();
     expect(stats.frames.length).toBeGreaterThan(0);
-    const source = new Input({ formats: ALL_FORMATS, source: new BufferSource(await fs.readFile(join(dir, 'source.webm'))) });
+    const source = new Input({ formats: ALL_FORMATS, source: new BufferSource(await fs.readFile(join(dir, 'source.mp4'))) });
     expect(await source.getPrimaryVideoTrack()).not.toBeNull();
     expect(await source.getPrimaryAudioTrack()).toBeNull();
+  } finally { await browser.close(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 60_000);
+
+/** The codec string's prefix for each of Mediabunny's codec names. */
+const CODEC_PREFIX = { avc: 'avc1', hevc: 'hvc1', vp9: 'vp09' };
+
+test('Capture encodes a Source in hardware H.264 where it fits, and in HEVC or VP9 past the 4096×2304 H.264 takes', async () => {
+  const server = await sites({ '/': '<body style="margin:0;background:linear-gradient(90deg,#123,#c84)"></body>' });
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-encoders-'));
+  const browser = await chromium.launch({ headless: true, channel: 'chromium', ignoreDefaultArgs: ['--mute-audio'], args: [...captureArgs, '--force-device-scale-factor=2'] });
+  try {
+    const encoded = {};
+    for (const [name, viewport] of [['small', { width: 640, height: 400 }], ['large', { width: 2200, height: 1200 }]]) {
+      const page = await (await browser.newContext({ viewport, deviceScaleFactor: 2 })).newPage();
+      await page.goto(`http://127.0.0.1:${server.port}/`);
+      const recorder = await openRecorder(page), path = join(dir, `${name}.mp4`);
+      await startTabCapture(page, recorder, { width: viewport.width * 2, height: viewport.height * 2, fps: 30, path });
+      await page.waitForTimeout(400);
+      const stats = await stopTabCapture(page);
+      const track = await new Input({ formats: ALL_FORMATS, source: new BufferSource(await fs.readFile(path)) }).getPrimaryVideoTrack();
+      // capture.json names the encoder the Source was written with.
+      expect(stats.encoder.codec.startsWith(CODEC_PREFIX[track.codec])).toBe(true);
+      expect([track.displayWidth, track.displayHeight]).toEqual([viewport.width * 2, viewport.height * 2]);
+      encoded[name] = track.codec;
+      await page.context().close();
+    }
+    // This Mac encodes H.264 in hardware; 4400×2400 is past what H.264 takes in Chromium.
+    if (process.platform === 'darwin') expect(encoded.small).toBe('avc');
+    expect(encoded.large).not.toBe('avc');
   } finally { await browser.close(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 60_000);
 
@@ -1573,17 +1603,44 @@ async function finalAudio(browser, path, measure, arg) {
   } finally { await page.close(); }
 }
 
-/** The RMS level of a Final's audio in each [from, to] window of seconds. */
-function audioLevels(browser, path, windows) {
-  return finalAudio(browser, path, (samples, rate, windows) => windows.map(([from, to]) => {
+/**
+ * Runs `measure(samples, sampleRate, arg)` in a page over a Source's audio as Render decodes it: through
+ * Mediabunny, each buffer placed at its timestamp, the first channel. Chromium cannot decode Opus in MP4 whole.
+ */
+async function sourceAudio(browser, path, measure, arg) {
+  const page = await browser.newPage();
+  try {
+    await page.route('**/*', async route => {
+      const url = route.request().url();
+      if (url.endsWith('/mediabunny.js')) return route.fulfill({ body: await fs.readFile(join(import.meta.dir, '../node_modules/mediabunny/dist/bundles/mediabunny.min.mjs')), contentType: 'text/javascript' });
+      if (url.endsWith('/source')) return route.fulfill({ body: await fs.readFile(path), contentType: 'video/mp4' });
+      return route.fulfill({ body: '<!doctype html>', contentType: 'text/html' });
+    });
+    await page.goto('https://levels.invalid/');
+    return await page.evaluate(async ([source, arg]) => {
+      const MB = await import('/mediabunny.js');
+      const track = await new MB.Input({ formats: MB.ALL_FORMATS, source: new MB.UrlSource('/source') }).getPrimaryAudioTrack();
+      const chunks = [];
+      for await (const { buffer, timestamp } of new MB.AudioBufferSink(track).buffers()) chunks.push({ buffer, timestamp });
+      const rate = chunks[0].buffer.sampleRate, end = Math.max(...chunks.map(({ buffer, timestamp }) => timestamp + buffer.duration));
+      const samples = new Float32Array(Math.ceil(end * rate));
+      for (const { buffer, timestamp } of chunks) samples.set(buffer.getChannelData(0).subarray(Math.max(0, -Math.round(timestamp * rate))), Math.max(0, Math.round(timestamp * rate)));
+      return (0, eval)(source)(samples, rate, arg);
+    }, [measure.toString(), arg]);
+  } finally { await page.close(); }
+}
+
+/** The RMS level of a Final's audio, or with `read` sourceAudio a Source's, in each [from, to] window of seconds. */
+function audioLevels(browser, path, windows, read = finalAudio) {
+  return read(browser, path, (samples, rate, windows) => windows.map(([from, to]) => {
     const part = samples.subarray(Math.round(from * rate), Math.round(to * rate));
     return Math.sqrt(part.reduce((sum, v) => sum + v * v, 0) / part.length);
   }), windows);
 }
 
-/** The first moment at or after each of `froms` (seconds) that a Final's audio is audible. */
-function audioOnsets(browser, path, froms) {
-  return finalAudio(browser, path, (samples, rate, froms) => froms.map(from => {
+/** The first moment at or after each of `froms` (seconds) that a Final's audio, or with `read` sourceAudio a Source's, is audible. */
+function audioOnsets(browser, path, froms, read = finalAudio) {
+  return read(browser, path, (samples, rate, froms) => froms.map(from => {
     for (let i = Math.round(from * rate); i < samples.length; i++) if (Math.abs(samples[i]) > 0.05) return i / rate;
     return null;
   }), froms);
@@ -1784,7 +1841,7 @@ export async function run(d) {
     await renderTake(take);
     expect((await read('render.json')).sound.heard).toEqual([{ start: first - 0.2, end: start - 0.3 }, { start, end }, { start: second - 0.2, end: expect.closeTo(timeline.duration, 2) }]);
     // The tone starts in the Final with each release, in step with the picture: Render takes back the lag that
-    // recording the Tab's Sound adds (SOUND_LAG), about 0.08 s for this page in the Source.
+    // recording the Tab's Sound adds (SOUND_LAG), about 0.015 s for this page in the Source.
     const onsets = await audioOnsets(browser, final, [first - 0.15, second - 0.15]);
     for (const [i, onset] of onsets.entries()) expect(Math.abs(onset - clicks[i].end)).toBeLessThanOrEqual(0.04);
     const [early, half, next] = await audioLevels(browser, final, [[first + 0.25, start - 0.4], [start + 0.1, end - 0.1], [second + 0.3, length - 0.1]]);
