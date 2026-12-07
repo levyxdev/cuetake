@@ -56,6 +56,8 @@ const SCROLL_MARGIN = 0.1;
 // A container already scrolled once is scrolled again only to correct a target this far off, such as after images loaded above it;
 // a scroll that fails names a move of the layout, or of a scroll position past where the wheel took it, this large as the reason.
 const CORRECTION_PX = 4;
+// Chromium scrolls a frame or so after it takes a wheel event, so the Director plans again once the page has drawn two frames, or after this many ms.
+const DRAWN_MS = 100;
 const SETTLE = 'wait until the page settles before d.scroll';
 
 /**
@@ -600,6 +602,7 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
       sent.x += step.x; sent.y += step.y;
       await page.mouse.wheel(step.x, step.y);
     }
+    await page.evaluate(ms => new Promise(done => { requestAnimationFrame(() => requestAnimationFrame(done)); setTimeout(done, ms); }), DRAWN_MS).catch(() => {});
   }
   /**
    * Scrolls until the target shows where `block` (vertically) and `inline` (horizontally) put it in
