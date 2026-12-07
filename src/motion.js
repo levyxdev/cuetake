@@ -27,6 +27,15 @@ export function random(seed) {
   };
 }
 
+// Where a hand rests on the page before it acts, as shares of the viewport: somewhere on the right, around the middle.
+const REST = { x: [0.6, 0.85], y: [0.35, 0.65] };
+
+/** Where the cursor rests in a `viewport` before the first action, in whole CSS px, picked by `rand`. */
+export function restSpot(viewport, rand) {
+  const within = ([low, high], size) => Math.round(size * (low + (high - low) * rand()));
+  return { x: within(REST.x, viewport.width), y: within(REST.y, viewport.height) };
+}
+
 /** How long a person takes to move `distance` onto a target `size` across. */
 export function reachMs(distance, size = POINT_SIZE, { speed = 1, drag = false } = {}) {
   if (distance < 1) return 0;
