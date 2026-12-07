@@ -18,33 +18,64 @@ const recorderFiles = {
 };
 
 const captures = new WeakMap(), instrumented = new WeakSet();
-/** The open file of each Source being recorded, by its key, which the recorder page writes into. */
+/**
+ * Each Source being recorded, by its key: its open `file`, the chunks the recorder page downloaded that
+ * wait for those before them (`arrived`, by index), how many are `written`, and the `error` that stopped it.
+ */
 const sinks = new Map();
 let nextKey = 0;
+/** The name the recorder page downloads a chunk of a Source under (capture-page.js). */
+const SOURCE_CHUNK = /^cuetake-source-(\d+)-(\d+)-(\d+)\.bin$/;
+/** How long Node waits for the next chunk of a stopped Source before it gives up on the Source. */
+const CHUNK_TIMEOUT_MS = 30_000;
 
-/**
- * Answers the recorder page: its files, and each positioned chunk of a Source it posts to
- * `/source/<key>?at=<byte offset>`, written straight into that Source's file.
- */
+/** Answers the recorder page with its files. */
 async function answerRecorder(route) {
-  const request = route.request(), url = new URL(request.url());
-  const writing = /^\/source\/(\d+)$/.exec(url.pathname);
-  if (writing && request.method() === 'POST') {
-    const sink = sinks.get(writing[1]);
-    if (!sink) return route.fulfill({ status: 410 });
-    const data = request.postDataBuffer() ?? Buffer.alloc(0);
-    await sink.write(data, 0, data.length, Number(url.searchParams.get('at')));
-    return route.fulfill({ status: 204 });
-  }
-  const file = recorderFiles[url.pathname];
+  const file = recorderFiles[new URL(route.request().url()).pathname];
   if (!file) return route.fulfill({ status: 404 });
   return route.fulfill({ body: file.body ?? await fs.readFile(file.path), contentType: file.type });
+}
+
+/**
+ * Writes a chunk of a Source the recorder page downloaded into the Source's file at its offset, in the
+ * order the page wrote them, since a later chunk may rewrite part of an earlier one; then lets the browser
+ * drop the file it saved and the Blob behind it.
+ */
+function saveSourceChunk(recorder, download) {
+  const [, key, index, position] = SOURCE_CHUNK.exec(download.suggestedFilename()) ?? [];
+  const sink = sinks.get(key);
+  if (!sink) return void download.delete().catch(() => {});
+  sink.arrived.set(Number(index), { download, position: Number(position) });
+  sink.writing = sink.writing.then(async () => {
+    for (let chunk; (chunk = sink.arrived.get(sink.written)); sink.written++) {
+      sink.arrived.delete(sink.written);
+      const data = await fs.readFile(await chunk.download.path());
+      await sink.file.write(data, 0, data.length, chunk.position);
+      await chunk.download.delete();
+      await recorder.evaluate(url => URL.revokeObjectURL(url), chunk.download.url()).catch(() => {});
+    }
+  }).catch(error => { sink.error ??= error; }).finally(() => sink.check?.());
+}
+
+/** Resolves once `chunks` chunks of the Source `key` are written, or rejects when one fails or stops coming. */
+function sourceWritten(key, chunks) {
+  const sink = sinks.get(key);
+  let timer;
+  return new Promise((resolve, reject) => {
+    sink.check = () => {
+      clearTimeout(timer);
+      if (sink.error) return reject(new Error(`Writing the Source failed: ${sink.error.message}`));
+      if (sink.written >= chunks) return resolve();
+      timer = setTimeout(() => reject(new Error(`The Source's chunk ${sink.written} of ${chunks} never reached Node`)), CHUNK_TIMEOUT_MS);
+    };
+    sink.check();
+  }).finally(() => clearTimeout(timer));
 }
 
 async function closeSink(key) {
   const sink = sinks.get(key);
   sinks.delete(key);
-  await sink?.close();
+  await sink?.file.close();
 }
 
 /**
@@ -92,6 +123,7 @@ export async function openRecorder(page) {
     const [recorder] = await Promise.all([context.waitForEvent('page'), browser.send('Target.createTarget', { url: 'about:blank', newWindow: true, browserContextId: targetInfo.browserContextId })]);
     try {
       await recorder.route(`${RECORDER_ORIGIN}/**`, answerRecorder);
+      recorder.on('download', download => saveSourceChunk(recorder, download));
       await recorder.goto(RECORDER_URL);
       await recorder.waitForFunction(() => window.cuetakeCapture);
       return recorder;
@@ -145,8 +177,8 @@ export function watchNavigations(page) {
 
 /**
  * Captures the page's tab at its device-pixel resolution from `recorder` (openRecorder) into the Source
- * at `path`, an MP4 the recorder page holds until stopTabCapture (capture-page.js), so it keeps recording
- * across full navigations and reloads of the page, whether the tab is in front or not, until it closes.
+ * at `path`, an MP4 the recorder page downloads to Node as it records (capture-page.js), so it keeps
+ * recording across full navigations and reloads of the page, whether the tab is in front or not, until it closes.
  * One recorder records several tabs, one stream each. Its navigations are noted (watchNavigations).
  * Returns once its first frame is encoded, with `startedAt`, when that frame was captured as far as the frames so far tell
  * (stopTabCapture settles it), the page's address then as `url`, and the Source's `path`.
@@ -163,7 +195,7 @@ export async function startTabCapture(page, recorder, { width, height, fps, path
   }
   const key = String(nextKey++);
   Object.assign(state, { recorder, key });
-  sinks.set(key, await fs.open(path, 'w'));
+  sinks.set(key, { file: await fs.open(path, 'w'), arrived: new Map(), written: 0, writing: Promise.resolve(), error: null });
   let timeout;
   try {
     await page.evaluate(countAnimationFrames);
@@ -259,7 +291,9 @@ export async function stopTabCapture(page) {
   try {
     // Animation frames the page counted before the stop arrive before its answer to an evaluate.
     await page.evaluate(() => 0).catch(() => {});
-    const result = await state.recorder.evaluate(key => window.cuetakeCapture.stop(key), state.key).finally(() => closeSink(state.key));
+    const result = await state.recorder.evaluate(key => window.cuetakeCapture.stop(key), state.key)
+      .then(async stopped => { await sourceWritten(state.key, stopped.chunks); return stopped; })
+      .finally(() => closeSink(state.key));
     state.startedAtMs = Math.round(result.startedAtMs);
     return {
       startedAt: new Date(state.startedAtMs).toISOString(), settings: result.settings, audio: result.audio, encoder: result.encoder,

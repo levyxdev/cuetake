@@ -1,4 +1,4 @@
-import { ease, landing, pauseMs, random, reach, scrollMs, typingDelays } from './motion.js';
+import { ease, landing, pauseMs, random, reach, restSpot, scrollMs, typingDelays } from './motion.js';
 import { boxOnPage, onPage, placeOf } from './frames.js';
 import { textField } from './probe.js';
 import { carried, seenBy, windowMaps } from './tabs.js';
@@ -56,6 +56,8 @@ const SCROLL_MARGIN = 0.1;
 // A container already scrolled once is scrolled again only to correct a target this far off, such as after images loaded above it;
 // a scroll that fails names a move of the layout, or of a scroll position past where the wheel took it, this large as the reason.
 const CORRECTION_PX = 4;
+// Chromium scrolls a frame or so after it takes a wheel event, so the Director plans again once the page has drawn two frames, or after this many ms.
+const DRAWN_MS = 100;
 const SETTLE = 'wait until the page settles before d.scroll';
 
 /**
@@ -63,9 +65,9 @@ const SETTLE = 'wait until the page settles before d.scroll';
  * container that scrolls either way, the page last of all, is one step: it brings the next container in
  * that scrolls the same way into view (`nearest`), or the target itself, by `block` and `inline`, where
  * no container inside it does. Each step's `delta` is what is left to scroll, in its frame's CSS pixels,
- * clamped to where the container can go; `aim` is null when a wheel at `point` reaches that container
- * first, else a spot of it a wheel does reach, or false when none shows; `at` is its scroll position, to
- * see that it moved. Null when the target shows no box.
+ * clamped to where the container can go; `aim` is null when `point`, where the cursor rests, is over
+ * what shows of that container and a wheel there reaches it first, else a spot of it a wheel does reach,
+ * or false when none shows; `at` is its scroll position, to see that it moved. Null when the target shows no box.
  */
 function scrollPlan(target, { block, inline, point, margin }) {
   if (!target.getClientRects().length) return null;
@@ -122,10 +124,12 @@ function scrollPlan(target, { block, inline, point, margin }) {
       delta[axis] = Math.round(Math.min(Math.max(wanted, -at[axis]), range - at[axis]));
     }
     const axis = delta.y ? 'y' : 'x', visible = shown(view);
-    // Where the cursor goes when the wheel would not reach the container from where it rests: the
-    // middle of what shows of it, or the first spot nearest the middle that reaches it.
+    // Where the cursor goes when it rests outside what shows of the container, or a wheel where it
+    // rests would not reach the container: the middle of what shows of it, or the first spot nearest
+    // the middle that reaches it.
+    const over = point.x >= visible.x && point.x < visible.x + visible.width && point.y >= visible.y && point.y < visible.y + visible.height;
     let aim = null;
-    if (!reaches(point.x, point.y, container, axis)) {
+    if (!over || !reaches(point.x, point.y, container, axis)) {
       const spots = [];
       for (let i = 1; i < 8; i++) for (let j = 1; j < 8; j++) spots.push({ x: visible.x + visible.width * i / 8, y: visible.y + visible.height * j / 8 });
       const middle = { x: visible.x + visible.width / 2, y: visible.y + visible.height / 2 };
@@ -364,7 +368,7 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAU
     if (!hearing()) throw new Error(`d.mute was called while ${audible.is} not heard; unmute ${audible.it} first with d.unmute()`);
     hearing().end = time();
   }
-  return { state, wait, time, at, cameraFree, focus, fastForward, say, hideCursor, showCursor, assertCursorShown, unmute, mute };
+  return { state, wait, time, at, cameraFree, focus, fastForward, say, hideCursor, showCursor, assertCursorShown, cursorHidden: () => !!hiding(), unmute, mute };
 }
 
 /**
@@ -384,8 +388,9 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAU
 export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1, seed = 1, signal, edit = DEFAULT_STYLE }, notes) {
   const { wide: wideWindows, pointer, elements = [], masks = [], scrolls = [], replaced = [] } = notes;
   Object.assign(notes, { elements, masks, scrolls, replaced });
-  let cursor = { x: 0, y: 0, tab: tabs.front.id };
-  const rand = random(seed);
+  const rand = random(seed), first = tabs.front;
+  // Its own stream, so where the hand rests leaves every move, pause and keystroke a seed picks as it was.
+  let cursor = { ...restSpot(first.viewport, random(seed)), tab: first.id };
   /**
    * The Timeline so far, as far as the camera needs it after a page change: the Tabs, which is in front
    * from when, and each navigation of a Tab still open, one still loading ending at Infinity.
@@ -408,16 +413,38 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
     // A popup may close itself while the cursor is on its way; the next action carries the cursor on.
     await front.page.mouse.move(x, y).catch(error => { if (!front.page.isClosed()) throw error; });
   }
+  // Whether the front Tab's mouse is where the cursor is.
+  let placed = false;
+  /** Puts the front Tab's mouse where the cursor rests, unless it is there; a failed move leaves it to the next action that needs it. */
+  async function rest(front) {
+    if (placed) return;
+    placed = true;
+    await point(front, cursor.x, cursor.y).catch(error => { placed = false; throw error; });
+  }
+  // A person's hand rests on the page from the start of the Take, and the first action starts from it,
+  // never sweeping in from the corner over the page's menus. The page hears of it only once the Director
+  // runs, a moment into Capture, so the Director notes it from Capture's start, where the Final draws it
+  // from its first frame. A Cursor hidden from the start rests once an action shows it, so the page
+  // reacts to no hover the viewer can't see.
+  const firstRest = tabs.ready(first.page).then(async () => {
+    if (clock.cursorHidden()) return;
+    const { x, y } = cursor;
+    await rest(first);
+    pointer.push([startedAt, x, y, first.id]);
+  }).catch(() => {});
   /**
-   * The Tab in front, once it records. The cursor follows a change of Tab: it stays where it was over
-   * the window, so the new page's mouse is moved there, as converted through where a popup sits.
+   * The Tab in front, once it records and the cursor rests on the page. The cursor follows a change of
+   * Tab: it stays where it was over the window, so the new page's mouse is moved there, as converted
+   * through where a popup sits.
    */
   async function inFront() {
+    await firstRest;
     const front = tabs.front;
     await tabs.ready(front.page);
     if (cursor.tab !== front.id) {
       const all = tabs.list(), at = carried(cursor, cursor.tab, front.id, windowMaps(all, all[0].viewport));
       cursor = { ...at, tab: front.id };
+      placed = true;
       await point(front, at.x, at.y);
     }
     return front;
@@ -435,6 +462,7 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
       await point(front, x, y);
     }
     cursor = { x: to.x, y: to.y, tab: front.id };
+    placed = true;
   }
   const move = (x, y, duration) => glide({ x, y }, { duration });
   // Clicks, typing, drags and cursor shapes are recorded by the in-page probe; only deliberate camera choices live here.
@@ -600,12 +628,14 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
       sent.x += step.x; sent.y += step.y;
       await page.mouse.wheel(step.x, step.y);
     }
+    await page.evaluate(ms => new Promise(done => { requestAnimationFrame(() => requestAnimationFrame(done)); setTimeout(done, ms); }), DRAWN_MS).catch(() => {});
   }
   /**
    * Scrolls until the target shows where `block` (vertically) and `inline` (horizontally) put it in
    * what scrolls it, as a person turns a wheel or swipes a trackpad: the page first, then each container
-   * inside it, each moving both ways at once where it scrolls both. The cursor moves onto a container
-   * first when a wheel where it rests would scroll something else. A container that cannot go farther
+   * inside it, each moving both ways at once where it scrolls both. Before the wheel turns, the cursor
+   * glides onto the page or container being scrolled when it rests outside what shows of it, or a wheel
+   * where it rests would scroll something else; one already over it stays. A container that cannot go farther
    * stops there; one that does not move at all fails the Take. Returns the target's box on the page.
    */
   async function scroll(locator, opts) {
@@ -627,7 +657,8 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
         return far >= 1 && (done === 0 || (done === 1 && far > CORRECTION_PX));
       });
       if (!step) break;
-      const { page } = await inFront();
+      const front = await inFront(), { page } = front;
+      await rest(front);
       if (step.aim === false) throw fail(`cannot reach ${step.name}: no part of it a wheel would scroll shows`);
       if (step.aim) await glide(onPage(map, { ...step.aim, width: 0, height: 0 }));
       await wheel(page, step.delta, first && duration !== undefined ? duration : scrollMs(Math.hypot(step.delta.x, step.delta.y), { speed }));

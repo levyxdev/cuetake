@@ -857,6 +857,86 @@ test('the Director scrolls like a person, a little each frame, fast first and se
   } finally { await browser.close(); }
 }, 30_000);
 
+/** Notes where the Director moves `page`'s mouse, as { x, y } in CSS px. */
+function recordMoves(page) {
+  const moves = [], move = page.mouse.move.bind(page.mouse);
+  page.mouse.move = (x, y, options) => { moves.push({ x, y }); return move(x, y, options); };
+  return moves;
+}
+/** Whether a spot lies where the cursor rests before the first action: on the right of a 640×480 viewport, around its middle. */
+const restsRight = ({ x, y }) => x >= 640 * 0.6 && x <= 640 * 0.85 && y >= 480 * 0.35 && y <= 480 * 0.65;
+
+test('the Director rests the cursor on the right of the page from the start, and a page scroll leaves it there', async () => {
+  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  try {
+    const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
+    await page.setContent(`<body style="margin:0"><div style="height:5000px;position:relative">
+      <h2 id="far" style="position:absolute;top:2500px;margin:0;height:40px">Far</h2></div></body>`);
+    const startedAtMs = Date.now(), notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [] };
+    await installProbe(page);
+    const moves = recordMoves(page);
+    const d = createDirector(followTabs(page), { startedAt: startedAtMs, fps: 60, speed: 4 }, notes);
+    await d.wait(300);
+    // The Final draws the Cursor from its first pointer sample: a person's hand rests somewhere on the right of the page.
+    const [first] = (await collectTimeline(page, startedAtMs)).pointer;
+    expect(first[0]).toBeLessThan(0.3);
+    const [, x, y] = first;
+    expect(restsRight({ x, y })).toBe(true);
+    // The page hears of the hand a moment in, so the Director notes it from Capture's start, where the Final draws it from its first frame.
+    expect(notes.pointer).toEqual([[startedAtMs, x, y, 0]]);
+    // The same seed rests it at the same spot; another seed elsewhere.
+    const again = await browser.newPage({ viewport: { width: 640, height: 480 } }), spots = [];
+    for (const seed of [1, 2]) {
+      const at = recordMoves(again);
+      await createDirector(followTabs(again), { startedAt: Date.now(), fps: 60, seed }, { focus: [], wide: [], said: [], forwarded: [], pointer: [] }).wait(100);
+      spots.push(at[0]);
+    }
+    expect(spots[0]).toEqual({ x, y });
+    expect(spots[1]).not.toEqual({ x, y });
+    // Already over the page, the cursor stays where it rests while the page scrolls.
+    await d.scroll('#far');
+    expect(await page.evaluate(() => scrollY)).toBe(2452);
+    expect(moves).toEqual([{ x, y }]);
+  } finally { await browser.close(); }
+}, 30_000);
+
+test('the Director starts the first click from where the cursor rests, never sweeping in from the corner over the menu bar', async () => {
+  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  try {
+    const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
+    await page.setContent(`<nav id="menu" style="position:fixed;left:0;top:0;width:640px;height:60px"></nav>
+      <button id="go" style="position:fixed;left:40px;top:200px;width:80px;height:30px">Go</button>
+      <script>window.hovered = 0; menu.addEventListener('pointerenter', () => hovered++)</script>`);
+    const moves = recordMoves(page);
+    const d = createDirector(followTabs(page), { startedAt: Date.now(), fps: 60, speed: 4 }, { focus: [], wide: [], said: [], forwarded: [], pointer: [] });
+    await d.click('#go');
+    expect(restsRight(moves[0])).toBe(true);
+    expect(moves.every(({ y }) => y > 60)).toBe(true);
+    expect(await page.evaluate(() => hovered)).toBe(0);
+  } finally { await browser.close(); }
+}, 30_000);
+
+test('the Director leaves a Cursor hidden from the start off the page until an action shows it', async () => {
+  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  try {
+    const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
+    await page.setContent(`<body style="margin:0"><div style="height:5000px;position:relative">
+      <h2 id="far" style="position:absolute;top:2500px;margin:0;height:40px">Far</h2></div></body>`);
+    const moves = recordMoves(page), notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [] };
+    const d = createDirector(followTabs(page), { startedAt: Date.now(), fps: 60, speed: 4 }, notes);
+    d.hideCursor();
+    await d.wait(200);
+    expect(moves).toEqual([]);
+    expect(notes.pointer).toEqual([]);
+    // Shown again, the cursor rests on the page before the wheel turns, so the wheel turns where the Final draws it.
+    d.showCursor();
+    await d.scroll('#far');
+    expect(moves).toHaveLength(1);
+    expect(restsRight(moves[0])).toBe(true);
+    expect(await page.evaluate(() => scrollY)).toBe(2452);
+  } finally { await browser.close(); }
+}, 30_000);
+
 test('the Director scrolls the page to a container, moves onto it and scrolls it, both ways at once where it scrolls both', async () => {
   const browser = await chromium.launch({ headless: true, channel: 'chromium' });
   try {
@@ -871,8 +951,7 @@ test('the Director scrolls the page to a container, moves onto it and scrolls it
       <div style="height:1000px"></div></body>`);
     await page.evaluate(noteWheels);
     const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [] };
-    const moves = [], move = page.mouse.move.bind(page.mouse);
-    page.mouse.move = (x, y, options) => { moves.push({ x, y }); return move(x, y, options); };
+    const moves = recordMoves(page);
     const d = createDirector(followTabs(page), { startedAt: Date.now(), fps: 60, speed: 4 }, notes);
     const item = await d.scroll('#item40');
     const list = await page.locator('#list').boundingBox();
@@ -940,7 +1019,7 @@ test('the Director fails a scroll that moves nothing, and one that cannot bring 
       <script>addEventListener('wheel', e => e.preventDefault(), { passive: false })</script></body>`);
     const d = createDirector(followTabs(page), { startedAt: Date.now(), fps: 60, speed: 4 }, { focus: [], wide: [], said: [], forwarded: [], pointer: [] });
     const stuck = await d.scroll('#far').catch(e => e);
-    expect(stuck.message).toMatch(/^d\.scroll\(locator\('#far'\)\) at \d+\.\d s moved nothing: a wheel at \(0, 0\) did not scroll the page/);
+    expect(stuck.message).toMatch(/^d\.scroll\(locator\('#far'\)\) at \d+\.\d s moved nothing: a wheel at \(\d+, \d+\) did not scroll the page/);
     // Closed, so Chromium does not throttle the next page as one behind it.
     await page.close();
     const framed = await browser.newPage({ viewport: { width: 640, height: 480 } });
@@ -963,10 +1042,11 @@ test('the Director says why a scroll could not bring its target into view: the l
     // A list above the target grows while the page scrolls, as a filter still settling does.
     let page = await browser.newPage({ viewport: { width: 640, height: 480 } });
     await page.setContent(`<body style="margin:0;overflow-anchor:none"><div id="list" style="height:1500px"></div><h2 id="far" style="margin:0;height:40px">Far</h2><div style="height:20000px"></div>
-      <script>addEventListener('wheel', () => { list.style.height = list.offsetHeight + 60 + 'px'; }, { passive: true })</script></body>`);
+      <script>addEventListener('wheel', () => { list.style.height = list.offsetHeight + 100 + 'px'; }, { passive: true })</script></body>`);
     let error = await director(page).scroll('#far').catch(e => e);
     expect(error.message).toMatch(/^d\.scroll\(locator\('#far'\)\) at \d+\.\d s could not bring the target into view: /);
     expect(error.message).toMatch(/the page scrolled from \(0, 0\) to \(0, \d+\)/);
+    // 100 px for each wheel event, and how many there are follows the frames the page draws.
     const moved = Number(/layout moved the target (\d+) px/.exec(error.message)?.[1]);
     expect(moved).toBeGreaterThan(1000);
     expect(error.message).not.toContain('iframe');

@@ -42,8 +42,8 @@ test('validates capture settings but passes styling through untouched', () => {
   expect(scenarioSchema.safeParse({ ...base, viewport: { width: 1441, height: 900 } }).success).toBe(false);
   expect(scenarioSchema.parse(base).capture.fps).toBe(60);
   expect(scenarioSchema.parse(base).capture.resolutionScale).toBe(2);
-  expect(scenarioSchema.parse({ ...base, capture: { resolutionScale: 4 } }).capture.resolutionScale).toBe(4);
-  expect(scenarioSchema.safeParse({ ...base, capture: { resolutionScale: 5 } }).success).toBe(false);
+  expect(scenarioSchema.parse({ ...base, capture: { resolutionScale: 3 } }).capture.resolutionScale).toBe(3);
+  expect(scenarioSchema.safeParse({ ...base, capture: { resolutionScale: 4 } }).success).toBe(false);
   expect(scenarioSchema.safeParse({ ...base, capture: { resolutionScale: 2.5 } }).success).toBe(false);
   expect(scenarioSchema.parse(base).director).toEqual({ speed: 1, seed: 1 });
   expect(scenarioSchema.safeParse({ ...base, director: { speed: 0 } }).success).toBe(false);
@@ -82,22 +82,27 @@ test('warns when the encoder fell behind while the page changed, naming those se
   const still = tabStats({ duration: 6.5, pageFrames: [60, 60, 60, 60, 60, 60], encoder: { codec: 'hvc1.1.6.L183.B0' } });
   const at = (counts, behind, dropped = []) => ({ ...still, frames: framesAt(0, counts).map(timeMs => ({ timeMs })), behindFrames: behind, droppedFrames: dropped });
   // A page that holds still sends few frames, and the encoder keeps up: nothing to warn about.
-  expect(captureWarnings(at([3, 1, 0, 2, 1, 1], []), { scale: 3, fps: 60 })).toEqual([]);
+  expect(captureWarnings(at([3, 1, 0, 2, 1, 1], []), { scale: 2, fps: 60 })).toEqual([]);
   // One short second is not enough.
-  expect(captureWarnings(at([60, 33, 60, 60, 60, 60], framesAt(1, [30])), { scale: 3, fps: 60 })).toEqual([]);
+  expect(captureWarnings(at([60, 33, 60, 60, 60, 60], framesAt(1, [30])), { scale: 2, fps: 60 })).toEqual([]);
   // Seconds where the Source kept fewer than 3/4 of the frame rate while most frames found the encoder
   // behind, dropped frames among them.
   const behind = at([60, 33, 40, 60, 20, 58], framesAt(1, [30, 40, 0, 20, 2]), framesAt(4, [10]));
-  const [warning] = captureWarnings(behind, { scale: 3, fps: 60 });
+  const [warning] = captureWarnings(behind, { scale: 2, fps: 60 });
   expect(warning).toContain('at 1 s, 2 s and 4 s');
   expect(warning).toContain('lowest 20');
-  expect(warning).toContain('resolutionScale: 2');
+  expect(warning).toContain('resolutionScale: 1');
   // A second in which only some frames found the encoder behind is the page's own pace.
-  expect(captureWarnings(at([60, 33, 40, 60, 20, 58], framesAt(1, [30, 10, 0, 20])), { scale: 3, fps: 60 })[0]).toContain('at 1 s and 4 s');
+  expect(captureWarnings(at([60, 33, 40, 60, 20, 58], framesAt(1, [30, 10, 0, 20])), { scale: 2, fps: 60 })[0]).toContain('at 1 s and 4 s');
   // A Source short of frames while the encoder kept up is the page's own pace, not the encoder's.
-  expect(captureWarnings({ ...behind, behindFrames: [], droppedFrames: [] }, { scale: 3, fps: 60 })).toEqual([]);
+  expect(captureWarnings({ ...behind, behindFrames: [], droppedFrames: [] }, { scale: 2, fps: 60 })).toEqual([]);
   // At scale 1 there is no lower scale to suggest.
   expect(captureWarnings(behind, { scale: 1, fps: 60 })[0]).not.toContain('resolutionScale');
+  // At scale 3, chosen for sharpness over motion, a second is short below 30 frames, or 3/4 of a lower rate.
+  const sharp = at([60, 33, 28, 60, 25, 58], framesAt(1, [30, 40, 0, 20, 2]));
+  expect(captureWarnings(sharp, { scale: 2, fps: 60 })[0]).toContain('at 1 s, 2 s and 4 s');
+  expect(captureWarnings(sharp, { scale: 3, fps: 60 })[0]).toContain('kept fewer than 30 of 60 frames per second at 2 s and 4 s (lowest 25)');
+  expect(captureWarnings(at([30, 24, 20, 21, 30, 30], framesAt(1, [20, 15, 15])), { scale: 3, fps: 30 })[0]).toContain('fewer than 23 of 30 frames per second at 2 s and 3 s');
   // At 30 fps, 3/4 is 22.5 frames a second.
   expect(captureWarnings(at([30, 24, 20, 21, 30, 30], framesAt(1, [20, 15, 15])), { scale: 2, fps: 30 })[0]).toContain('at 2 s and 3 s');
 });
@@ -271,7 +276,7 @@ test('lowers the resolution scale only when Chromium has no GPU and nothing chos
   expect(captureScale(2, software)).toEqual({ resolutionScale: 2, lowered: false });
   expect(captureScale(undefined, { ...software, accelerated: true })).toEqual({ resolutionScale: 2, lowered: false });
   expect(captureScale(undefined, { ...software, accelerated: null })).toEqual({ resolutionScale: 2, lowered: false });
-  expect(captureScale(4, { ...software, accelerated: true })).toEqual({ resolutionScale: 4, lowered: false });
+  expect(captureScale(3, { ...software, accelerated: true })).toEqual({ resolutionScale: 3, lowered: false });
   expect(captureScale(1, undefined)).toEqual({ resolutionScale: 1, lowered: false });
 });
 

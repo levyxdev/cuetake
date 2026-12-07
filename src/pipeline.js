@@ -30,9 +30,12 @@ import pkg from '../package.json' with { type: 'json' };
 const SCHEMA_VERSION = 7;
 /**
  * The resolution scale Capture draws a page at unless the Scenario chooses one. A larger one keeps zoomed
- * text sharper, but on an Apple M4 a page that moves all over kept only about 35 frames a second at 3.
+ * text sharper, but on an Apple M4 a page that moves all over kept only about 35 frames a second at 3,
+ * where 2 keeps what headless capture gives, about 54.
  */
 const CAPTURE_SCALE = 2;
+/** The largest resolution scale: at 4 the same page kept only about 20 frames a second. */
+const MAX_SCALE = 3;
 /**
  * Scenario config: capture settings, validated, plus styling that seeds each Take's Edit, which is not
  * (ADR 0005). A Scenario opens a start page (`url`) or starts Apps (`app`: one App, a `.app` path or
@@ -47,7 +50,7 @@ export const scenarioSchema = z.object({
   url: z.string().url().refine(s => /^https?:/.test(s), 'Capture requires HTTP(S)').optional(),
   app: z.union([appSchema, z.array(appSchema).min(1)]).optional(),
   viewport: z.object({ width: evenSize, height: evenSize }).optional(),
-  capture: z.object({ fps: z.union([z.literal(30), z.literal(60)]).default(60), resolutionScale: z.number().int().min(1).max(4).default(CAPTURE_SCALE) }).default({}),
+  capture: z.object({ fps: z.union([z.literal(30), z.literal(60)]).default(60), resolutionScale: z.number().int().min(1).max(MAX_SCALE).default(CAPTURE_SCALE) }).default({}),
   director: z.object({ speed: z.number().positive().default(1), seed: z.number().int().default(1) }).strict().default({}),
   look: z.string().min(1).optional(),
 }).passthrough().refine(config => !config.url !== !config.app, { message: 'A Scenario names exactly one of url or app', path: ['url'] })
@@ -579,6 +582,11 @@ const SLOW_PAGE_FRAMES = 20;
 
 /** The share of the capture frame rate below which a second of a page that changes visibly jumps. */
 const KEPT_SHARE = 3 / 4;
+/**
+ * Frames a second below which a page that changes visibly jumps at MAX_SCALE: a Scenario chooses it for
+ * sharp text over smooth motion, and no encoder in Chromium holds 60 there on a page that moves all over.
+ */
+const SHARP_KEPT = 30;
 
 /** What to do when Capture fell behind at resolution `scale`, which `atOne` says at scale 1. */
 const lowerScale = (scale, atOne) => scale > 1 ? `Record again with capture: { resolutionScale: ${scale - 1} } in the Scenario, or close other work` : atOne;
@@ -588,7 +596,7 @@ const lowerScale = (scale, atOne) => scale > 1 ? `Record again with capture: { r
  * browser fell behind when the page got fewer than SLOW_PAGE_FRAMES animation frames in at least two whole
  * seconds; a second that a page load or reload touches is left out, since no document draws while one
  * loads. The encoder fell behind when, in at least two seconds, the Source kept fewer than KEPT_SHARE of
- * `fps` while most frames reached the encoder behind, so the page was changing faster than it kept; the
+ * `fps`, or SHARP_KEPT if that is fewer at MAX_SCALE, while most frames reached the encoder behind, so the page was changing faster than it kept; the
  * Source's frames alone cannot tell, since a still page sends few. Lowering the resolution `scale` a step helps, except at 1. `tab`, the Timeline's
  * Tab, is named in a Take with several Tabs.
  */
@@ -597,13 +605,14 @@ export function captureWarnings(capture, { scale, fps }, tab = null) {
   const loading = second => capture.navigations.some(load => loadsDocument(load) && load.t < second + 1 && load.end >= second);
   const whole = capture.pageFrames.slice(0, Math.floor(capture.duration)).filter((_, second) => !loading(second));
   const slow = whole.filter(n => n < SLOW_PAGE_FRAMES);
+  const kept = scale === MAX_SCALE ? Math.min(SHARP_KEPT, fps * KEPT_SHARE) : fps * KEPT_SHARE;
   const short = summarizeFrames(capture).perSecond
-    .filter(({ second, frames, dropped, behind }) => second + 1 <= capture.duration && frames < fps * KEPT_SHARE && behind * 2 > frames + dropped);
+    .filter(({ second, frames, dropped, behind }) => second + 1 <= capture.duration && frames < kept && behind * 2 > frames + dropped);
   const at = short.slice(0, 5).map(({ second }) => `${second} s`), more = short.length - at.length;
   const seconds = more ? `${at.join(', ')} and ${more} more` : at.length > 1 ? `${at.slice(0, -1).join(', ')} and ${at.at(-1)}` : at[0];
   return [
     slow.length >= 2 && `${lead} browser fell behind during Capture: the page got fewer than ${SLOW_PAGE_FRAMES} frames per second for ${slow.length} of ${whole.length} s (lowest ${Math.min(...slow)}), so the page in the Final jumps while the Cursor moves smoothly. ${lowerScale(scale, 'Capture already used resolutionScale 1: close other work, use a smaller viewport, or record on a machine with a GPU')}.`,
-    short.length >= 2 && `${lead} encoder (${capture.encoder.codec}) fell behind during Capture: while the page changed, the Source kept fewer than ${Math.ceil(fps * KEPT_SHARE)} of ${fps} frames per second at ${seconds} (lowest ${Math.min(...short.map(s => s.frames))}), so the page in the Final jumps there. ${lowerScale(scale, 'Capture already recorded at the lowest resolution scale: close other work, use a smaller viewport, or record on a machine whose GPU encodes video')}.`,
+    short.length >= 2 && `${lead} encoder (${capture.encoder.codec}) fell behind during Capture: while the page changed, the Source kept fewer than ${Math.ceil(kept)} of ${fps} frames per second at ${seconds} (lowest ${Math.min(...short.map(s => s.frames))}), so the page in the Final jumps there. ${lowerScale(scale, 'Capture already recorded at the lowest resolution scale: close other work, use a smaller viewport, or record on a machine whose GPU encodes video')}.`,
   ].filter(Boolean);
 }
 
