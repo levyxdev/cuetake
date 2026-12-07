@@ -1290,7 +1290,12 @@ test('Render draws the Cursor in the shape the page asked for, pressed while hel
   } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 60_000);
 
-/** How wide part-lit red runs in a PNG's rows, as a sharp red edge blurred sideways over black does, and how many pixels are part-lit gray, as the white Cursor blurred is. */
+/**
+ * How wide part-lit red runs in a PNG's rows, as a sharp red edge blurred sideways over black does, and
+ * how many pixels are part-lit gray, as the white Cursor blurred is. Part-lit red is a quarter to three
+ * quarters as bright as the row's brightest red, since the encoder leaves pure red anywhere from about
+ * 190 to 210.
+ */
 async function partLit(browser, png) {
   const page = await browser.newPage();
   try {
@@ -1302,15 +1307,15 @@ async function partLit(browser, png) {
       ctx.drawImage(image, 0, 0);
       const pixels = ctx.getImageData(0, 0, image.width, image.height).data, counts = { red: 0, gray: 0 };
       for (let y = 0; y < image.height; y++) {
-        let row = 0, lit = false;
+        const reds = [];
         for (let x = 0; x < image.width; x++) {
           const i = (y * image.width + x) * 4, [r, g, b] = pixels.slice(i, i + 3);
-          if (r > 50 && r < 200 && g < 30 && b < 30) row++;
-          if (r >= 200 && g < 30 && b < 30) lit = true;
+          if (g < 30 && b < 30) reds.push(r);
           if (r > 50 && r < 200 && Math.abs(r - g) < 20 && Math.abs(r - b) < 20) counts.gray++;
         }
         // Only rows through the square count, not those along its top and bottom edges.
-        if (lit) counts.red = Math.max(counts.red, row);
+        const peak = Math.max(0, ...reds);
+        if (peak >= 180) counts.red = Math.max(counts.red, reds.filter(r => r > peak / 4 && r < peak * 3 / 4).length);
       }
       return counts;
     }, png.toString('base64'));
@@ -1323,9 +1328,9 @@ test('Render blurs the window while the camera moves and the Cursor while it mov
   try {
     const sourcePath = join(dir, 'source.webm');
     await fs.writeFile(sourcePath, await syntheticSource(browser, 0.6));
-    // The Cursor sweeps across the page in a tenth of a second, then the camera zooms quickly onto the red square.
+    // The Cursor sweeps across the page in a tenth of a second, then the camera zooms quickly onto the red square, as far in as it goes.
     const timeline = { viewport: { width: 320, height: 240 }, duration: 3, pointer: [[0, 20, 200], [0.3, 20, 200], [0.4, 300, 200]], events: [] };
-    const camera = { response: 0.15, follow: false, hold: 0.5, endWide: 1, targets: [{ t: 1, box: { x: 230, y: 90, width: 40, height: 40 } }] };
+    const camera = { response: 0.15, padding: 0, follow: false, hold: 0.5, endWide: 1, targets: [{ t: 1, box: { x: 230, y: 90, width: 40, height: 40 } }] };
     const finals = {};
     for (const shutter of [0.5, 0]) {
       const finalPath = join(dir, `final-${shutter}.mp4`);
