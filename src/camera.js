@@ -107,12 +107,55 @@ export function zoomSegments(targets, viewport, camera, duration, { cuts = [], n
   return segments;
 }
 
+/** Spring steps a second, whatever the frame rate, so the camera moves the same at every one. */
+const SPRING_RATE = 240;
+/** How close to zoom 1 the camera counts as wide: its crop then differs from the whole view by under a thousandth, too little to see. */
+const WIDE_WITHIN = 0.001;
+
+/**
+ * Two critically damped springs in series on center and log-zoom (`z`), from `start`: `aim` follows
+ * the target and `view`, the camera, follows `aim`, so each move eases in and out. They settle in
+ * about `response` seconds, as fast as one spring with omega 4 / response, and never overshoot.
+ */
+function springs({ response }, start) {
+  const omega = 6.8 / response;
+  const spring = () => ({ position: { ...start }, velocity: { x: 0, y: 0, z: 0 } });
+  const aim = spring(), view = spring();
+  const follow = ({ position, velocity }, target, key, dt) => {
+    velocity[key] += (omega * omega * (target[key] - position[key]) - 2 * omega * velocity[key]) * dt;
+    position[key] += velocity[key] * dt;
+  };
+  return {
+    view: view.position,
+    /** Moves both springs `seconds` toward `target`. */
+    toward(target, seconds) {
+      for (let i = 0, steps = Math.max(1, Math.round(seconds * SPRING_RATE)); i < steps; i++) for (const key of ['x', 'y', 'z']) {
+        follow(aim, target, key, seconds / steps);
+        follow(view, aim.position, key, seconds / steps);
+      }
+    },
+    /** Puts both springs at `point`, still. */
+    at(point) { for (const { position, velocity } of [aim, view]) Object.assign(position, point), Object.assign(velocity, { x: 0, y: 0, z: 0 }); },
+  };
+}
+
+/**
+ * Seconds the camera takes to ease back to wide on its springs: from `maxZoom`, the farthest in it
+ * zooms, held still, until its zoom is within WIDE_WITHIN of 1, where it looks wide and still.
+ */
+export function easeOutSeconds(camera) {
+  const pair = springs(camera, { x: 0, y: 0, z: Math.log(camera.maxZoom) }), wide = { x: 0, y: 0, z: 0 };
+  let steps = 0;
+  for (; Math.exp(pair.view.z) - 1 > WIDE_WITHIN; steps++) pair.toward(wide, 1 / SPRING_RATE);
+  return steps / SPRING_RATE;
+}
+
 /**
  * The span of the Final a navigation ({ start, end }, the page loading until `end`) keeps the camera
- * wide: from its start, as the camera eases out over `response`, until it is wide and the page has
+ * wide: from its start, as the camera eases out (easeOutSeconds), until it is wide and the page has
  * loaded, whichever is later, and `rest` seconds more, wide and still, before it may head in again.
  */
-export const wideFor = ({ start, end }, { response, rest }) => ({ start, end: Math.max(start + response, end) + rest });
+export const wideFor = ({ start, end }, camera) => ({ start, end: Math.max(start + easeOutSeconds(camera), end) + camera.rest });
 
 /** The center nearest `center` whose view, `half` wide on each side, holds `low` to `high`. */
 const reach = (center, low, high, half) => clamp(center, high - half, low + half);
@@ -155,37 +198,25 @@ export function intents(segments, viewport, camera, pointerAt) {
 }
 
 /**
- * The visible viewport crop for every output frame. The intent is followed by two critically damped
- * springs in series on center and log-zoom, which ease each move in and out and settle in about
- * `response` seconds. At each of the `cuts` (times) the camera is wide at once; it eases out of the
- * `navigations` and `scrolls` like anything else (zoomSegments).
+ * The visible viewport crop for every output frame. The intent is followed by the camera's springs,
+ * which ease each move in and out and settle in about `response` seconds. At each of the `cuts` (times)
+ * the camera is wide at once; it eases out of the `navigations` and `scrolls` like anything else
+ * (zoomSegments).
  */
 export function cameraTrack({ targets, viewport, camera, duration, fps, pointerAt, cuts = [], navigations = [], scrolls = [] }) {
   const intentAt = intents(zoomSegments(targets, viewport, camera, duration, { cuts, navigations, scrolls }), viewport, camera, pointerAt);
-  // The pair settles about as fast as one spring with omega 4 / response.
-  const omega = 6.8 / camera.response, steps = 4, dt = 1 / (fps * steps);
-  const start = intentAt(0);
-  const spring = () => ({ position: { x: start.x, y: start.y, z: Math.log(start.zoom) }, velocity: { x: 0, y: 0, z: 0 } });
-  const aim = spring(), view = spring(), state = view.position;
-  const follow = ({ position, velocity }, target, key) => {
-    velocity[key] += (omega * omega * (target[key] - position[key]) - 2 * omega * velocity[key]) * dt;
-    position[key] += velocity[key] * dt;
-  };
+  const start = intentAt(0), pair = springs(camera, { x: start.x, y: start.y, z: Math.log(start.zoom) }), state = pair.view;
   const track = [], cutTimes = cuts.toSorted((a, b) => a - b);
   let cut = 0;
   for (let i = 0, frames = Math.round(duration * fps); i < frames; i++) {
     const goal = intentAt(i / fps);
     if (cut < cutTimes.length && i / fps >= cutTimes[cut]) {
       while (cut < cutTimes.length && i / fps >= cutTimes[cut]) cut++;
-      for (const { position, velocity } of [aim, view]) Object.assign(position, { x: viewport.width / 2, y: viewport.height / 2, z: 0 }), Object.assign(velocity, { x: 0, y: 0, z: 0 });
+      pair.at({ x: viewport.width / 2, y: viewport.height / 2, z: 0 });
       track.push(cropAround(viewport.width / 2, viewport.height / 2, 1, viewport));
       continue;
     }
-    const target = { x: goal.x, y: goal.y, z: Math.log(goal.zoom) };
-    for (let step = 0; step < steps; step++) for (const key of ['x', 'y', 'z']) {
-      follow(aim, target, key);
-      follow(view, aim.position, key);
-    }
+    pair.toward({ x: goal.x, y: goal.y, z: Math.log(goal.zoom) }, 1 / fps);
     track.push(cropAround(state.x, state.y, Math.exp(state.z), viewport));
   }
   return track;

@@ -13,6 +13,7 @@ import { timelineOf, recordScenario, renderTake, verifyTake } from '../src/pipel
 import { renderFinal, inspectFinal, extractFrame, composePreview } from '../src/render.js';
 import { merge, withDefaults } from '../src/edit.js';
 import { timeMap } from '../src/time-map.js';
+import { easeOutSeconds } from '../src/camera.js';
 import { layout, previewSheet, outputSize } from '../src/stage.js';
 import { forRender } from '../src/styles.js';
 import { withRows } from '../src/narration.js';
@@ -450,14 +451,14 @@ test('after a page change the Director holds the next action the camera follows 
     await d.focus(await d.page.getByRole('button').boundingBox());
     const timeline = await collectTimeline(recorded, startedAtMs);
     const { tabs: [{ navigations }] } = await stopRecording(sessionId);
-    const [first, second] = navigations.filter(n => n.t > 0), { lead, response, rest } = edit.camera;
+    const [first, second] = navigations.filter(n => n.t > 0), { lead, rest } = edit.camera, easeOut = easeOutSeconds(edit.camera);
     const clicks = timeline.events.filter(e => e.type === 'click');
     expect(clicks).toHaveLength(2);
     // No sooner than the camera has eased out, the page has loaded, the camera has rested and headed in.
-    expect(clicks[1].t).toBeGreaterThanOrEqual(Math.max(first.t + response, first.end) + rest + lead - 0.01);
+    expect(clicks[1].t).toBeGreaterThanOrEqual(Math.max(first.t + easeOut, first.end) + rest + lead - 0.01);
     // The second load plays faster in the Final, so the focus waits only for what the Final shows of it.
     const map = timeMap(notes.forwarded.map(({ t, end, rate }) => ({ start: t, end, rate })), 60);
-    const due = Math.max(map.outputAt(second.t) + response, map.outputAt(second.end)) + rest + lead;
+    const due = Math.max(map.outputAt(second.t) + easeOut, map.outputAt(second.end)) + rest + lead;
     expect(map.outputAt(notes.focus[0].t)).toBeGreaterThanOrEqual(due - 0.01);
     expect(map.outputAt(notes.focus[0].t)).toBeLessThan(due + 0.2);
   } finally { await cleanup(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }

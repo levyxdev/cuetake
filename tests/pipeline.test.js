@@ -378,13 +378,13 @@ test('actions close together share one zoom; far apart ones zoom out between', (
 
 // A page Take's Timeline so far, as the Director gives it to the clock, with one navigation of its page.
 const loadedAt = (navigation, viewport = { width: 320, height: 240 }) => ({ viewport, tabs: [{ id: 0, opener: null, viewport }], events: [{ type: 'navigate', url: 'https://app.test/next', tab: 0, ...navigation }] });
-// A camera that eases out in 0.2 s, rests 0.1 s and arrives 0.2 s before a target, so the waits stay short.
+// A camera that settles in about 0.2 s, eases out in about 0.4 s, rests 0.1 s and arrives 0.2 s before a target, so the waits stay short.
 const quickCamera = withDefaults({ camera: { lead: 0.2, response: 0.2, rest: 0.1 } });
 
 test('after a page change, a focus comes no sooner than the camera can be on it: wide, loaded, rested, then lead', async () => {
   const notes = { focus: [], said: [], forwarded: [] };
-  // The page started loading at 1.5 s and loaded at 1.9 s: the camera is wide from 1.7, rests from 1.9 to 2 and takes 0.2 s to head in.
-  const clock = clockOf({ startedAt: Date.now() - 2000, edit: quickCamera, timelineSoFar: () => loadedAt({ t: 1.5, end: 1.9, commit: 1.6 }) }, notes, () => 0);
+  // The page started loading at 1.3 s and loaded at 1.9 s, after the camera was wide: it rests from 1.9 to 2 and takes 0.2 s to head in.
+  const clock = clockOf({ startedAt: Date.now() - 2000, edit: quickCamera, timelineSoFar: () => loadedAt({ t: 1.3, end: 1.9, commit: 1.6 }) }, notes, () => 0);
   const shot = await clock.focus(small(200, 40));
   expect(notes.focus[0].t).toBeGreaterThanOrEqual(2.2);
   expect(notes.focus[0].t).toBeLessThan(2.3);
@@ -400,10 +400,10 @@ test('after a page change, a focus comes no sooner than the camera can be on it:
 
 test('after a page change inside a fast-forward, a focus waits by the Final\'s clock, not the Source\'s', async () => {
   const notes = { focus: [], said: [], forwarded: [{ t: 0.2, end: 1.9, rate: 4 }] };
-  const clock = clockOf({ startedAt: Date.now() - 2000, edit: quickCamera, timelineSoFar: () => loadedAt({ t: 1, end: 1.8, commit: 1.1 }) }, notes, () => 0);
+  const clock = clockOf({ startedAt: Date.now() - 2000, edit: quickCamera, timelineSoFar: () => loadedAt({ t: 0.25, end: 1.8, commit: 0.4 }) }, notes, () => 0);
   await clock.focus(small(200, 40));
-  // In the Final the load is quicker: from the moment the camera is wide and the page loaded, it rests 0.1 s and heads in over 0.2 s.
-  const map = timeMap([{ start: 0.2, end: 1.9, rate: 4 }], 10), due = Math.max(map.outputAt(1) + 0.2, map.outputAt(1.8)) + 0.1 + 0.2;
+  // In the Final the load is quicker, but still outlasts the camera's ease out: once the page has loaded, it rests 0.1 s and heads in over 0.2 s.
+  const map = timeMap([{ start: 0.2, end: 1.9, rate: 4 }], 10), due = map.outputAt(1.8) + 0.1 + 0.2;
   expect(map.outputAt(notes.focus[0].t)).toBeGreaterThanOrEqual(due);
   expect(map.outputAt(notes.focus[0].t)).toBeLessThan(due + 0.1);
   expect(notes.focus[0].t).toBeLessThan(2.2);
@@ -411,7 +411,7 @@ test('after a page change inside a fast-forward, a focus waits by the Final\'s c
 
 test('while a page is still loading, a focus waits for it to load, then for the camera to rest and head in', async () => {
   const notes = { focus: [], said: [], forwarded: [] }, startedAt = Date.now() - 1000;
-  const navigation = { t: 0.9, end: Infinity };
+  const navigation = { t: 0.5, end: Infinity };
   setTimeout(() => Object.assign(navigation, { commit: 1, end: (Date.now() - startedAt) / 1000 }), 200);
   const clock = clockOf({ startedAt, edit: quickCamera, timelineSoFar: () => loadedAt(navigation) }, notes, () => 0);
   await clock.focus(small(200, 40));
@@ -715,30 +715,41 @@ test('the camera cuts to wide where the window shows another tab, then follows t
 
 test('a page changes in the wide shot: as a navigation starts the camera eases out, as it leaves a shot, and rests wide once the page has loaded', () => {
   // The click on the link, then a click on the new page well within chainGap of it.
-  const targets = [{ t: 2, box: small(240, 100) }, { t: 4.2, box: small(40, 100) }];
-  const navigations = [{ start: 2.5, end: 3.5 }];
-  // Wide from the navigation until the camera is wide (response, 0.6 s) and the page has loaded,
-  // whichever is later, then `rest` (0.3 s) more: the click on the new page heads in at 3.8, not 3.6.
-  expect(zoomSegments(targets, viewport, camera, 10, { navigations }).map(s => [s.start, s.end])).toEqual([[1.4, 2.5], [3.8, 5.7]]);
+  const targets = [{ t: 2, box: small(240, 100) }, { t: 5.2, box: small(40, 100) }];
+  // The page takes 2 s to load, longer than the camera takes to ease out.
+  const navigations = [{ start: 2.5, end: 4.5 }];
+  // Wide from the navigation until the page has loaded, then `rest` (0.3 s) more: the click on the new page heads in at 4.8, not 4.6.
+  expect(zoomSegments(targets, viewport, camera, 10, { navigations }).map(s => [s.start, s.end])).toEqual([[1.4, 2.5], [4.8, 6.7]]);
   const track = cameraTrack({ targets, viewport, camera, duration: 10, fps: 60, navigations });
   expect(zoomAt(track, 2.4)).toBeGreaterThan(1.9);             // the click on the link is seen zoomed
   // It leaves exactly as it leaves a shot that ends there, never cutting.
   const shot = cameraTrack({ targets: [{ t: 2, box: small(240, 100), until: 2.5, still: true }], viewport, camera, duration: 10, fps: 60 });
-  for (let t = 2.5; t < 3.5; t += 0.1) expect(zoomAt(track, t)).toBeCloseTo(zoomAt(shot, t), 6);
+  for (let t = 2.5; t < 4.5; t += 0.1) expect(zoomAt(track, t)).toBeCloseTo(zoomAt(shot, t), 6);
   expect(zoomAt(track, 2.6)).toBeGreaterThan(1.5);
   // It rests wide and still until it heads in to the click on the new page.
-  for (let t = 3.5; t <= 3.8; t += 0.05) expect(zoomAt(track, t)).toBeLessThan(1.01);
-  expect(zoomAt(track, 4.8)).toBeGreaterThan(1.9);
-  expect(centerAt(track, 4.8).x).toBeLessThan(100);
-  // A navigation that ends at once, as a same-document one does, keeps it wide until it has eased out, then rests.
-  expect(zoomSegments([targets[0], { t: 3.5, box: small(40, 100) }], viewport, camera, 10, { navigations: [{ start: 2.5, end: 2.5 }] }).map(s => [s.start, s.end])).toEqual([[1.4, 2.5], [3.4, 5]]);
+  for (let t = 4.5; t <= 4.8; t += 0.05) expect(zoomAt(track, t)).toBeLessThan(1.001);
+  expect(zoomAt(track, 5.8)).toBeGreaterThan(1.9);
+  expect(centerAt(track, 5.8).x).toBeLessThan(100);
   // A shot ends where the navigation starts, open or not; the clicks after it, on the new page, are not
   // in it any more and take the camera once it has rested.
   const spans = targets => zoomSegments(targets, viewport, camera, 10, { navigations }).map(s => [s.start, s.end, s.still ?? false]);
   expect(spans([{ t: 1, box: small(240, 100), still: true }])).toEqual([[0.4, 2.5, true]]);
-  expect(spans([{ t: 1, box: small(240, 100), still: true, until: 6 }, { t: 4.5, box: small(40, 100) }])).toEqual([[0.4, 2.5, true], [3.9, 6, false]]);
+  expect(spans([{ t: 1, box: small(240, 100), still: true, until: 7 }, { t: 5.5, box: small(40, 100) }])).toEqual([[0.4, 2.5, true], [4.9, 7, false]]);
   // The rest is an Edit setting.
-  expect(zoomSegments(targets, viewport, { ...camera, rest: 0.5 }, 10, { navigations }).map(s => [s.start, s.end])).toEqual([[1.4, 2.5], [4, 5.7]]);
+  expect(zoomSegments(targets, viewport, { ...camera, rest: 0.5 }, 10, { navigations }).map(s => [s.start, s.end])).toEqual([[1.4, 2.5], [5, 6.7]]);
+});
+
+test('after a page that loads at once, the camera rests only once its springs have brought it wide, too close to zoom 1 to see', () => {
+  // A same-document navigation ends where it starts, and the click on the new page comes soon after.
+  const targets = [{ t: 2, box: small(240, 100) }, { t: 3.5, box: small(40, 100) }], navigations = [{ start: 2.5, end: 2.5 }];
+  const [, next] = zoomSegments(targets, viewport, camera, 10, { navigations });
+  const track = cameraTrack({ targets, viewport, camera, duration: 10, fps: 60, navigations });
+  // Over the `rest` before it heads in, the camera is wide and still: its zoom within a thousandth of 1.
+  expect(next.start).toBeGreaterThan(2.5 + camera.response + camera.rest);
+  for (let t = next.start - camera.rest; t <= next.start; t += 1 / 60) expect(zoomAt(track, t)).toBeLessThan(1.001);
+  // It took the springs about twice `response` to get there.
+  expect(next.start - camera.rest - 2.5).toBeGreaterThan(1.5 * camera.response);
+  expect(next.start - camera.rest - 2.5).toBeLessThan(2.5 * camera.response);
 });
 
 const speedAt = (map, t) => (map.sourceAt(t + 1e-4) - map.sourceAt(t - 1e-4)) / 2e-4;
