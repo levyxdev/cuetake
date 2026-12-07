@@ -963,10 +963,11 @@ test('the Director says why a scroll could not bring its target into view: the l
     // A list above the target grows while the page scrolls, as a filter still settling does.
     let page = await browser.newPage({ viewport: { width: 640, height: 480 } });
     await page.setContent(`<body style="margin:0;overflow-anchor:none"><div id="list" style="height:1500px"></div><h2 id="far" style="margin:0;height:40px">Far</h2><div style="height:20000px"></div>
-      <script>addEventListener('wheel', () => { list.style.height = list.offsetHeight + 60 + 'px'; }, { passive: true })</script></body>`);
+      <script>addEventListener('wheel', () => { list.style.height = list.offsetHeight + 100 + 'px'; }, { passive: true })</script></body>`);
     let error = await director(page).scroll('#far').catch(e => e);
     expect(error.message).toMatch(/^d\.scroll\(locator\('#far'\)\) at \d+\.\d s could not bring the target into view: /);
     expect(error.message).toMatch(/the page scrolled from \(0, 0\) to \(0, \d+\)/);
+    // 100 px for each wheel event, and how many there are follows the frames the page draws.
     const moved = Number(/layout moved the target (\d+) px/.exec(error.message)?.[1]);
     expect(moved).toBeGreaterThan(1000);
     expect(error.message).not.toContain('iframe');
