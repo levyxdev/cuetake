@@ -31,8 +31,8 @@ const NO_SOUND = 'has nothing to hear: this Mac records no Sound of Apps, since 
  *   { key: { keyCode, modifiers, down } }    presses or releases a key with modifiers held
  *   { text: char }                           types one character
  *   { focused: {} }                          the focused element's { role, subrole }
- *   { fontSize: { ref } }                    the point size of the element's text, or of its first static text:
- *                                            { size }, null where neither gives one
+ *   { fontSize: { ref, location } }          the point size of the element's text, at its `location` character when
+ *                                            given (UTF-16), or of its first static text: { size }, null where neither gives one
  *   { watch: { id, refs } }                  reads the frames of these elements at the capture rate, as the boxes of
  *                                            the masked element `id`, until watched again
  *   { titleBar: { ref } }                    samples the window's title bar along its middle, every 4 points of it on
@@ -83,8 +83,10 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
    */
   async function boxOf(target, action) {
     if (isAppLocator(target)) {
-      const { ref, frame } = await resolveOne(target), { size } = await helper.request({ fontSize: { ref } }) ?? {};
-      return { box: frame, text: size > 0 ? { fontSize: size } : {} };
+      // A passage's text is its own characters' in the text element around it.
+      const found = await resolveOne(target), of = found.ref === null ? { ref: found.element.ref, location: found.range.location } : { ref: found.ref };
+      const { size } = await helper.request({ fontSize: of }) ?? {};
+      return { box: found.frame, text: size > 0 ? { fontSize: size } : {} };
     }
     if (typeof target?.x === 'number' && typeof target?.y === 'number') return { box: { width: 0, height: 0, ...target }, text: {} };
     throw new Error(`d.${action} needs a locator of the App, such as d.page.getByRole('button', { name: 'Save' }), or a point { x, y } in Desktop points`);
@@ -214,13 +216,17 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
   /**
    * Masks every element `locator` matches from now until `end()` is called or the Take ends, as on a
    * page: the helper reads their frames at the capture rate, and the locator is resolved again as a
-   * page's is, so an element the App replaced is followed.
+   * page's is, so an element the App replaced is followed. A passage of text it refuses for now (#94).
    */
   async function mask(locator, opts) {
     const { effect, params } = maskOptions(opts);
     if (!isAppLocator(locator)) throw new Error("d.mask needs a locator of the App, such as d.page.getByRole('button', { name: 'Save' })");
     const t = effect !== 'spotlight' && !clock.state.waited ? 0 : now(), id = elements.length;
-    const watch = async () => helper.request({ watch: { id, refs: (await resolveAll(locator)).map(element => element.ref) } });
+    const watch = async () => {
+      const found = await resolveAll(locator);
+      if (found.some(element => element.ref === null)) throw new Error(`d.mask(${locator}) matches a passage inside a text element, which a Mask cannot follow yet (https://github.com/levyxdev/cuetake/issues/94); mask the element around it, such as d.page.getByRole('textbox')`);
+      return helper.request({ watch: { id, refs: found.map(element => element.ref) } });
+    };
     await watch();
     return followMask({ id, tab: 0, name: String(locator), t, effect, params }, notes, { watch, signal, time: now });
   }
