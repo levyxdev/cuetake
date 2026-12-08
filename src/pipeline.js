@@ -288,17 +288,20 @@ function soundOf(ready, stopped) {
 /**
  * What `record` reports of the Apps after a Take, or null when there is nothing to report: those it
  * started that did not quit (`unquit`), those the user runs that it recorded as they were (`running`),
- * and, when the helper recorded no Sound of the Apps, why (`sound`: soundOf).
+ * when the helper recorded no Sound of the Apps, why (`sound`: soundOf), and each d.scroll that searched
+ * for its element, with its span in Source seconds (`searched`, from the Director's `notes`).
  */
-export function appReport({ unquit, running, sound }) {
+export function appReport({ unquit, running, sound, notes: noted }) {
   const notes = [], silent = sound?.recorded === false;
+  const searched = (noted?.searches ?? []).map(({ call, t, end }) => ({ call, start: t, end }));
   if (unquit.length) notes.push(`${unquit.join(', ')} did not quit after the Take; ${unquit.length > 1 ? 'they' : 'it'} may be asking to save. Quit ${unquit.length > 1 ? 'them' : 'it'} before the next Take.`);
   if (running.length) notes.push(`${running.join(', ')} ${running.length > 1 ? 'were' : 'was'} recorded as the user runs ${running.length > 1 ? 'them' : 'it'}: CueTake left ${running.length > 1 ? 'them' : 'it'} running and put ${running.length > 1 ? 'their' : 'its'} windows back.`);
   if (silent) notes.push(`The Take recorded no Sound of the Apps, since ${sound.why}. ${sound.track
     ? 'Its Source holds silence instead, so a span in sound.heard plays nothing and verify warns that it is nearly silent; record again to try once more.'
     : 'The Final can hear none of it, and Render refuses a span in sound.heard.'}`);
+  for (const { call, start, end } of searched) notes.push(`d.scroll(${call}) searched for its element from ${start.toFixed(2)} s to ${end.toFixed(2)} s of the Source, since the App had not exposed it; to scroll straight to it, add a d.scroll to an element near it first.`);
   if (!notes.length) return null;
-  return { ...(unquit.length && { quit: false, unquit }), ...(running.length && { running }), ...(silent && { sound: false }), note: notes.join(' ') };
+  return { ...(unquit.length && { quit: false, unquit }), ...(running.length && { running }), ...(silent && { sound: false }), ...(searched.length && { searched }), note: notes.join(' ') };
 }
 
 const realPath = path => { try { return realpathSync(path); } catch { return path; } };

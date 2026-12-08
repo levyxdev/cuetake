@@ -62,7 +62,10 @@ import CoreGraphics
     if let find = message["find"] as? [String: Any] { return try self.find(find) }
     if let read = message["read"] as? [String: Any] { return try self.read(element(read["ref"])) }
     if let text = message["fontSize"] as? [String: Any] { return ["size": AX.fontSize(try element(text["ref"])).map { $0 as Any } ?? NSNull()] }
-    if let held = message["containers"] as? [String: Any] { return containers(try element(held["ref"])) }
+    if let held = message["containers"] as? [String: Any] {
+      if held["within"] != nil { return AX.containers(inside: try element(held["within"])).map { container($0) } }
+      return containers(try element(held["ref"]))
+    }
     if let hit = message["hit"] as? [String: Any] { return hits(hit) }
     if message["focused"] != nil {
       guard let i = front(), let focused = AX.value(ax[i], kAXFocusedUIElementAttribute), CFGetTypeID(focused) == AXUIElementGetTypeID() else { return ["role": NSNull(), "subrole": NSNull()] }
@@ -203,17 +206,26 @@ import CoreGraphics
   }
 
   /**
-   * The containers that hold `element`, outermost first: each one's ref, role and frame, and its scroll
-   * bars' values, `vertical` and `horizontal`, from 0 at the start to 1 at the end, or null where it does
-   * not scroll that way.
+   * A container: its ref, role and frame, and its scroll bars' values, `vertical` and `horizontal`, from 0
+   * at the start to 1 at the end, or null where it does not scroll that way.
+   */
+  private func container(_ container: AXUIElement) -> [String: Any] {
+    [
+      "ref": ref(container), "role": AX.role(container) ?? "", "frame": frame(container),
+      "vertical": AX.scrollBar(container, vertical: true).map { $0 as Any } ?? NSNull(),
+      "horizontal": AX.scrollBar(container, vertical: false).map { $0 as Any } ?? NSNull(),
+    ]
+  }
+
+  /**
+   * The containers that hold `element`, outermost first (container), each that numbers its rows with
+   * `rows`: the index of the row holding the element, and the first and last it shows (AX.rows).
    */
   private func containers(_ element: AXUIElement) -> [[String: Any]] {
-    AX.containers(of: element).reversed().map { container in
-      [
-        "ref": ref(container), "role": AX.role(container) ?? "", "frame": frame(container),
-        "vertical": AX.scrollBar(container, vertical: true).map { $0 as Any } ?? NSNull(),
-        "horizontal": AX.scrollBar(container, vertical: false).map { $0 as Any } ?? NSNull(),
-      ]
+    AX.containers(of: element).reversed().map { held in
+      var answer = container(held)
+      if let rows = AX.rows(of: held, holding: element) { answer["rows"] = ["index": rows.index, "first": rows.first, "last": rows.last] }
+      return answer
     }
   }
 

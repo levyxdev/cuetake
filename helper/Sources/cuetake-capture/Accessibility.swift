@@ -89,6 +89,36 @@ enum AX {
     return found
   }
 
+  /** The containers inside `root`, such as a window, those of its descendants that scroll either way, depth first. */
+  static func containers(inside root: AXUIElement) -> [AXUIElement] {
+    var found: [AXUIElement] = []
+    walk(root) { element, _, _, _ in
+      if scrollBar(element, vertical: true) != nil || scrollBar(element, vertical: false) != nil { found.append(element) }
+    }
+    return found
+  }
+
+  /**
+   * The rows of a container that numbers them, where it, or the list or table it scrolls, reports the
+   * rows it shows: the index of the row that holds `element` (the element or one of its ancestors), and
+   * the lowest and highest index of those shown. Nil where it numbers no rows, or none holds the element.
+   */
+  static func rows(of container: AXUIElement, holding element: AXUIElement) -> (index: Int, first: Int, last: Int)? {
+    let index = { (row: AXUIElement) in (value(row, kAXIndexAttribute) as? NSNumber)?.intValue }
+    let children = value(container, kAXChildrenAttribute) as? [AXUIElement] ?? []
+    guard let table = ([container] + children).first(where: { value($0, kAXVisibleRowsAttribute) != nil }) else { return nil }
+    let shown = (value(table, kAXVisibleRowsAttribute) as? [AXUIElement] ?? []).compactMap(index)
+    guard let first = shown.min(), let last = shown.max() else { return nil }
+    var node = element
+    for _ in 0..<64 {
+      guard let parent = self.element(node, kAXParentAttribute) else { return nil }
+      if CFEqual(parent, table) { return index(node).map { ($0, first, last) } }
+      if CFEqual(parent, container) { return nil }
+      node = parent
+    }
+    return nil
+  }
+
   /**
    * Asks an App to expose all its content: one built on Chromium, an Electron app such as Claude, through
    * AXManualAccessibility, which other Apps ignore; and one built on Flutter, such as LocalSend, by reading

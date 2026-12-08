@@ -2741,7 +2741,10 @@ test('a key or combination names the macOS key code to post, the modifiers to ho
  * `titleBar` answers for a window's title bar, and `clicked` sees each press released. `sound` is false on a Mac
  * whose helper records no Sound, as before macOS 14.2. A container is an element with `content`, the size of what
  * it scrolls; its descendants' frames are where they lie before it scrolls, and move up as a `wheel` under the
- * point scrolls it down, which stops at its end.
+ * point scrolls it down, which stops at its end. A container with `exposes: 'view'` exposes only the children
+ * that meet its view, as an App that builds its rows as they show; with `exposes: 'indexed'`, it exposes every
+ * child, reporting each one's index and a place, with a size, only for those that meet its view, and answers
+ * which row holds an element and which rows it shows (`rows`).
  */
 function fakeHelper(windows, { covered = () => null, focused = { role: 'AXTextArea' }, titleBar = () => null, clicked = () => {}, sound = true } = {}) {
   const refs = [], posted = [];
@@ -2756,8 +2759,20 @@ function fakeHelper(windows, { covered = () => null, focused = { role: 'AXTextAr
   const inside = ({ x, y }, f) => x >= f.x && x < f.x + f.width && y >= f.y && y < f.y + f.height;
   // The innermost container under a point that scrolls along `axis`, as a wheel there reaches it.
   const containerAt = (point, axis) => windows.flatMap(descendants).filter(e => e.content && range(e, axis) > 0 && inside(point, frameOf(e))).at(-1) ?? null;
+  // Whether a container's child meets its view, and so is exposed and placed where the container exposes only those.
+  const meets = (child, c) => { const f = frameOf(child), v = frameOf(c); return f.y + f.height > v.y && f.y < v.y + v.height; };
+  const exposed = e => ancestors(e).every((a, i, all) => a.content?.exposes !== 'view' || meets(all[i + 1] ?? e, a));
+  const placed = e => { const up = parents.get(e); return up?.content?.exposes !== 'indexed' || meets(e, up); };
+  const frameNow = e => placed(e) ? frameOf(e) : { ...frameOf(e), width: 0, height: 0 };
+  // The rows a container with indexed children shows, and the one holding `element`.
+  const rowsOf = (c, element) => {
+    if (c.content.exposes !== 'indexed') return {};
+    const shown = c.children.map((child, i) => meets(child, c) ? i : -1).filter(i => i >= 0), holder = [...ancestors(element), element].find(e => parents.get(e) === c);
+    return { rows: { index: c.children.indexOf(holder), first: shown[0], last: shown.at(-1) } };
+  };
+  const container = (c, element) => ({ ref: ref(c), role: c.role, frame: frameOf(c), vertical: bar(c, 'y'), horizontal: bar(c, 'x'), ...(element && rowsOf(c, element)) });
   // As the helper does, a static text's title is its value, its text.
-  const summary = e => ({ ref: ref(e), role: e.role, subrole: e.subrole ?? null, title: e.title || (e.role === 'AXStaticText' && e.value) || '', description: e.description ?? '', label: e.label ?? '', identifier: e.identifier ?? '', frame: frameOf(e) });
+  const summary = e => ({ ref: ref(e), role: e.role, subrole: e.subrole ?? null, title: e.title || (e.role === 'AXStaticText' && e.value) || '', description: e.description ?? '', label: e.label ?? '', identifier: e.identifier ?? '', frame: frameNow(e) });
   return {
     posted, windows, ready: { sound },
     async request(message) {
@@ -2765,11 +2780,12 @@ function fakeHelper(windows, { covered = () => null, focused = { role: 'AXTextAr
       if (kind === 'windows') return windows.map(w => ({ ...summary(w), app: w.app ?? 0, focused: !!w.focused, main: !!(w.main ?? w.focused) }));
       if (kind === 'titleBar') return titleBar(refs[body.ref]);
       if (kind === 'find') {
-        return descendants(refs[body.within]).filter(e => (!body.roles || body.roles.some(r => r.role === e.role && (!r.subrole || r.subrole === e.subrole))) && (!body.identifier || e.identifier === body.identifier))
+        return descendants(refs[body.within]).filter(e => exposed(e) && (!body.roles || body.roles.some(r => r.role === e.role && (!r.subrole || r.subrole === e.subrole))) && (!body.identifier || e.identifier === body.identifier))
           .map(e => body.values ? { ...summary(e), value: e.value ?? null, parent: ref(parents.get(e)) } : summary(e));
       }
-      if (kind === 'read') { const e = refs[body.ref]; return { value: e.value ?? null, text: e.text ?? '', frame: frameOf(e) }; }
-      if (kind === 'containers') return ancestors(refs[body.ref]).filter(a => a.content).map(c => ({ ref: ref(c), role: c.role, frame: frameOf(c), vertical: bar(c, 'y'), horizontal: bar(c, 'x') }));
+      if (kind === 'read') { const e = refs[body.ref]; return { value: e.value ?? null, text: e.text ?? '', frame: frameNow(e) }; }
+      if (kind === 'containers' && body.within !== undefined) return descendants(refs[body.within]).filter(e => e.content).map(c => container(c));
+      if (kind === 'containers') return ancestors(refs[body.ref]).filter(a => a.content).map(c => container(c, refs[body.ref]));
       if (kind === 'hit') return body.points.map(point => covered(point) === true ? { ref: null, nothing: true } : covered(point) ? { ref: null, covered: covered(point) } : { ref: containerAt(point, body.axis) && ref(containerAt(point, body.axis)) });
       if (kind === 'wheel') {
         for (const [axis, delta] of [['x', body.dx], ['y', body.dy]]) {
@@ -3094,6 +3110,57 @@ test('d.scroll in an App turns the wheel at the page\'s pace, quickly at first a
   expect(quick.wheels.reduce((sum, w) => sum + w.dy, 0)).toBe(612);
 });
 
+// longList whose container exposes only the rows that meet its view ('view'), or every row with its index but a place only for those ('indexed'), scrolled `scrolled` points down.
+const lazyList = (exposes, scrolled = 0) => { const windows = longList(), list = windows[0].children[1]; list.content.exposes = exposes; list.scrolled = { x: 0, y: scrolled }; return windows; };
+// The points each turn of the wheel scrolled, a turn ending wherever the Director asks anything but the wheel in between.
+const turnsOf = helper => {
+  const turns = [], { request } = helper;
+  let turning = false;
+  helper.request = message => {
+    if (message.wheel) { if (!turning) turns.push(0); turns[turns.length - 1] += message.wheel.dy; turning = true; }
+    else if (!message.hit && !message.move) turning = false;
+    return request(message);
+  };
+  return turns;
+};
+
+test('d.scroll in an App searches for a row the App has not exposed yet, 80% of the view at a time, down first, then up, as one scroll noted as a search', async () => {
+  const helper = fakeHelper(lazyList('view')), notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] }, d = appDirector(helper, notes), turns = turnsOf(helper);
+  // Row 50 shows once the view has scrolled three times 544 points, 80% of its 680; then it scrolls straight to it.
+  expect(await d.scroll(row(d, 50))).toEqual({ x: 20, y: 128, width: 1160, height: 40 });
+  expect(turns).toEqual([544, 544, 544, 300]);
+  expect(notes.scrolls).toHaveLength(1);
+  expect(notes.searches).toEqual([{ call: String(row(d, 50)), ...notes.scrolls[0] }]);
+  // Near the end, it searches down to the end, then up until row 3 shows.
+  const near = fakeHelper(lazyList('view', 2800)), up = appDirector(near), upTurns = turnsOf(near);
+  expect(await up.scroll(row(up, 3))).toEqual({ x: 20, y: 128, width: 1160, height: 40 });
+  expect(upTurns).toEqual([544, -544, -544, -544, -544, -544, -544, -4]);
+});
+
+test('d.scroll in an App scrolls toward a row its list numbers, as its index shows, without searching', async () => {
+  // Scrolled 2800 points down, the list shows rows 70 to 86; row 3 lies 67 rows up, about 2680 points at 17 rows to the view.
+  const helper = fakeHelper(lazyList('indexed', 2800)), notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] }, d = appDirector(helper, notes), turns = turnsOf(helper);
+  expect(await d.scroll(row(d, 3))).toEqual({ x: 20, y: 128, width: 1160, height: 40 });
+  expect(turns).toEqual([-2680, -68]);
+  expect(notes.scrolls).toHaveLength(1);
+  expect(notes.searches).toEqual([]);
+});
+
+test('d.scroll in an App that searched both ways without finding the element fails, naming the container and how far it searched', async () => {
+  const helper = fakeHelper(lazyList('view', 1660)), d = appDirector(helper), turns = turnsOf(helper);
+  await expect(d.scroll(row(d, 100))).rejects.toThrow(/^d\.scroll\(d\.page\.getByRole\('text', \{ name: 'Row 100', exact: true \}\)\) at \d+\.\d s found nothing to scroll to in the AXScrollArea at 20, 60, 1160×680, searching it from 50% of the way down to its end and back up to its start; it may not show yet: wait for it with waitFor, or open what holds it first$/);
+  expect(turns).toEqual([544, 544, 544, 544, -544, -544, -544, -544, -544, -544, -544]);
+  // The view is at its start again; the scroll noted nothing.
+  expect(await d.page.getByRole('text', { name: 'Row 0', exact: true }).isVisible()).toBe(true);
+});
+
+test('d.scroll in an App does not search a window with several containers that scroll vertically', async () => {
+  const windows = lazyList('view'), [list] = windows[0].children.splice(1, 1);
+  windows[0].children.push({ ...list, frame: { ...list.frame, width: 560 } }, { role: 'AXScrollArea', frame: { x: 600, y: 60, width: 580, height: 680 }, content: { width: 580, height: 2000 }, children: [] });
+  const d = appDirector(fakeHelper(windows));
+  await expect(d.scroll(row(d, 50))).rejects.toThrow(/ at \d+\.\d s found nothing to scroll to, and its window has 2 containers that scroll vertically to search: AXScrollArea at 20, 60, 560×680; AXScrollArea at 600, 60, 580×680; d\.scroll cannot tell yet which holds it$/);
+});
+
 test('an App\'s Accessibility tree lists each element with the locator that names it and its frame from its window\'s corner, a static text by its text', () => {
   const at = (x, y, width, height) => ({ x, y, width, height });
   const tree = { app: 'LocalSend', bundle: 'org.localsend.localsend_app', truncated: false, windows: [
@@ -3213,6 +3280,12 @@ test('record reports the Apps it left running, and refuses --use-running for a p
   expect(appReport({ unquit: [], running: [], sound: { recorded: false, track: true, why: 'the helper could not record it: Core Audio refused a tap of the App\'s processes (-1)' } }).note).toBe(
     'The Take recorded no Sound of the Apps, since the helper could not record it: Core Audio refused a tap of the App\'s processes (-1). Its Source holds silence instead, so a span in sound.heard plays nothing and verify warns that it is nearly silent; record again to try once more.');
   expect(appReport({ unquit: [], running: [], sound: { recorded: true } })).toBeNull();
+  // A d.scroll that searched for its element is reported with its span in Source seconds, for a step that scrolls near it first.
+  const call = "d.page.getByRole('row', { name: 'Privacy' })";
+  expect(appReport({ unquit: [], running: [], notes: { searches: [{ call, t: 2.25, end: 7.5 }] } })).toEqual({
+    searched: [{ call, start: 2.25, end: 7.5 }],
+    note: `d.scroll(${call}) searched for its element from 2.25 s to 7.50 s of the Source, since the App had not exposed it; to scroll straight to it, add a d.scroll to an element near it first.`,
+  });
   const dir = await tmp('cuetake-use-running-');
   await fs.writeFile(join(dir, 'page.mjs'), "export const config = { name: 'page', url: 'https://example.test/' };\nexport async function run() {}\n");
   await expect(recordScenario(join(dir, 'page.mjs'), join(dir, 'take'), { useRunning: true })).rejects.toThrow('--use-running is for Apps');

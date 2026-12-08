@@ -29,7 +29,7 @@ const ROLES = {
 const WORKS = 'getByRole, getByText, getByTestId, value, text, isVisible and waitFor';
 const WINDOW = Symbol('window');
 const POLL_MS = 100, READ_TIMEOUT_MS = 10_000, WAIT_TIMEOUT_MS = 30_000;
-const RESOLVE = Symbol('resolve'), MATCHES = Symbol('matches');
+const RESOLVE = Symbol('resolve'), MATCHES = Symbol('matches'), NOW = Symbol('now'), SCOPE = Symbol('scope');
 
 /** The AX roles an ARIA role or a raw AX role names, as `{ role, subrole }`. */
 function axRoles(role) {
@@ -188,6 +188,8 @@ export function appLocators(helper, apps = [], { arrange = false } = {}) {
       toString: () => describe(steps),
       [RESOLVE]: () => visibleOne(steps),
       [MATCHES]: () => resolve(steps),
+      [NOW]: () => single(steps),
+      [SCOPE]: async () => (await resolve(steps.slice(0, 1)))[0] ?? null,
     };
     return new Proxy(methods, {
       get(target, prop) {
@@ -274,3 +276,9 @@ export const resolveOne = target => target[RESOLVE]();
 
 /** Every element an App locator matches now, shown or not, without waiting. */
 export const resolveAll = target => target[MATCHES]();
+
+/** The one element an App locator matches now, shown or not, without waiting; null where none does. */
+export const resolveNow = target => target[NOW]();
+
+/** The window an App locator looks in now, { ref, frame, ... }, or null. */
+export const windowOf = target => target[SCOPE]();
