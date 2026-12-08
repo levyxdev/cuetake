@@ -1555,7 +1555,7 @@ test('a Scenario\'s Title reaches the Edit kept apart from the Look\'s Title sty
   expect(editOf({ ...page, title: words }, null).title).toEqual({ html: words });
   expect(editOf({ ...page, title: words }, { title: { css: 'title', fontSize: 60 } }).title).toEqual({ css: 'title', fontSize: 60, html: words });
   expect(editOf({ ...page, title: words }, { title: false }).title).toEqual({ html: words });
-  expect(editOf({ ...page, title: words }, (await loadLook('vertical')).look).title).toEqual({ css: 'title', top: 285, html: words });
+  expect(editOf({ ...page, title: words }, (await loadLook('vertical')).look).title).toEqual({ css: 'title', top: 301, html: words });
   // A Look's Title is styling only: words written into one never reach a Take.
   expect(editOf(page, { title: { css: 'brand.css', html: 'Other words' } }).title).toEqual({ css: 'brand.css' });
 });

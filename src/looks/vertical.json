@@ -5,5 +5,5 @@
   "frame": { "padding": [0.5277777777777778, 0.03, 0.9, 0.03], "align": "top" },
   "subtitles": { "fontSize": 52, "below": 40 },
   "keycaps": { "below": 156, "align": "center" },
-  "title": { "css": "title", "top": 285 }
+  "title": { "css": "title", "top": 301 }
 }
