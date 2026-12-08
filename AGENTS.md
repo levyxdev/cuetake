@@ -3,6 +3,7 @@
 CueTake records product demos of web pages and desktop Apps for AI agents. Use the vocabulary in `GLOSSARY.md`, respect the decisions in `docs/adr/`, and read `skills/cuetake/scenarios.md` before changing the Scenario API.
 
 - Use Bun for development and keep `bun.lock` in sync. Users run the CLI on Node, so runtime code uses Node APIs only (`node:*` modules, no `Bun.*`).
+- Never keep backward compatibility: write each change as if the code had always been that way.
 - The CLI is the only interface; the skill drives it. Capture produces the Source and Timeline; Render reads only Source, Timeline, Edit and the Narration (ADRs 0002, 0006).
 - Install scripts download nothing. The browser is installed only by `cuetake install-browser`, after the user agrees.
 - Keep timing and coordinate spaces explicit: Scenario boxes and the Timeline use CSS pixels; the Source uses device pixels; output dimensions are independent.

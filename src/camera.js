@@ -172,15 +172,15 @@ export function easeOutSeconds(camera) {
  */
 export const wideFor = ({ start, end }, camera) => ({ start, end: Math.max(start + easeOutSeconds(camera), end) + camera.rest });
 
-/** The center nearest `center` whose view, `half` wide on each side, holds `low` to `high`. */
-const reach = (center, low, high, half) => clamp(center, high - half, low + half);
+/** The center nearest `center` whose view, `half` wide on each side, holds `low` to `high`, or their middle when the view is too small to hold them. */
+const reach = (center, low, high, half) => high - low > 2 * half ? (low + high) / 2 : clamp(center, high - half, low + half);
 
 /**
  * Where the camera wants to be (center and zoom) before spring smoothing, asked frame by frame in time
  * order. It centers on a segment's first target, then moves only as far as each later target, with
- * `padding`, or the cursor needs to stay in view, so actions in one area play out under a still
+ * `margin`, or the cursor needs to stay in view, so actions in one area play out under a still
  * camera. It follows the cursor only once the cursor has reached the latest target's box, with
- * `padding`, so the camera never lurches toward where the cursor rested before; while a shot (`still`)
+ * `margin`, so the camera never lurches toward where the cursor rested before; while a shot (`still`)
  * is the latest target, it never follows, so the view stays on that box
  * wherever the cursor rests. `pointerAt(t)` may be null.
  */
@@ -191,17 +191,18 @@ export function intents(segments, viewport, camera, pointerAt) {
     if (!segment) { framing = null; return { x: viewport.width / 2, y: viewport.height / 2, zoom: 1 }; }
     // Reach each target `lead` before its action, so the camera arrives as the action happens.
     const target = segment.targets.findLast(s => s.t - camera.lead <= t) ?? segment.targets[0];
-    const { zoom } = segment, { box } = target, pad = camera.padding;
+    const { zoom } = segment, { box } = target, { margin } = camera;
+    const near = { left: box.x - margin, top: box.y - margin, right: box.x + box.width + margin, bottom: box.y + box.height + margin };
     const half = { x: viewport.width / (2 * zoom), y: viewport.height / (2 * zoom) };
     if (framing?.segment !== segment) framing = { segment, target, x: box.x + box.width / 2, y: box.y + box.height / 2, reached: false };
     else if (framing.target !== target) {
       Object.assign(framing, { target, reached: false });
-      framing.x = reach(framing.x, box.x - pad, box.x + box.width + pad, half.x);
-      framing.y = reach(framing.y, box.y - pad, box.y + box.height + pad, half.y);
+      framing.x = reach(framing.x, near.left, near.right, half.x);
+      framing.y = reach(framing.y, near.top, near.bottom, half.y);
     }
     const pointer = camera.follow && !target.still ? pointerAt?.(t) : null;
     // The cursor is followed once it reaches the target's box, not while it is still on its way from where it rested.
-    framing.reached ||= !!pointer && pointer.x >= box.x - pad && pointer.x <= box.x + box.width + pad && pointer.y >= box.y - pad && pointer.y <= box.y + box.height + pad;
+    framing.reached ||= !!pointer && pointer.x >= near.left && pointer.x <= near.right && pointer.y >= near.top && pointer.y <= near.bottom;
     if (pointer && framing.reached) {
       framing.x = clamp(framing.x, pointer.x - half.x * SAFE_AREA, pointer.x + half.x * SAFE_AREA);
       framing.y = clamp(framing.y, pointer.y - half.y * SAFE_AREA, pointer.y + half.y * SAFE_AREA);

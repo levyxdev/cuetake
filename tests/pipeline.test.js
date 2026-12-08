@@ -286,7 +286,7 @@ const viewport = { width: 320, height: 240 };
 const box = { x: 1, y: 2, width: 3, height: 4 };
 const small = (x, y) => ({ x, y, width: 20, height: 20 });
 // The camera tests work out their crops at zoom 2, whatever the default maxZoom.
-const camera = { ...DEFAULT_STYLE.camera, padding: 0, maxZoom: 2 };
+const camera = { ...DEFAULT_STYLE.camera, padding: 0, margin: 0, maxZoom: 2 };
 const zoomAt = (track, t, fps = 60) => viewport.width / track[Math.round(t * fps)].w;
 const centerAt = (track, t, fps = 60) => { const c = track[Math.round(t * fps)]; return { x: c.x + c.w / 2, y: c.y + c.h / 2 }; };
 
@@ -413,7 +413,7 @@ test('an action zooms only until its text shows at textSize; a shot frames its b
   expect(zooms([{ t: 1, box: button, fontSize: 16 }])).toEqual([1.667]);
   // Text already large stays wide; a box the text would overflow is framed whole, and maxZoom caps any.
   expect(zooms([{ t: 1, box: button, fontSize: 40 }])).toEqual([]);
-  expect(zooms([{ t: 1, box: { x: 0, y: 0, width: 800, height: 300 }, fontSize: 8 }])).toEqual([1.429]);
+  expect(zooms([{ t: 1, box: { x: 0, y: 0, width: 800, height: 300 }, fontSize: 8 }])).toEqual([1.468]);
   expect(zooms([{ t: 1, box: button, fontSize: 4 }])).toEqual([3]);
   // A popup's page is scaled down in the window (to half here), and its text with it.
   expect(zooms([{ t: 1, box: button, fontSize: 32, tab: 1 }])).toEqual([1.667]);
@@ -611,6 +611,33 @@ test('the camera stays still for a target already in view and moves only as far 
   // Centered on x 110 at 2×, the view spans 30 to 190; reaching 200 to 220 brings its edge to 220, not its center to 210.
   const outside = cameraTrack({ targets: [{ t: 1, box: small(100, 100) }, { t: 2.5, box: small(200, 100) }], viewport, camera, duration: 8, fps: 60 });
   expect(centerAt(outside, 3.5).x).toBeCloseTo(140, 0);
+});
+
+test('within a segment the camera keeps margin between a later target and the view edge', () => {
+  // Centered on x 110 at 2×, the view spans 30 to 190; 160 to 180 is in view, but not with a margin of 20.
+  const targets = [{ t: 1, box: small(100, 100) }, { t: 2.5, box: small(160, 100) }];
+  const bare = cameraTrack({ targets, viewport, camera: { ...camera, padding: 20 }, duration: 8, fps: 60 });
+  expect(centerAt(bare, 3.5).x).toBeCloseTo(110, 0);
+  const kept = cameraTrack({ targets, viewport, camera: { ...camera, margin: 20 }, duration: 8, fps: 60 });
+  expect(centerAt(kept, 3.5).x).toBeCloseTo(120, 0);
+});
+
+test('a later target the view cannot hold with its margin is centered', () => {
+  // At 2× the view is 160 by 120; a 20 px box with a margin of 80 needs 180 each way.
+  const track = cameraTrack({ targets: [{ t: 1, box: small(100, 100) }, { t: 2.5, box: small(200, 100) }], viewport, camera: { ...camera, margin: 80 }, duration: 8, fps: 60 });
+  expect(centerAt(track, 3.5).x).toBeCloseTo(210, 0);
+  expect(centerAt(track, 3.5).y).toBeCloseTo(110, 0);
+});
+
+test('the camera follows the cursor once it comes within margin of the target', () => {
+  // The cursor stops 5 px right of the box (180 to 200), then heads for x 290.
+  const pointerAt = t => ({ x: t < 5.95 ? 300 : t < 7 ? 205 : 290, y: 120 });
+  const targets = [{ t: 6, box: small(180, 110), until: 8 }];
+  const outside = cameraTrack({ targets, viewport, camera, duration: 12, fps: 60, pointerAt });
+  expect(centerAt(outside, 8.5).x).toBeCloseTo(190, 0);
+  // Within a margin of 20 it has arrived, so the camera keeps it 64 px from center: 290 − 64.
+  const near = cameraTrack({ targets, viewport, camera: { ...camera, margin: 20 }, duration: 12, fps: 60, pointerAt });
+  expect(centerAt(near, 8.5).x).toBeCloseTo(226, 0);
 });
 
 test('the camera follows the cursor only near the edge of the view, and stays where it left off', () => {
