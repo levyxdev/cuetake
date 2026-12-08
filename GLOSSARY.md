@@ -85,12 +85,12 @@ A span of a Take the viewer need not sit through, that the Final plays faster at
 _Avoid_: speed-up, timelapse, idle skip
 
 **Dead time**:
-A span of the Final where the viewer neither waits for nor looks at anything: no Line is said, no Sound is heard, the Cursor and the camera are still, and nothing the Scenario pointed the camera or a spotlight at shows. CueTake finds it so it can be suggested to the user as a Fast-forward.
+A span of the Final where the viewer neither waits for nor looks at anything: no Line is said, no Sound is heard, the Cursor and the camera are still, and nothing the Scenario pointed the camera, a spotlight or a highlight at shows. CueTake finds it so it can be suggested to the user as a Fast-forward.
 _Avoid_: idle span, gap, pause
 
 **Mask**:
-A region of one Tab's page, hidden or pointed at for a span of a Take: blurred past reading, covered with a solid color, or spotlit, with the rest of the frame dimmed. It follows an element the Scenario named, or sits at a fixed box.
-_Avoid_: redaction, blur box, highlight
+A region of one Tab's page, hidden or pointed at for a span of a Take: blurred past reading, covered with a solid color, spotlit, with the rest of the frame dimmed, or highlighted, tinted as a selection marks words while the Cursor stays. It follows an element the Scenario named, or sits at a fixed box.
+_Avoid_: redaction, blur box
 
 **Background**:
 What fills the Final around the window: a list of image and shader layers, each drawn over the one before. It stays still while the camera moves the window over it.
