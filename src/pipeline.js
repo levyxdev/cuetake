@@ -173,7 +173,7 @@ export const appsOf = config => [config.app].flat().filter(Boolean);
  * viewport, and its scale), what the helper saw (`stopped`: the duration, the Apps' windows over time,
  * the system cursor's shapes, each element the App focused, as `focused` events the camera follows, and
  * the frames of each masked element, `watched`) and what the Director noted: its pointer path and
- * input, since the App shows none of its own, focus targets, Lines, fast-forwards, masks, where the Cursor is hidden and where the Apps are heard. Input the Director did not make never enters it. The Take has one
+ * input, since the App shows none of its own, focus targets, Lines, fast-forwards, masks, scrolls, where the Cursor is hidden and where the Apps are heard. Input the Director did not make never enters it. The Take has one
  * Tab, its Desktop; positions are Desktop points.
  */
 export function desktopTimelineOf({ apps, viewport, scale }, stopped, notes) {
@@ -186,8 +186,8 @@ export function desktopTimelineOf({ apps, viewport, scale }, stopped, notes) {
     events: [
       ...notes.focus.map(f => ({ type: 'focus', ...f })), ...notes.said.map(line => ({ type: 'say', ...line })), ...notes.forwarded.map(span => ({ type: 'fastForward', ...span })),
       ...notes.events.map(event => ({ ...event, tab: 0 })), ...(stopped.focused ?? []).map(f => ({ type: 'focused', ...f, tab: 0 })),
-      ...(notes.masks ?? []).map(mask => ({ type: 'mask', ...mask })), ...(notes.hidden ?? []).map(span => ({ type: 'cursorHidden', ...span })),
-      ...(notes.heard ?? []).map(span => ({ type: 'soundHeard', ...span })),
+      ...(notes.masks ?? []).map(mask => ({ type: 'mask', ...mask })), ...(notes.scrolls ?? []).map(span => ({ type: 'scroll', ...span })),
+      ...(notes.hidden ?? []).map(span => ({ type: 'cursorHidden', ...span })), ...(notes.heard ?? []).map(span => ({ type: 'soundHeard', ...span })),
     ].sort((a, b) => a.t - b.t),
   };
 }

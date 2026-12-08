@@ -1,7 +1,8 @@
-import { APPS, clockOf, followMask, maskOptions, options } from './director.js';
+import { ALIGNS, APPS, clockOf, followMask, maskOptions, options } from './director.js';
 import { appLocators, isAppLocator, isAppWindow, resolveAll, resolveOne, resolveWindow } from './app-locators.js';
+import { restSpots, scrollSteps } from './app-scroll.js';
 import { titleBarSpot } from './desktop.js';
-import { landing, pauseMs, random, reach, typingDelays } from './motion.js';
+import { ease, landing, pauseMs, random, reach, scrollMs, typingDelays } from './motion.js';
 import { macKeys } from './mac-keys.js';
 import { shortcutKeys } from './shortcuts.js';
 
@@ -14,6 +15,7 @@ const TYPED_AS_KEYS = { '\n': 'Enter', '\t': 'Tab' };
 const SWITCH_TIMEOUT_MS = 3000, SWITCH_POLL_MS = 50;
 // The widest a title bar's empty stretch counts as a target, in points: a person aims at a spot of it, not the whole bar.
 const TITLE_BAR_AIM = 24;
+const where = ({ x, y, width, height }) => `${Math.round(x)}, ${Math.round(y)}, ${Math.round(width)}×${Math.round(height)}`;
 // Process taps, which record an App's Sound, came with macOS 14.2 (ADR 0015).
 const NO_SOUND = 'has nothing to hear: this Mac records no Sound of Apps, since recording it needs macOS 14.2 or later; update macOS, or remove the call to record the picture alone';
 
@@ -38,16 +40,24 @@ const NO_SOUND = 'has nothing to hear: this Mac records no Sound of Apps, since 
  *   { titleBar: { ref } }                    samples the window's title bar along its middle, every 4 points of it on
  *                                            the Desktop: { y, samples: [[x, empty]] }, `empty` where nothing lies, no
  *                                            control, no title and no window over it; null when it has none
+ *   { containers: { ref } }                  the containers that hold the element, outermost first: { ref, role, frame,
+ *                                            vertical, horizontal }, each its scroll bar's value from 0 at the start to 1
+ *                                            at the end, or null where it does not scroll that way
+ *   { hit: { points, axis } }                for each point, the innermost container that scrolls along `axis` ('x' or
+ *                                            'y') a wheel there reaches: { ref }, null where none does, with `covered` or
+ *                                            `nothing` as `down` answers them
+ *   { wheel: { x, y, dx, dy } }              turns the wheel at the pointer, at x, y, scrolling by dx and dy points, down
+ *                                            and right where positive, as a trackpad does with no gesture phase
  * `apps` are the Take's Apps, { name, bundle, path }, in order: the first's first window fills the Desktop.
  * Since the App draws no pointer of its own, the Director notes in `notes` everything Render draws:
  * the pointer path (`pointer`, as [seconds, x, y]) and the clicks, drags, typing and Shortcuts (`events`),
- * and each element masked (`elements`, { id, tab, name }) with its mask (`masks`). The pointer starts
+ * each element masked (`elements`, { id, tab, name }) with its mask (`masks`), and each scroll (`scrolls`, { t, end }). The pointer starts
  * at the Desktop's top-left corner, where Capture puts it. `signal` aborts once the Scenario has run,
  * when masks stop following their locators.
  */
 export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 1, seed = 1, helper, apps = [], signal, switchTimeout = SWITCH_TIMEOUT_MS }, notes) {
-  const { elements = [], masks = [] } = notes;
-  Object.assign(notes, { elements, masks });
+  const { elements = [], masks = [], scrolls = [] } = notes;
+  Object.assign(notes, { elements, masks, scrolls });
   const clock = clockOf({ startedAt, voiced, audible: APPS }, notes, () => 0), { wait, time } = clock, locators = appLocators(helper, apps);
   // The helper records the Apps' Sound unless this macOS cannot (`ready.sound` false).
   const sound = helper.ready?.sound !== false;
@@ -230,13 +240,65 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     await watch();
     return followMask({ id, tab: 0, name: String(locator), t, effect, params }, notes, { watch, signal, time: now });
   }
+  /** Turns the wheel where the pointer rests by `delta` points over `duration` ms, a little each frame, starting fast and settling long. */
+  async function wheel(delta, duration) {
+    const start = Date.now(), sent = { x: 0, y: 0 };
+    for (let i = 1, t = 0; t < 1; i++) {
+      await wait(start + i * 1000 / fps - Date.now());
+      t = duration ? Math.min(1, (Date.now() - start) / duration) : 1;
+      const k = ease(t), step = { x: Math.round(delta.x * k) - sent.x, y: Math.round(delta.y * k) - sent.y };
+      if (!step.x && !step.y) continue;
+      sent.x += step.x; sent.y += step.y;
+      await helper.request({ wheel: { x: cursor.x, y: cursor.y, dx: step.x, dy: step.y } });
+    }
+  }
+  /**
+   * Puts the pointer where a wheel reaches a step's container along `axis`: where it rests when a wheel
+   * there does, else the spot of what shows of it nearest the middle that a wheel reaches.
+   */
+  async function onto({ container, shown }, axis, fail) {
+    const [here] = await helper.request({ hit: { points: [cursor], axis } });
+    if (here.ref === container.ref) return;
+    const spots = restSpots(shown).map(({ x, y }) => ({ x: round(x), y: round(y) }));
+    const spot = spots[(await helper.request({ hit: { points: spots, axis } })).findIndex(hit => hit.ref === container.ref)];
+    if (!spot) throw fail(`cannot reach the ${container.role} at ${where(container.frame)}: no part of it a wheel would scroll shows`);
+    await glide(spot);
+  }
+  /**
+   * Scrolls until the element shows where `block` (vertically) and `inline` (horizontally) put it in
+   * what scrolls it, as a person turns a wheel or swipes a trackpad, at the page's pace. The pointer
+   * stays where it rests when a wheel there reaches the container, else glides onto what shows of it
+   * first. Returns the element's box in Desktop points.
+   */
+  async function scroll(locator, opts) {
+    const { duration, block = 'start', inline = 'nearest' } = options(opts, 'duration');
+    for (const [name, value] of [['block', block], ['inline', inline]]) if (!ALIGNS.includes(value)) throw new Error(`d.scroll needs ${name} ${ALIGNS.map(a => `'${a}'`).join(', ')}, not '${value}'`);
+    if (!isAppLocator(locator)) throw new Error("d.scroll needs a locator of the App, such as d.page.getByRole('row', { name: 'Privacy' })");
+    const start = time(), fail = text => new Error(`d.scroll(${locator}) at ${start.toFixed(1)} s ${text}`), turned = new Set();
+    let t = null;
+    for (;;) {
+      const { ref, frame } = await resolveOne(locator);
+      const step = scrollSteps(frame, await helper.request({ containers: { ref } }), { block, inline })
+        .find(({ container, delta }) => !turned.has(container.ref) && Math.max(Math.abs(delta.x), Math.abs(delta.y)) >= 1);
+      if (!step) break;
+      await onto(step, step.delta.y ? 'y' : 'x', fail);
+      t ??= now();
+      await wheel(step.delta, turned.size === 0 && duration !== undefined ? duration : scrollMs(Math.hypot(step.delta.x, step.delta.y), { speed }));
+      turned.add(step.container.ref);
+    }
+    if (t !== null) {
+      // The camera goes wide before the App scrolls and stays wide until it stops (camera.js).
+      scrolls.push({ t, end: now() });
+      await pause('afterScroll');
+    }
+    return (await resolveOne(locator)).frame;
+  }
   return {
     /** The window in front, whichever App owns it, offering Accessibility locators. */
     get page() { return locators.page('front'); },
     app: locators.app,
     wait, time, at: clock.at, focus: clock.focus, say: clock.say, fastForward: clock.fastForward, hideCursor: clock.hideCursor, showCursor: clock.showCursor,
-    move: (x, y, duration) => glide({ x, y }, { duration }), hover, click, press, type, drag, mask, switchTo,
-    async scroll() { throw new Error('d.scroll works only on pages for now, not in a Take of Apps'); },
+    move: (x, y, duration) => glide({ x, y }, { duration }), hover, click, press, type, drag, scroll, mask, switchTo,
     unmute() { if (!sound) throw new Error(`d.unmute ${NO_SOUND}`); clock.unmute(); },
     mute() { if (!sound) throw new Error(`d.mute ${NO_SOUND}`); clock.mute(); },
   };

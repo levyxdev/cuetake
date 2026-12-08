@@ -4,9 +4,10 @@ import CoreGraphics
 
 /**
  * What the Director asks of the Take's Apps (app-locators.js, app-director.js): Accessibility reads by
- * role and identifier, and real input, the pointer moved and pressed and keys posted as a person's
- * would be, and the elements a Mask follows, handed to the Observer; and for `prepare`, windows moved and
- * sized. Positions are Desktop points; elements are numbered refs the Node side passes back, whichever
+ * role and identifier, the containers that scroll an element and the one a wheel reaches, and real
+ * input, the pointer moved and pressed, the wheel turned and keys posted as a person's would be, and the
+ * elements a Mask follows, handed to the Observer; and for `prepare`, windows moved and sized. It reports
+ * facts and plans nothing. Positions are Desktop points; elements are numbered refs the Node side passes back, whichever
  * App they belong to; Apps are numbered in the Take's order.
  */
 @MainActor final class Controller {
@@ -66,6 +67,8 @@ import CoreGraphics
       let element = try element(text["ref"])
       return (text["ranges"] as? [[String: Any]] ?? []).map { bounds(element, location: $0["location"] as? Int ?? 0, length: $0["length"] as? Int ?? 0) }
     }
+    if let held = message["containers"] as? [String: Any] { return containers(try element(held["ref"])) }
+    if let hit = message["hit"] as? [String: Any] { return hits(hit) }
     if message["focused"] != nil {
       guard let i = front(), let focused = AX.value(ax[i], kAXFocusedUIElementAttribute), CFGetTypeID(focused) == AXUIElementGetTypeID() else { return ["role": NSNull(), "subrole": NSNull()] }
       let element = focused as! AXUIElement
@@ -80,6 +83,7 @@ import CoreGraphics
       }
     }
     if let up = message["up"] as? [String: Any] { try pointer(up, type: .up); return [:] }
+    if let wheel = message["wheel"] as? [String: Any] { try self.wheel(wheel); return [:] }
     if let watch = message["watch"] as? [String: Any], let id = watch["id"] as? Int {
       observer.watch(id, try (watch["refs"] as? [Any] ?? []).map { try element($0) })
       return [:]
@@ -203,6 +207,39 @@ import CoreGraphics
     return found
   }
 
+  /**
+   * The containers that hold `element`, outermost first: each one's ref, role and frame, and its scroll
+   * bars' values, `vertical` and `horizontal`, from 0 at the start to 1 at the end, or null where it does
+   * not scroll that way.
+   */
+  private func containers(_ element: AXUIElement) -> [[String: Any]] {
+    AX.containers(of: element).reversed().map { container in
+      [
+        "ref": ref(container), "role": AX.role(container) ?? "", "frame": frame(container),
+        "vertical": AX.scrollBar(container, vertical: true).map { $0 as Any } ?? NSNull(),
+        "horizontal": AX.scrollBar(container, vertical: false).map { $0 as Any } ?? NSNull(),
+      ]
+    }
+  }
+
+  /**
+   * For each of `points`, the innermost container a wheel there reaches along `axis` ('x' or 'y'): the
+   * element there, or the nearest of its ancestors, that scrolls that way, as { ref }, null where none
+   * does; or, as for a press, `covered` by another app's window, or `nothing` where no window lies.
+   */
+  private func hits(_ query: [String: Any]) -> [[String: Any]] {
+    let vertical = query["axis"] as? String != "x"
+    return (query["points"] as? [[String: Any]] ?? []).map { point in
+      switch owner(at: global(point)) {
+      case .other(let name): return ["ref": NSNull(), "covered": name]
+      case .nothing: return ["ref": NSNull(), "nothing": true]
+      case .app(let hit):
+        let container = hit.flatMap { hit in ([hit] + AX.containers(of: hit)).first { AX.scrollBar($0, vertical: vertical) != nil } }
+        return ["ref": container.map { ref($0) as Any } ?? NSNull()]
+      }
+    }
+  }
+
   /** An Accessibility value as JSON takes it: a string or a number, else null. */
   private func json(_ value: CFTypeRef?) -> Any { (value as? String) ?? (value as? NSNumber) ?? NSNull() }
 
@@ -245,9 +282,9 @@ import CoreGraphics
     CGPoint(x: desktop.minX + CGFloat(point["x"] as? Double ?? 0), y: desktop.minY + CGFloat(point["y"] as? Double ?? 0))
   }
 
-  private enum Owner { case app, other(String), nothing }
+  private enum Owner { case app(AXUIElement?), other(String), nothing }
 
-  /** Whose window lies over `point`: an App of the Take's, another app's, or nobody's. */
+  /** Whose window lies over `point`: an App of the Take's, with its element there where Accessibility gives one, another app's, or nobody's. */
   private func owner(at point: CGPoint) -> Owner {
     var hit: AXUIElement?, pid: pid_t = 0
     if AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit) == .success, let hit {
@@ -262,7 +299,7 @@ import CoreGraphics
       guard let owner = window?[kCGWindowOwnerPID as String] as? Int32 else { return .nothing }
       pid = owner
     }
-    if pids.contains(pid) { return .app }
+    if pids.contains(pid) { return .app(hit) }
     return .other(NSRunningApplication(processIdentifier: pid)?.localizedName ?? "process \(pid)")
   }
 
@@ -280,6 +317,19 @@ import CoreGraphics
     guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: at, mouseButton: press == nil ? (held ?? .left) : button) else { throw Refusal("input", "macOS refused to make a pointer event") }
     observer.pointerMoved(to: at)
     if press != nil { event.setIntegerValueField(.mouseEventClickState, value: 1) }
+    event.post(tap: .cghidEventTap)
+  }
+
+  /**
+   * Turns the wheel at the pointer, at x, y, by dx and dy points, down and right where positive: a
+   * continuous, pixel-unit event with no gesture phase, as a trackpad's scroll without momentum. A
+   * wheel's own values are positive toward the top and the left, so they are the Director's turned round.
+   */
+  private func wheel(_ message: [String: Any]) throws {
+    let dx = Int32((message["dx"] as? Double ?? 0).rounded()), dy = Int32((message["dy"] as? Double ?? 0).rounded())
+    guard let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: -dy, wheel2: -dx, wheel3: 0) else { throw Refusal("input", "macOS refused to make a scroll-wheel event") }
+    event.location = global(message)
+    event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
     event.post(tap: .cghidEventTap)
   }
 

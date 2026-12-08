@@ -65,6 +65,32 @@ enum AX {
 
   static func windows(_ app: AXUIElement) -> [AXUIElement] { value(app, kAXWindowsAttribute) as? [AXUIElement] ?? [] }
 
+  /** The element an attribute names, such as an element's parent; nil where it names none. */
+  static func element(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
+    guard let value = value(element, attribute), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+    return (value as! AXUIElement)
+  }
+
+  /**
+   * The value of an element's scroll bar, vertical or horizontal, from 0 at the start to 1 at the end; nil
+   * where it has none, as an element that does not scroll that way, or whose content fits, has none.
+   */
+  static func scrollBar(_ element: AXUIElement, vertical: Bool) -> Double? {
+    guard let bar = self.element(element, vertical ? kAXVerticalScrollBarAttribute : kAXHorizontalScrollBarAttribute) else { return nil }
+    return (value(bar, kAXValueAttribute) as? NSNumber)?.doubleValue ?? 0
+  }
+
+  /** The containers that hold `element`, those of its ancestors that scroll either way, innermost first, up to its window. */
+  static func containers(of element: AXUIElement) -> [AXUIElement] {
+    var found: [AXUIElement] = [], node = element
+    for _ in 0..<64 {
+      guard let parent = self.element(node, kAXParentAttribute), !["AXWindow", "AXApplication"].contains(role(parent) ?? "") else { break }
+      if scrollBar(parent, vertical: true) != nil || scrollBar(parent, vertical: false) != nil { found.append(parent) }
+      node = parent
+    }
+    return found
+  }
+
   /**
    * Asks an App to expose all its content: one built on Chromium, an Electron app such as Claude, through
    * AXManualAccessibility, which other Apps ignore; and one built on Flutter, such as LocalSend, by reading

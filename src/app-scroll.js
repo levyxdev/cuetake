@@ -1,0 +1,61 @@
+import { SCROLL_MARGIN } from './director.js';
+
+/**
+ * How the Director of a Take of Apps scrolls to an element, planned in Desktop points from what the
+ * helper reports, as the page Director plans in CSS pixels (director.js scrollPlan). A container is one
+ * the helper's `containers` request answers: { ref, role, frame, vertical, horizontal }, where `vertical`
+ * and `horizontal` are its scroll bars' values, 0 at the start to 1 at the end, or null when it does not
+ * scroll that way.
+ */
+
+const BARS = { x: 'horizontal', y: 'vertical' };
+
+/** Whether a container scrolls along `axis`. */
+export const scrollsAlong = (container, axis) => typeof container[BARS[axis]] === 'number';
+
+/**
+ * How far a container showing `view` must scroll along `axis` to put `box` where `align` says, as
+ * scrollIntoView places it: `start` and `end` leave SCROLL_MARGIN of the view at the edge, `nearest`
+ * scrolls only a box that does not show within those edges.
+ */
+function want(box, view, align, axis) {
+  const [low, size, start, length] = axis === 'y' ? [box.y, box.height, view.y, view.height] : [box.x, box.width, view.x, view.width];
+  const edge = SCROLL_MARGIN * length, toStart = low - (start + edge), toEnd = low + size - (start + length - edge);
+  if (align === 'start') return toStart;
+  if (align === 'end') return toEnd;
+  if (align === 'center') return low + size / 2 - (start + length / 2);
+  if (toStart >= 0 && toEnd <= 0) return 0;
+  return toStart < 0 || size > length - 2 * edge ? toStart : toEnd;
+}
+
+/** The part of `box` inside `clip`, empty where they do not meet. */
+function within(box, clip) {
+  const x = Math.max(box.x, clip.x), y = Math.max(box.y, clip.y);
+  return { x, y, width: Math.max(0, Math.min(box.x + box.width, clip.x + clip.width) - x), height: Math.max(0, Math.min(box.y + box.height, clip.y + clip.height) - y) };
+}
+
+/**
+ * How a person would scroll to an element at `box` in `containers`, outermost first. Each container
+ * that scrolls either way is one step: it brings the next container in that scrolls the same way into
+ * view (`nearest`), or the element itself by `block` and `inline`, where no container inside it does.
+ * Each step has the `container`, its `delta`, what is left to scroll in whole points, and `shown`,
+ * what of it shows inside the containers around it.
+ */
+export function scrollSteps(box, containers, { block, inline }) {
+  return containers.map((container, index) => {
+    const delta = {};
+    for (const axis of ['x', 'y']) {
+      if (!scrollsAlong(container, axis)) { delta[axis] = 0; continue; }
+      const inner = containers.slice(index + 1).find(c => scrollsAlong(c, axis));
+      delta[axis] = Math.round(want(inner?.frame ?? box, container.frame, inner ? 'nearest' : axis === 'y' ? block : inline, axis));
+    }
+    return { container, delta, shown: containers.slice(0, index).reduce(within, container.frame) };
+  });
+}
+
+/** The spots of `shown` a hand would rest on to scroll it, nearest its middle first: a grid of eighths, the middle among them. */
+export function restSpots(shown) {
+  const spots = [], middle = { x: shown.x + shown.width / 2, y: shown.y + shown.height / 2 };
+  for (let i = 1; i < 8; i++) for (let j = 1; j < 8; j++) spots.push({ x: shown.x + shown.width * i / 8, y: shown.y + shown.height * j / 8 });
+  return spots.sort((a, b) => Math.hypot(a.x - middle.x, a.y - middle.y) - Math.hypot(b.x - middle.x, b.y - middle.y));
+}
