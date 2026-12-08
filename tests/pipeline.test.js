@@ -2989,7 +2989,7 @@ test('a press over another app\'s window fails the Take, naming that app, and pr
   await expect(empty.drag(empty.page.getByRole('textbox'), { x: 1, y: 1 })).rejects.toThrow('d.drag goes from one point { x, y } to another, in Desktop points');
 });
 
-test('an App\'s Accessibility tree lists each element with the locator that names it and its frame from its window\'s corner', () => {
+test('an App\'s Accessibility tree lists each element with the locator that names it and its frame from its window\'s corner, a static text by its text', () => {
   const at = (x, y, width, height) => ({ x, y, width, height });
   const tree = { app: 'LocalSend', bundle: 'org.localsend.localsend_app', truncated: false, windows: [
     { role: 'AXWindow', subrole: 'AXStandardWindow', title: 'LocalSend', frame: at(405, 239, 900, 600), children: [
@@ -3003,7 +3003,7 @@ test('an App\'s Accessibility tree lists each element with the locator that name
   expect(treeLines(tree)).toEqual([
     "LocalSend (org.localsend.localsend_app): frames in points from each window's top-left corner, which are Desktop points for the window that fills the Desktop",
     "window 'LocalSend' 900×600: d.app('LocalSend').window('LocalSend')",
-    "  text 'Send\\nTab 2 of 3' 0, 178, 256×44: getByRole('text', { name: 'Send' })",
+    "  text 'Send\\nTab 2 of 3' 0, 178, 256×44: getByText('Send')",
     "  button 'Receive via link' 492, 515, 172×40: getByRole('button', { name: 'Receive via link' })",
     "  textbox 'Alias' = 'Mystic' 308, 62, 300×24: getByTestId('alias')",
     '  group 0, 32, 900×568',

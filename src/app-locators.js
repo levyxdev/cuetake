@@ -243,7 +243,8 @@ const relative = ({ x, y, width, height }, origin) => `${Math.round(x - origin.x
 /**
  * The lines `cuetake tree` prints for the tree the helper lists (`cuetake-capture tree`): each element,
  * indented under its parent, with its role, name, value and frame from its window's top-left corner, and
- * the locator that finds it, by test id where it has one of its own, else by role and the first line of its name.
+ * the locator that finds it, by test id where it has one of its own, else a static text by the first line of
+ * its text and any other element by role and the first line of its name.
  */
 export function treeLines({ app, bundle, windows, truncated }) {
   const lines = [`${app} (${bundle}): frames in points from each window's top-left corner, which are Desktop points for the window that fills the Desktop`];
@@ -254,6 +255,7 @@ export function treeLines({ app, bundle, windows, truncated }) {
       const role = ariaRole(element.role, element.subrole), name = nameOf(element), own = element.identifier && !element.identifier.startsWith('_NS:');
       const value = typeof element.value === 'string' && element.value && element.value !== name ? ` = ${quote(element.value)}` : typeof element.value === 'number' ? ` = ${element.value}` : '';
       const locator = own ? `getByTestId(${quote(element.identifier)})`
+        : name && element.role === 'AXStaticText' ? `getByText(${quote(name.split('\n')[0])})`
         : name ? `getByRole('${role}', { name: ${quote(name.split('\n')[0])} })` : '';
       lines.push(`${'  '.repeat(depth)}${role}${name ? ` ${quote(name)}` : ''}${value} ${relative(element.frame, window.frame)}${locator ? `: ${locator}` : ''}`);
       for (const child of element.children ?? []) visit(child, depth + 1);
