@@ -60,3 +60,19 @@ export function restSpots(shown) {
   for (let i = 1; i < 8; i++) for (let j = 1; j < 8; j++) spots.push({ x: shown.x + shown.width * i / 8, y: shown.y + shown.height * j / 8 });
   return spots.sort((a, b) => Math.hypot(a.x - middle.x, a.y - middle.y) - Math.hypot(b.x - middle.x, b.y - middle.y));
 }
+
+/** How much of a container's view each turn of a search scrolls: most of it, so what was at its end stays in sight. */
+export const SEARCH_STEP = 0.8;
+
+/**
+ * How far a container must scroll vertically to bring a row it reports by index to the edge of its
+ * view, from `rows`, { index, first, last }, the row's index and those of the rows it shows, at the
+ * height they show at on average; 0 where the row is among those shown.
+ */
+export function rowsAway({ index, first, last }, view) {
+  const away = index < first ? index - first : index > last ? index - last : 0;
+  return Math.round(away * view.height / (last - first + 1));
+}
+
+/** Where a container has scrolled to, by its scroll bar's value, as a message says it. */
+export const placeOf = value => value <= 0 ? 'its start' : value >= 1 ? 'its end' : `${Math.round(value * 100)}% of the way`;

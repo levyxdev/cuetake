@@ -31,9 +31,11 @@ enum AX {
    * The point size of the text an element shows, for the camera to zoom only as far as that text needs:
    * the font of its own first character, else of its first static text, depth first and stopping there,
    * within a few levels and elements so a large container costs little. Nil where neither gives one, as
-   * on an icon button or a custom-drawn control.
+   * on an icon button or a custom-drawn control. With `location`, the font of that character of the
+   * element's text alone, as for a passage inside a document.
    */
-  static func fontSize(_ element: AXUIElement) -> Double? {
+  static func fontSize(_ element: AXUIElement, at location: Int? = nil) -> Double? {
+    if let location { return characterFontSize(element, at: location) }
     if let size = characterFontSize(element) { return size }
     var visited = 0
     func firstText(under parent: AXUIElement, depth: Int) -> AXUIElement? {
@@ -46,14 +48,14 @@ enum AX {
       }
       return nil
     }
-    return firstText(under: element, depth: 0).flatMap(characterFontSize)
+    return firstText(under: element, depth: 0).flatMap { characterFontSize($0) }
   }
 
-  /** The point size of the font of an element's first character, read as an attributed string. */
-  private static func characterFontSize(_ element: AXUIElement) -> Double? {
+  /** The point size of the font of an element's character at `location` (UTF-16), its first by default, read as an attributed string. */
+  private static func characterFontSize(_ element: AXUIElement, at location: Int = 0) -> Double? {
     let count = (value(element, kAXNumberOfCharactersAttribute) as? Int) ?? (value(element, kAXValueAttribute) as? String)?.utf16.count ?? 0
-    var range = CFRange(location: 0, length: 1), result: CFTypeRef?
-    guard count > 0, AXUIElementCopyParameterizedAttributeValue(element, kAXAttributedStringForRangeParameterizedAttribute as CFString, AXValueCreate(.cfRange, &range)!, &result) == .success,
+    var range = CFRange(location: location, length: 1), result: CFTypeRef?
+    guard location >= 0, location < count, AXUIElementCopyParameterizedAttributeValue(element, kAXAttributedStringForRangeParameterizedAttribute as CFString, AXValueCreate(.cfRange, &range)!, &result) == .success,
           let string = result as? NSAttributedString, string.length > 0,
           // Apps name the font `AXFont`, not the header's kAXFontTextAttribute (`AXFontText`); either is taken.
           let font = (string.attribute(NSAttributedString.Key("AXFont"), at: 0, effectiveRange: nil) ?? string.attribute(NSAttributedString.Key("AXFontText"), at: 0, effectiveRange: nil)) as? [String: Any],
@@ -87,6 +89,36 @@ enum AX {
       node = parent
     }
     return found
+  }
+
+  /** The containers inside `root`, such as a window, those of its descendants that scroll either way, depth first. */
+  static func containers(inside root: AXUIElement) -> [AXUIElement] {
+    var found: [AXUIElement] = []
+    walk(root) { element, _, _, _ in
+      if scrollBar(element, vertical: true) != nil || scrollBar(element, vertical: false) != nil { found.append(element) }
+    }
+    return found
+  }
+
+  /**
+   * The rows of a container that numbers them, where it, or the list or table it scrolls, reports the
+   * rows it shows: the index of the row that holds `element` (the element or one of its ancestors), and
+   * the lowest and highest index of those shown. Nil where it numbers no rows, or none holds the element.
+   */
+  static func rows(of container: AXUIElement, holding element: AXUIElement) -> (index: Int, first: Int, last: Int)? {
+    let index = { (row: AXUIElement) in (value(row, kAXIndexAttribute) as? NSNumber)?.intValue }
+    let children = value(container, kAXChildrenAttribute) as? [AXUIElement] ?? []
+    guard let table = ([container] + children).first(where: { value($0, kAXVisibleRowsAttribute) != nil }) else { return nil }
+    let shown = (value(table, kAXVisibleRowsAttribute) as? [AXUIElement] ?? []).compactMap(index)
+    guard let first = shown.min(), let last = shown.max() else { return nil }
+    var node = element
+    for _ in 0..<64 {
+      guard let parent = self.element(node, kAXParentAttribute) else { return nil }
+      if CFEqual(parent, table) { return index(node).map { ($0, first, last) } }
+      if CFEqual(parent, container) { return nil }
+      node = parent
+    }
+    return nil
   }
 
   /**

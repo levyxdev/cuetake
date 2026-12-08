@@ -12,7 +12,11 @@
  *                                             subrole, title, description, label, identifier, frame }; with `values`,
  *                                             each also has its `value` (a string, a number or null) and its `parent`'s ref
  *   { read: { ref } }                         the element's { value, text, frame }
- * Frames are Desktop points.
+ *   { textOf: { ref } }                       a text element's whole text and the range of it that shows: { text,
+ *                                             visible: { location, length } }, `visible` null where the App gives none
+ *   { textBounds: { ref, ranges } }           the box of each character range ({ location, length }) of a text
+ *                                             element, one per range, null where the App has not laid it out
+ * Frames are Desktop points; character ranges count UTF-16 code units, as JavaScript's strings do.
  */
 
 // ARIA roles as the AX roles (and subroles) AppKit, SwiftUI and Chromium expose them under.
@@ -27,9 +31,12 @@ const ROLES = {
   text: [['AXStaticText']], window: [['AXWindow']],
 };
 const WORKS = 'getByRole, getByText, getByTestId, value, text, isVisible and waitFor';
+// A text element's whole text is one element, as a TextEdit document's: getByText finds a passage inside it, not the element.
+const TEXT_ELEMENTS = new Set(['AXTextArea']);
+const isTextElement = element => TEXT_ELEMENTS.has(element.role);
 const WINDOW = Symbol('window');
 const POLL_MS = 100, READ_TIMEOUT_MS = 10_000, WAIT_TIMEOUT_MS = 30_000;
-const RESOLVE = Symbol('resolve'), MATCHES = Symbol('matches');
+const RESOLVE = Symbol('resolve'), MATCHES = Symbol('matches'), NOW = Symbol('now'), SCOPE = Symbol('scope');
 
 /** The AX roles an ARIA role or a raw AX role names, as `{ role, subrole }`. */
 function axRoles(role) {
@@ -43,21 +50,52 @@ function axRoles(role) {
 const normal = text => String(text).replace(/\s+/g, ' ').trim();
 
 /**
- * Where `name` matches in `text`, both with spaces normalised: a RegExp's match, the whole text with
- * `exact`, else the first part of it that equals `name` in any case. `{ text, index, length }` in the
- * normalised text, or null.
+ * Every place `name` matches in `text`, both with spaces normalised, as `{ text, index, length }` in the
+ * normalised text: a RegExp's matches, the whole text when `whole`, else each part that equals `name`,
+ * in the same case when `sameCase`, else in any.
  */
-function matchIn(text, name, exact) {
+function matchesIn(text, name, { whole, sameCase }) {
   text = normal(text);
-  if (name instanceof RegExp) {
-    const found = new RegExp(name.source, name.flags.replace(/[gy]/g, '')).exec(text);
-    return found && { text, index: found.index, length: found[0].length };
+  let pattern;
+  if (name instanceof RegExp) pattern = new RegExp(name.source, `${name.flags.replace(/[gy]/g, '')}g`);
+  else {
+    name = normal(name);
+    if (whole) return text === name ? [{ text, index: 0, length: name.length }] : [];
+    pattern = new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), sameCase ? 'g' : 'gi');
   }
-  name = normal(name);
-  const index = exact ? (text === name ? 0 : -1) : text.toLowerCase().indexOf(name.toLowerCase());
-  return index < 0 ? null : { text, index, length: name.length };
+  return [...text.matchAll(pattern)].map(found => ({ text, index: found.index, length: found[0].length }));
 }
+/** Where `name` first matches in `text`, as in an element's name or value: the whole of it, in the same case, with `exact`. */
+const matchIn = (text, name, exact) => matchesIn(text, name, { whole: exact, sameCase: exact })[0] ?? null;
 const matches = (text, name, exact) => matchIn(text, name, exact) !== null;
+
+/**
+ * For each UTF-16 code unit of `raw`'s normalised text, where it lies in `raw`: a run of spaces and line
+ * breaks, one space in the normalised text, at the run's first character.
+ */
+function offsets(raw) {
+  const at = [], lead = raw.length - raw.trimStart().length;
+  for (const run of raw.trim().matchAll(/\s+|\S+/g)) {
+    if (/\s/.test(run[0])) at.push(lead + run.index);
+    else for (let i = 0; i < run[0].length; i++) at.push(lead + run.index + i);
+  }
+  return at;
+}
+
+/**
+ * The passages of a text element where `text` matches, each `{ ref: null, role, element, match, range }`:
+ * every part of its text, in the same case with `exact`, `range` being its characters in the element's own text.
+ */
+function passagesIn(element, text, exact) {
+  const found = matchesIn(element.value, text, { whole: false, sameCase: exact }).filter(match => match.length > 0);
+  if (!found.length) return [];
+  const at = offsets(element.value);
+  return found.map(match => ({
+    ref: null, role: element.role, element, match,
+    range: { location: at[match.index], length: at[match.index + match.length - 1] + 1 - at[match.index] },
+  }));
+}
+const isPassage = found => found.ref === null;
 
 /** An element's accessible name: its title, else description, else label, else a static text's value. */
 const nameOf = e => e.title || e.description || e.label || (e.role === 'AXStaticText' && typeof e.value === 'string' ? e.value : '');
@@ -66,19 +104,20 @@ const nameOf = e => e.title || e.description || e.label || (e.role === 'AXStatic
 const textIn = (element, text, exact) => matchIn(nameOf(element), text, exact) ?? (typeof element.value === 'string' ? matchIn(element.value, text, exact) : null);
 
 /**
- * The elements of `found` (find's answer with values) where `text` matches, each with its `match`, but
- * only the innermost: an element holding another that matches does not count, as a row holding a cell
- * holding the static text that shows it.
+ * The elements of `found` (find's answer with values) where `text` matches, each with its `match`, and in a
+ * text element the passages where it does instead (passagesIn), but only the innermost: an element holding
+ * another that matches does not count, as a row holding a cell holding the static text that shows it.
  */
 function innermost(found, text, exact) {
   const parents = new Map(found.map(e => [e.ref, e.parent])), outer = new Set(), hits = [];
   for (const element of found) {
-    const match = textIn(element, text, exact);
-    if (!match) continue;
-    hits.push({ ...element, match });
+    const passages = isTextElement(element) && typeof element.value === 'string' ? passagesIn(element, text, exact) : [];
+    const match = passages.length ? null : textIn(element, text, exact);
+    if (!passages.length && !match) continue;
+    hits.push(...(match ? [{ ...element, match }] : passages));
     for (let up = element.parent; parents.has(up) && !outer.has(up); up = parents.get(up)) outer.add(up);
   }
-  return hits.filter(e => !outer.has(e.ref));
+  return hits.filter(e => !outer.has(isPassage(e) ? e.element.ref : e.ref));
 }
 
 /** The text around a match, about 20 characters either side, in whole words unless a word runs on. */
@@ -91,8 +130,8 @@ const around = ({ text, index, length }) => {
 
 const quote = value => value instanceof RegExp ? String(value) : `'${String(value).replaceAll('\\', '\\\\').replaceAll('\n', '\\n').replaceAll("'", "\\'")}'`;
 const shown = element => `${element.role} ${quote(nameOf(element) || element.identifier)}`;
-const where = ({ x, y, width, height }) => `${x}, ${y}, ${width}×${height}`;
-const visible = element => element.frame.width > 0 && element.frame.height > 0;
+const where = frame => frame ? `at ${frame.x}, ${frame.y}, ${frame.width}×${frame.height}` : 'not laid out yet';
+const visible = found => found.frame?.width > 0 && found.frame?.height > 0;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 /** How a chain of steps reads in a Scenario, for messages. */
@@ -128,11 +167,16 @@ export function appLocators(helper, apps = [], { arrange = false } = {}) {
       : first.window.name === undefined ? [own.find(w => w.main) ?? own.find(w => w.subrole === 'AXStandardWindow') ?? own[0]]
       : own.filter(w => matches(w.title ?? '', first.window.name, false));
     found = found.filter(Boolean);
-    for (const step of rest) {
+    for (const [i, step] of rest.entries()) {
       const next = new Map();
       for (const scope of found) {
+        if (isPassage(scope)) throw new Error(`${describe(steps.slice(0, i + 1))} matches a passage of text, which holds no elements; look inside the element around it instead`);
         if (step.text !== undefined) {
-          for (const element of innermost(await helper.request({ find: { within: scope.ref, roles: null, identifier: null, values: true } }), step.text, step.exact)) next.set(element.ref, element);
+          // A text element looks for passages in its own text too.
+          const own = isTextElement(scope) ? [{ ...scope, value: (await helper.request({ textOf: { ref: scope.ref } })).text, parent: null }] : [];
+          const hits = innermost([...own, ...await helper.request({ find: { within: scope.ref, roles: null, identifier: null, values: true } })], step.text, step.exact);
+          await layOut(hits.filter(isPassage));
+          for (const hit of hits) next.set(isPassage(hit) ? `${hit.element.ref}:${hit.range.location}:${hit.range.length}` : hit.ref, hit);
           continue;
         }
         const query = step.testId !== undefined ? { within: scope.ref, roles: null, identifier: step.testId } : { within: scope.ref, roles: axRoles(step.role), identifier: null };
@@ -145,14 +189,22 @@ export function appLocators(helper, apps = [], { arrange = false } = {}) {
     return found;
   }
 
-  /** The one element `steps` match now, or null; several fail at once, as in Playwright's strict mode. */
+  /** Gives each passage its `frame`, the box of its characters, or null where the App has not laid them out. */
+  async function layOut(passages) {
+    for (const ref of new Set(passages.map(p => p.element.ref))) {
+      const own = passages.filter(p => p.element.ref === ref), frames = await helper.request({ textBounds: { ref, ranges: own.map(p => p.range) } });
+      own.forEach((passage, i) => { passage.frame = frames[i] ?? null; });
+    }
+  }
+
+  /** The one element or passage `steps` match now, or null; several fail at once, as in Playwright's strict mode. */
   async function single(steps) {
     const found = await resolve(steps);
     if (found.length > 1) {
       // A text match shows the text around it, for a longer part to look for.
-      const listed = found.slice(0, 5).map(e => `${e.match ? `${quote(around(e.match))} in ${e.role}` : shown(e)} at ${where(e.frame)}`).join('; ') + (found.length > 5 ? `; and ${found.length - 5} more` : '');
+      const listed = found.slice(0, 5).map(e => `${e.match ? `${quote(around(e.match))} in ${e.role}` : shown(e)} ${where(e.frame)}`).join('; ') + (found.length > 5 ? `; and ${found.length - 5} more` : '');
       const narrow = steps.at(-1).text !== undefined ? 'Look for a longer part of the text around one' : 'Narrow it by name';
-      throw new Error(`${describe(steps)} matches ${found.length} elements: ${listed}. ${narrow}, or inside a locator that holds only one`);
+      throw new Error(`${describe(steps)} matches ${found.length} ${found.some(isPassage) ? 'times' : 'elements'}: ${listed}. ${narrow}, or inside a locator that holds only one`);
     }
     return found[0] ?? null;
   }
@@ -162,18 +214,25 @@ export function appLocators(helper, apps = [], { arrange = false } = {}) {
     for (const deadline = Date.now() + timeout; ;) {
       const element = await single(steps);
       if (element && visible(element)) return element;
-      if (Date.now() >= deadline) throw new Error(`${describe(steps)} did not become visible within ${timeout} ms${element ? ': it has no size' : ''}`);
+      const why = !element ? '' : isPassage(element) ? ': the App has not laid that text out yet' : ': it has no size';
+      if (Date.now() >= deadline) throw new Error(`${describe(steps)} did not become visible within ${timeout} ms${why}`);
       await sleep(POLL_MS);
     }
   }
 
   function locator(steps) {
+    /** The ref of the one visible element `steps` match, for a read a passage has nothing of its own for. */
+    async function elementOf(read) {
+      const found = await visibleOne(steps);
+      if (isPassage(found)) throw new Error(`${describe(steps)} is a passage inside an ${found.role}, which has no ${read} of its own; read the element around it`);
+      return found.ref;
+    }
     const methods = {
       getByRole: (role, { name, exact = false } = {}) => (axRoles(role), locator([...steps, { role, name, exact }])),
       getByText: (text, { exact = false } = {}) => locator([...steps, { text, exact }]),
       getByTestId: testId => locator([...steps, { testId }]),
-      async value() { return (await helper.request({ read: { ref: (await visibleOne(steps)).ref } })).value; },
-      async text() { return (await helper.request({ read: { ref: (await visibleOne(steps)).ref } })).text; },
+      async value() { return (await helper.request({ read: { ref: await elementOf('value') } })).value; },
+      async text() { return (await helper.request({ read: { ref: await elementOf('text') } })).text; },
       async isVisible() { const element = await single(steps); return Boolean(element && visible(element)); },
       /** Waits until the locator is `visible` (one element with a size) or `hidden` (none, or one without). */
       async waitFor({ state = 'visible', timeout = WAIT_TIMEOUT_MS } = {}) {
@@ -188,6 +247,8 @@ export function appLocators(helper, apps = [], { arrange = false } = {}) {
       toString: () => describe(steps),
       [RESOLVE]: () => visibleOne(steps),
       [MATCHES]: () => resolve(steps),
+      [NOW]: () => single(steps),
+      [SCOPE]: async () => (await resolve(steps.slice(0, 1)))[0] ?? null,
     };
     return new Proxy(methods, {
       get(target, prop) {
@@ -274,3 +335,9 @@ export const resolveOne = target => target[RESOLVE]();
 
 /** Every element an App locator matches now, shown or not, without waiting. */
 export const resolveAll = target => target[MATCHES]();
+
+/** The one element an App locator matches now, shown or not, without waiting; null where none does. */
+export const resolveNow = target => target[NOW]();
+
+/** The window an App locator looks in now, { ref, frame, ... }, or null. */
+export const windowOf = target => target[SCOPE]();
