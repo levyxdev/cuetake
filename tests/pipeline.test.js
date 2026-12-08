@@ -2744,7 +2744,9 @@ test('a key or combination names the macOS key code to post, the modifiers to ho
  * point scrolls it down, which stops at its end. A container with `exposes: 'view'` exposes only the children
  * that meet its view, as an App that builds its rows as they show; with `exposes: 'indexed'`, it exposes every
  * child, reporting each one's index and a place, with a size, only for those that meet its view, and answers
- * which row holds an element and which rows it shows (`rows`).
+ * which row holds an element and which rows it shows (`rows`). A text area lays its `value` out in lines of 20 points, 8 points
+ * to each UTF-16 code unit, from its top-left corner, as far as its `laidOut` character (all by default); `visible`
+ * is the range of it that shows (all by default), and `fontSize` may be a function of a character.
  */
 function fakeHelper(windows, { covered = () => null, focused = { role: 'AXTextArea' }, titleBar = () => null, clicked = () => {}, sound = true } = {}) {
   const refs = [], posted = [];
@@ -2773,6 +2775,20 @@ function fakeHelper(windows, { covered = () => null, focused = { role: 'AXTextAr
   const container = (c, element) => ({ ref: ref(c), role: c.role, frame: frameOf(c), vertical: bar(c, 'y'), horizontal: bar(c, 'x'), ...(element && rowsOf(c, element)) });
   // As the helper does, a static text's title is its value, its text.
   const summary = e => ({ ref: ref(e), role: e.role, subrole: e.subrole ?? null, title: e.title || (e.role === 'AXStaticText' && e.value) || '', description: e.description ?? '', label: e.label ?? '', identifier: e.identifier ?? '', frame: frameNow(e) });
+  const bounds = (e, { location, length }) => {
+    const frame = frameOf(e);
+    if (location + length > (e.laidOut ?? e.value.length)) return null;
+    let box = null;
+    e.value.split('\n').reduce((start, line, i) => {
+      const from = Math.max(location, start) - start, to = Math.min(location + length, start + line.length) - start;
+      if (to > from) {
+        const x = frame.x + from * 8, y = frame.y + i * 20, right = frame.x + to * 8;
+        box = box ? { x: Math.min(box.x, x), y: box.y, width: Math.max(box.x + box.width, right) - Math.min(box.x, x), height: y + 20 - box.y } : { x, y, width: right - x, height: 20 };
+      }
+      return start + line.length + 1;
+    }, 0);
+    return box;
+  };
   return {
     posted, windows, ready: { sound },
     async request(message) {
@@ -2794,7 +2810,9 @@ function fakeHelper(windows, { covered = () => null, focused = { role: 'AXTextAr
         }
       }
       if (kind === 'focused') return focused;
-      if (kind === 'fontSize') return { size: refs[body.ref].fontSize ?? null };
+      if (kind === 'fontSize') { const { fontSize } = refs[body.ref]; return { size: (typeof fontSize === 'function' ? fontSize(body.location ?? 0) : fontSize) ?? null }; }
+      if (kind === 'textOf') { const e = refs[body.ref]; return { text: e.value ?? '', visible: e.visible ?? { location: 0, length: (e.value ?? '').length } }; }
+      if (kind === 'textBounds') return body.ranges.map(range => bounds(refs[body.ref], range));
       // `covered` gives the covering app's name, or true where nothing at all lies under the point.
       if (kind === 'down' && covered(body)) return covered(body) === true ? { nothing: true } : { covered: covered(body) };
       posted.push({ [kind]: body });
@@ -2805,10 +2823,10 @@ function fakeHelper(windows, { covered = () => null, focused = { role: 'AXTextAr
 }
 const field = (more = {}) => ({ role: 'AXTextArea', frame: { x: 20, y: 60, width: 1160, height: 680 }, value: 'Hello', ...more });
 const button = (title, more = {}) => ({ role: 'AXButton', title, frame: { x: 100, y: 10, width: 80, height: 24 }, ...more });
-const textEdit = () => [
+const textEdit = (body = {}) => [
   { role: 'AXWindow', subrole: 'AXStandardWindow', title: 'Untitled', focused: true, frame: { x: 0, y: 0, width: 1200, height: 760 }, children: [
     { role: 'AXToolbar', frame: { x: 0, y: 0, width: 1200, height: 52 }, children: [button('Bold'), button('Italic', { frame: { x: 200, y: 10, width: 80, height: 24 } })] },
-    { role: 'AXScrollArea', frame: { x: 20, y: 60, width: 1160, height: 680 }, children: [field({ identifier: 'body' })] },
+    { role: 'AXScrollArea', frame: { x: 20, y: 60, width: 1160, height: 680 }, children: [field({ identifier: 'body', ...body })] },
   ] },
   { role: 'AXWindow', subrole: 'AXStandardWindow', title: 'Fonts', frame: { x: 800, y: 100, width: 300, height: 400 }, children: [
     button('', { description: 'Close fonts' }), button('Done', { description: 'Dismiss' }), { role: 'AXTextField', label: 'Size', frame: { x: 820, y: 140, width: 60, height: 22 }, value: '12' },
@@ -2886,7 +2904,7 @@ test('an App\'s getByText matches as getByRole\'s name does, a part in any case,
   // Runs of spaces and line breaks match one space, in the text and in what the Scenario looks for.
   expect(await d.page.getByText('bluetooth accessories  nearby').value()).toBe('Bluetooth\n  accessories   nearby');
   expect(await d.page.getByText('Bluetooth accessories nearby', { exact: true }).value()).toBe('Bluetooth\n  accessories   nearby');
-  expect(await d.page.getByText('Bluetooth', { exact: true }).value()).toBe('Bluetooth');
+  expect(await d.page.getByRole('tree').getByText('Bluetooth', { exact: true }).value()).toBe('Bluetooth');
   expect(await d.page.getByText('bluetooth', { exact: true }).isVisible()).toBe(false);
   expect(await d.page.getByText(/^Net/).value()).toBe('Network');
   expect(String(d.page.getByText(/^Net/))).toBe('d.page.getByText(/^Net/)');
@@ -2904,11 +2922,63 @@ test('an App\'s getByText counts only the innermost element holding the text, so
   expect(await d.page.getByText('sidebar').isVisible()).toBe(true);
 });
 
-test('an App\'s getByText that matches several elements fails with the text around each match and the element it is in', async () => {
+test('an App\'s getByText that matches several elements or passages fails with the text around each match and the element it is in', async () => {
   const d = appDirector(fakeHelper(settings()));
-  await expect(d.click(d.page.getByText('Bluetooth'))).rejects.toThrow("d.page.getByText('Bluetooth') matches 3 elements: 'Bluetooth' in AXStaticText at 40, 92, 120×20; "
-    + "'Bluetooth accessories nearby' in AXStaticText at 240, 80, 400×40; '…mouse or trackpad over Bluetooth to use it with this…' in AXTextArea at 240, 180, 600×80. "
+  await expect(d.click(d.page.getByText('Bluetooth'))).rejects.toThrow("d.page.getByText('Bluetooth') matches 3 times: 'Bluetooth' in AXStaticText at 40, 92, 120×20; "
+    + "'Bluetooth accessories nearby' in AXStaticText at 240, 80, 400×40; '…mouse or trackpad over Bluetooth to use it with this…' in AXTextArea at 584, 180, 72×20. "
     + 'Look for a longer part of the text around one, or inside a locator that holds only one');
+});
+
+// A TextEdit document, its whole text one text area: a heading in 24 points, then a story in 13 with a character JavaScript counts twice.
+const STORY = 'Chapter 1\n\nIt was a dark  and stormy night. 🌧 The rain fell\nin torrents, except at\n occasional intervals.';
+const story = (more = {}) => textEdit({ value: STORY, fontSize: at => at < 9 ? 24 : 13, ...more });
+const inside = ({ x, y }, box) => x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height;
+
+test('an App\'s getByText finds a passage inside a text element as the box of its characters, for d.click, d.hover and d.type', async () => {
+  const helper = fakeHelper(story()), notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] }, d = appDirector(helper, notes);
+  await d.click(d.page.getByText('stormy night'));
+  // The press lands inside the passage, and the click notes its box and the size of its own text, not the document's.
+  expect(notes.events[0]).toMatchObject({ type: 'click', box: { x: 172, y: 100, width: 96, height: 20 }, fontSize: 13 });
+  expect(inside(helper.posted.find(p => p.down).down, notes.events[0].box)).toBe(true);
+  await d.click(d.page.getByText('chapter'));
+  expect(notes.events[1]).toMatchObject({ box: { x: 20, y: 60, width: 56, height: 20 }, fontSize: 24 });
+  // Past a character JavaScript counts twice and a run of spaces, in any case.
+  await d.hover(d.page.getByText('THE RAIN'));
+  expect(inside(helper.posted.at(-1).move, { x: 308, y: 100, width: 64, height: 20 })).toBe(true);
+  // A passage across a line break holds both lines; typing clicks into it first.
+  await d.type(d.page.getByText('the rain fell in torrents'), '!', { msPerChar: 5 });
+  expect(notes.events.at(-1)).toMatchObject({ type: 'type', box: { x: 20, y: 100, width: 392, height: 40 } });
+  expect(helper.posted.filter(p => p.text).map(p => p.text)).toEqual(['!']);
+  // Inside the text element itself, as well as inside the window.
+  expect(await d.page.getByTestId('body').getByText('stormy night').isVisible()).toBe(true);
+});
+
+test('an App\'s getByText matches a passage in the same case with exact, not the whole text, with spaces normalised, and is strict across passages', async () => {
+  const d = appDirector(fakeHelper(story()));
+  expect(await d.page.getByText('the rain', { exact: true }).isVisible()).toBe(false);
+  expect(await d.page.getByText('The rain', { exact: true }).isVisible()).toBe(true);
+  expect(await d.page.getByText('night.\n  🌧 THE').isVisible()).toBe(true);
+  expect(await d.page.getByText(/r\w+n f/).isVisible()).toBe(true);
+  // Every place the text matches counts, each passage shown with the text around it and its box.
+  await expect(d.hover(d.page.getByText('in'))).rejects.toThrow("d.page.getByText('in') matches 3 times: '…stormy night. 🌧 The rain fell in torrents, except…' in AXTextArea at 356, 100, 16×20; "
+    + "'…night. 🌧 The rain fell in torrents, except at…' in AXTextArea at 20, 120, 16×20; '…except at occasional intervals.' in AXTextArea at 116, 140, 16×20. Look for a longer part of the text around one");
+  // A passage is not an element: reading its value, or looking inside it, says so.
+  await expect(d.page.getByText('stormy night').value()).rejects.toThrow("d.page.getByText('stormy night') is a passage inside an AXTextArea, which has no value of its own; read the element around it");
+  await expect(d.page.getByText('stormy night').getByRole('button').isVisible()).rejects.toThrow("d.page.getByText('stormy night') matches a passage of text, which holds no elements; look inside the element around it instead");
+});
+
+test('an App\'s passage that the App has not laid out has no box until it does, and d.mask refuses a passage, pointing at #94', async () => {
+  const windows = story({ laidOut: 40 }), notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] }, d = appDirector(fakeHelper(windows), notes);
+  const rain = d.page.getByText('the rain fell');
+  expect(await rain.isVisible()).toBe(false);
+  await expect(rain.waitFor({ timeout: 50 })).rejects.toThrow("d.page.getByText('the rain fell') did not become visible within 50 ms");
+  await rain.waitFor({ state: 'hidden', timeout: 50 });
+  await expect(d.hover(d.page.getByText('in'))).rejects.toThrow("'…stormy night. 🌧 The rain fell in torrents, except…' in AXTextArea not laid out yet; ");
+  setTimeout(() => { windows[0].children[1].children[0].laidOut = undefined; }, 150);
+  await rain.waitFor({ timeout: 2000 });
+  expect(await rain.isVisible()).toBe(true);
+  await expect(d.mask(d.page.getByText('stormy night'))).rejects.toThrow("d.mask(d.page.getByText('stormy night')) matches a passage inside a text element, which a Mask cannot follow yet (https://github.com/levyxdev/cuetake/issues/94); mask the element around it, such as d.page.getByRole('textbox')");
+  expect(notes.masks).toEqual([]);
 });
 
 test('the App Director glides the real pointer at the capture rate, presses where it landed and notes it all in Desktop points', async () => {

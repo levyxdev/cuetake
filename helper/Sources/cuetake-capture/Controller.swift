@@ -61,7 +61,12 @@ import CoreGraphics
     if let bar = message["titleBar"] as? [String: Any] { return titleBar(try element(bar["ref"])) }
     if let find = message["find"] as? [String: Any] { return try self.find(find) }
     if let read = message["read"] as? [String: Any] { return try self.read(element(read["ref"])) }
-    if let text = message["fontSize"] as? [String: Any] { return ["size": AX.fontSize(try element(text["ref"])).map { $0 as Any } ?? NSNull()] }
+    if let text = message["fontSize"] as? [String: Any] { return ["size": AX.fontSize(try element(text["ref"]), at: text["location"] as? Int).map { $0 as Any } ?? NSNull()] }
+    if let text = message["textOf"] as? [String: Any] { return textOf(try element(text["ref"])) }
+    if let text = message["textBounds"] as? [String: Any] {
+      let element = try element(text["ref"])
+      return (text["ranges"] as? [[String: Any]] ?? []).map { bounds(element, location: $0["location"] as? Int ?? 0, length: $0["length"] as? Int ?? 0) }
+    }
     if let held = message["containers"] as? [String: Any] {
       if held["within"] != nil { return AX.containers(inside: try element(held["within"])).map { container($0) } }
       return containers(try element(held["ref"]))
@@ -262,6 +267,25 @@ import CoreGraphics
       text = parts.joined(separator: "\n")
     }
     return ["value": json(value), "text": text, "frame": frame(element)]
+  }
+
+  /**
+   * A text element's whole text and the range of it that shows, in UTF-16 code units as JavaScript counts
+   * them: { text, visible: { location, length } }, `visible` null where the App gives none.
+   */
+  private func textOf(_ element: AXUIElement) -> [String: Any] {
+    var range = CFRange()
+    let visible = AX.value(element, kAXVisibleCharacterRangeAttribute)
+    let shown: Any = visible.flatMap { CFGetTypeID($0) == AXValueGetTypeID() && AXValueGetValue($0 as! AXValue, .cfRange, &range) ? ["location": range.location, "length": range.length] : nil } ?? NSNull()
+    return ["text": AX.value(element, kAXValueAttribute) as? String ?? "", "visible": shown]
+  }
+
+  /** The box of a character range of a text element, in Desktop points, or null where the App has not laid it out and gives no box with a size. */
+  private func bounds(_ element: AXUIElement, location: Int, length: Int) -> Any {
+    var range = CFRange(location: location, length: length), bounds: CFTypeRef?, rect = CGRect.zero
+    guard length > 0, AXUIElementCopyParameterizedAttributeValue(element, kAXBoundsForRangeParameterizedAttribute as CFString, AXValueCreate(.cfRange, &range)!, &bounds) == .success,
+          let bounds, CFGetTypeID(bounds) == AXValueGetTypeID(), AXValueGetValue(bounds as! AXValue, .cgRect, &rect), rect.width > 0, rect.height > 0 else { return NSNull() }
+    return ["x": Double(rect.minX - desktop.minX), "y": Double(rect.minY - desktop.minY), "width": Double(rect.width), "height": Double(rect.height)]
   }
 
   // MARK: Input
