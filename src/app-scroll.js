@@ -38,18 +38,19 @@ function within(box, clip) {
  * How a person would scroll to an element at `box` in `containers`, outermost first. Each container
  * that scrolls either way is one step: it brings the next container in that scrolls the same way into
  * view (`nearest`), or the element itself by `block` and `inline`, where no container inside it does.
- * Each step has the `container`, its `delta`, what is left to scroll in whole points, and `shown`,
- * what of it shows inside the containers around it.
+ * Each step has the `container`, its `delta`, what is left to scroll in whole points, none toward an end
+ * its scroll bar has reached, and `shown`, what of it shows inside the containers around it.
  */
 export function scrollSteps(box, containers, { block, inline }) {
   return containers.map((container, index) => {
     const delta = {};
     for (const axis of ['x', 'y']) {
       if (!scrollsAlong(container, axis)) { delta[axis] = 0; continue; }
-      const inner = containers.slice(index + 1).find(c => scrollsAlong(c, axis));
-      delta[axis] = Math.round(want(inner?.frame ?? box, container.frame, inner ? 'nearest' : axis === 'y' ? block : inline, axis));
+      const inner = containers.slice(index + 1).find(c => scrollsAlong(c, axis)), bar = container[BARS[axis]];
+      const wanted = Math.round(want(inner?.frame ?? box, container.frame, inner ? 'nearest' : axis === 'y' ? block : inline, axis));
+      delta[axis] = (wanted > 0 && bar >= 1) || (wanted < 0 && bar <= 0) ? 0 : wanted;
     }
-    return { container, delta, shown: containers.slice(0, index).reduce(within, container.frame) };
+    return { container, delta, shown: containers.slice(0, index).reduce((shown, outer) => within(shown, outer.frame), container.frame) };
   });
 }
 

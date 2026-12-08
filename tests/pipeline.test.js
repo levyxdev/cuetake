@@ -2741,18 +2741,22 @@ test('a key or combination names the macOS key code to post, the modifiers to ho
  * `titleBar` answers for a window's title bar, and `clicked` sees each press released. `sound` is false on a Mac
  * whose helper records no Sound, as before macOS 14.2. A container is an element with `content`, the size of what
  * it scrolls; its descendants' frames are where they lie before it scrolls, and move up as a `wheel` under the
- * point scrolls it down, which stops at its end.
+ * point scrolls it down, which stops at its end. One that is `stuck` takes the wheel without scrolling; one with a
+ * `scale` scrolls that share of what the wheel turns. With `lag`,
+ * the App reports frames and scroll bars as they were that many ms ago, as some Apps do for a moment after a scroll.
  */
-function fakeHelper(windows, { covered = () => null, focused = { role: 'AXTextArea' }, titleBar = () => null, clicked = () => {}, sound = true } = {}) {
+function fakeHelper(windows, { covered = () => null, focused = { role: 'AXTextArea' }, titleBar = () => null, clicked = () => {}, sound = true, lag = 0 } = {}) {
   const refs = [], posted = [];
   const ref = element => { if (!refs.includes(element)) refs.push(element); return refs.indexOf(element); };
   const descendants = e => (e.children ?? []).flatMap(child => [child, ...descendants(child)]);
   const parents = new Map(windows.flatMap(w => [w, ...descendants(w)].flatMap(e => (e.children ?? []).map(child => [child, e]))));
   const ancestors = e => parents.has(e) ? [...ancestors(parents.get(e)), parents.get(e)] : [];
   // Where an element lies now: its own frame, moved by how far each container around it has scrolled.
-  const frameOf = e => ancestors(e).filter(a => a.content).reduce((f, a) => ({ ...f, x: f.x - (a.scrolled?.x ?? 0), y: f.y - (a.scrolled?.y ?? 0) }), e.frame);
+  // How far a container has scrolled, as the App reports it `ago` ms later: each wheel notes where it took it, and when.
+  const scrolledOf = (c, ago = lag) => (c.scrolled ?? []).findLast(([ms]) => ms <= Date.now() - ago)?.[1] ?? { x: 0, y: 0 };
+  const frameOf = e => ancestors(e).filter(a => a.content).reduce((f, a) => ({ ...f, x: f.x - scrolledOf(a).x, y: f.y - scrolledOf(a).y }), e.frame);
   const range = (c, axis) => axis === 'y' ? c.content.height - c.frame.height : c.content.width - c.frame.width;
-  const bar = (c, axis) => range(c, axis) > 0 ? (c.scrolled?.[axis] ?? 0) / range(c, axis) : null;
+  const bar = (c, axis) => range(c, axis) > 0 ? scrolledOf(c)[axis] / range(c, axis) : null;
   const inside = ({ x, y }, f) => x >= f.x && x < f.x + f.width && y >= f.y && y < f.y + f.height;
   // The innermost container under a point that scrolls along `axis`, as a wheel there reaches it.
   const containerAt = (point, axis) => windows.flatMap(descendants).filter(e => e.content && range(e, axis) > 0 && inside(point, frameOf(e))).at(-1) ?? null;
@@ -2773,8 +2777,8 @@ function fakeHelper(windows, { covered = () => null, focused = { role: 'AXTextAr
       if (kind === 'hit') return body.points.map(point => covered(point) === true ? { ref: null, nothing: true } : covered(point) ? { ref: null, covered: covered(point) } : { ref: containerAt(point, body.axis) && ref(containerAt(point, body.axis)) });
       if (kind === 'wheel') {
         for (const [axis, delta] of [['x', body.dx], ['y', body.dy]]) {
-          const container = delta && containerAt(body, axis);
-          if (container) container.scrolled = { x: 0, y: 0, ...container.scrolled, [axis]: Math.min(Math.max((container.scrolled?.[axis] ?? 0) + delta, 0), range(container, axis)) };
+          const container = delta && containerAt(body, axis), at = container && scrolledOf(container, 0);
+          if (container && !container.stuck) (container.scrolled ??= []).push([Date.now(), { ...at, [axis]: Math.min(Math.max(at[axis] + delta * (container.scale ?? 1), 0), range(container, axis)) }]);
         }
       }
       if (kind === 'focused') return focused;
@@ -3092,6 +3096,84 @@ test('d.scroll in an App turns the wheel at the page\'s pace, quickly at first a
   const quick = await scrollOf({ duration: 300 });
   expect(quick.wheels.at(-1).ms - quick.wheels[0].ms).toBeLessThan(380);
   expect(quick.wheels.reduce((sum, w) => sum + w.dy, 0)).toBe(612);
+});
+
+test('d.scroll in an App scrolls the outermost container first, then the one inside it, diagonally where it scrolls both ways, placing the element by inline', async () => {
+  // A table 2000×1600 points in a view of 500×400, far down a list that scrolls only vertically; its cell lies 1500 points right, 1000 down.
+  const windows = [
+    { role: 'AXWindow', subrole: 'AXStandardWindow', title: 'Sheet', focused: true, frame: { x: 0, y: 0, width: 1200, height: 760 }, children: [
+      { role: 'AXScrollArea', frame: { x: 20, y: 60, width: 1160, height: 680 }, content: { width: 1160, height: 3000 }, children: [
+        { role: 'AXScrollArea', frame: { x: 640, y: 1560, width: 500, height: 400 }, content: { width: 2000, height: 1600 }, children: [
+          { role: 'AXStaticText', title: 'Cell', frame: { x: 2140, y: 2560, width: 100, height: 30 } }] }] }] },
+  ];
+  const helper = fakeHelper(windows), notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] }, d = appDirector(helper, notes);
+  // The list brings the table to the nearest edge of its view, 68 points above its end; the table puts the cell a tenth
+  // of its view below its top and in its middle sideways.
+  expect(await d.scroll(d.page.getByText('Cell'), { inline: 'center' })).toEqual({ x: 840, y: 312, width: 100, height: 30 });
+  const wheels = helper.posted.filter(p => p.wheel).map(p => p.wheel), outer = wheels.filter(w => w.x === 600 && w.y === 400), inner = wheels.filter(w => w.x === 890 && w.y === 472);
+  expect(outer.length + inner.length).toBe(wheels.length);
+  expect(wheels.indexOf(inner[0])).toBe(outer.length);
+  expect(outer.reduce((sum, w) => ({ x: sum.x + w.dx, y: sum.y + w.dy }), { x: 0, y: 0 })).toEqual({ x: 0, y: 1288 });
+  expect(inner.reduce((sum, w) => ({ x: sum.x + w.dx, y: sum.y + w.dy }), { x: 0, y: 0 })).toEqual({ x: 1300, y: 960 });
+  // The table moves both ways at once, as one scroll in the notes.
+  expect(inner.filter(w => w.dx && w.dy).length).toBeGreaterThan(inner.length / 2);
+  expect(notes.scrolls).toHaveLength(1);
+});
+
+test('d.scroll in an App plans again once the App\'s frames settle after each turn, so an App whose frames lag still lands where asked', async () => {
+  const helper = fakeHelper(longList(), { lag: 40 }), d = appDirector(helper);
+  expect(await d.scroll(row(d, 50))).toEqual({ x: 20, y: 128, width: 1160, height: 40 });
+  expect(helper.posted.filter(p => p.wheel).reduce((sum, p) => sum + p.wheel.dy, 0)).toBe(1932);
+});
+
+test('d.scroll in an App turns a container again to correct an element it left more than 4 points off, once', async () => {
+  // The App scrolls half what the wheel turns: 966 of 1932 points, leaving row 50 966 points short; the second turn
+  // takes it 483 points closer, and there it stays.
+  const windows = longList();
+  windows[0].children[1].scale = 0.5;
+  const helper = fakeHelper(windows), d = appDirector(helper);
+  expect(await d.scroll(row(d, 50))).toEqual({ x: 20, y: 128 + 483, width: 1160, height: 40 });
+  expect(helper.posted.filter(p => p.wheel).reduce((sum, p) => sum + p.wheel.dy, 0)).toBe(1932 + 966);
+});
+
+test('d.scroll in an App stops a container at its end and returns normally, and scrolls nothing for an element already where asked', async () => {
+  const helper = fakeHelper(longList()), notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] }, d = appDirector(helper, notes);
+  // The list scrolls 3320 points at most, so row 99, at 4020, ends at 700, short of the start of the view.
+  expect(await d.scroll(row(d, 99))).toEqual({ x: 20, y: 700, width: 1160, height: 40 });
+  // Row 0 cannot come to the center: the list stops at its top.
+  expect(await d.scroll(row(d, 0), { block: 'center' })).toEqual({ x: 20, y: 60, width: 1160, height: 40 });
+  expect(notes.scrolls).toHaveLength(2);
+  helper.posted.length = 0;
+  expect(await d.scroll(row(d, 0), { block: 'center' })).toEqual({ x: 20, y: 60, width: 1160, height: 40 });
+  expect(await d.scroll(row(d, 5), { block: 'nearest' })).toEqual({ x: 20, y: 260, width: 1160, height: 40 });
+  expect(helper.posted.some(p => p.wheel || p.move)).toBe(false);
+  expect(notes.scrolls).toHaveLength(2);
+});
+
+test('d.scroll in an App fails as having moved nothing when a turn changes neither a frame nor a scroll bar, naming the call, its second and where the wheel turned', async () => {
+  const windows = longList();
+  windows[0].children[1].stuck = true;
+  const d = appDirector(fakeHelper(windows));
+  await expect(d.scroll(row(d, 50))).rejects.toThrow(/^d\.scroll\(d\.page\.getByRole\('text', \{ name: 'Row 50', exact: true \}\)\) at \d+\.\d s moved nothing: a wheel at \(600, 400\) did not scroll the AXScrollArea at 20, 60, 1160×680; the App may take the wheel itself, or something lies over it$/);
+});
+
+test('d.scroll in an App turns the wheel where another App\'s window leaves the container showing, and fails, naming that App, where it covers all of it', async () => {
+  // Script Editor's window lies over the right of the list, its middle among it: the wheel turns at the spot nearest the middle that shows.
+  const helper = fakeHelper(longList(), { covered: ({ x }) => x >= 500 ? 'Script Editor' : null }), d = appDirector(helper);
+  expect(await d.scroll(row(d, 50))).toEqual({ x: 20, y: 128, width: 1160, height: 40 });
+  expect(helper.posted.filter(p => p.wheel).every(p => p.wheel.x === 455 && p.wheel.y === 400)).toBe(true);
+  const covered = appDirector(fakeHelper(longList(), { covered: () => 'Script Editor' }));
+  await expect(covered.scroll(row(covered, 50))).rejects.toThrow(/^d\.scroll\(d\.page\.getByRole\('text', \{ name: 'Row 50', exact: true \}\)\) at \d+\.\d s cannot scroll the AXScrollArea at 20, 60, 1160×680: it is covered by a window of Script Editor at 600, 400; close or move that window, then record again$/);
+});
+
+test('d.scroll in an App fails while the Cursor is hidden, even with nothing to scroll, and every failure starts with the call and its second', async () => {
+  const helper = fakeHelper(longList()), d = appDirector(helper);
+  d.hideCursor();
+  await expect(d.scroll(row(d, 3), { block: 'nearest' })).rejects.toThrow(/^d\.scroll\(d\.page\.getByRole\('text', \{ name: 'Row 3', exact: true \}\)\) at \d+\.\d s: The pointer cannot move while the Cursor is hidden, since 0\.00 s; call d\.showCursor\(\) first$/);
+  d.showCursor();
+  // Rows 1 and 10 to 19 all hold 'Row 1'.
+  await expect(d.scroll(d.page.getByRole('text', { name: 'Row 1' }))).rejects.toThrow(/^d\.scroll\(d\.page\.getByRole\('text', \{ name: 'Row 1' \}\)\) at \d+\.\d s: d\.page\.getByRole\('text', \{ name: 'Row 1' \}\) matches 11 elements/);
+  expect(helper.posted).toEqual([]);
 });
 
 test('an App\'s Accessibility tree lists each element with the locator that names it and its frame from its window\'s corner, a static text by its text', () => {
