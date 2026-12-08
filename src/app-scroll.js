@@ -73,5 +73,15 @@ export function rowsAway({ index, first, last }, view) {
   return Math.round(away * view.height / (last - first + 1));
 }
 
+/**
+ * Where a passage of a text element that the App has not laid out probably lies, in Desktop points: its
+ * `range` of the element's whole text placed against the `visible` range of it, whose characters lie in
+ * `shown`, as many points down for each character as the visible ones take on average.
+ */
+export function passagePlace(range, visible, shown) {
+  const perCharacter = shown.height / visible.length;
+  return { ...shown, y: shown.y + (range.location - visible.location) * perCharacter, height: Math.max(1, range.length * perCharacter) };
+}
+
 /** Where a container has scrolled to, by its scroll bar's value, as a message says it. */
 export const placeOf = value => value <= 0 ? 'its start' : value >= 1 ? 'its end' : `${Math.round(value * 100)}% of the way`;

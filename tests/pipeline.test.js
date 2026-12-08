@@ -2745,8 +2745,9 @@ test('a key or combination names the macOS key code to post, the modifiers to ho
  * that meet its view, as an App that builds its rows as they show; with `exposes: 'indexed'`, it exposes every
  * child, reporting each one's index and a place, with a size, only for those that meet its view, and answers
  * which row holds an element and which rows it shows (`rows`). A text area lays its `value` out in lines of 20 points, 8 points
- * to each UTF-16 code unit, from its top-left corner, as far as its `laidOut` character (all by default); `visible`
- * is the range of it that shows (all by default), and `fontSize` may be a function of a character.
+ * to each UTF-16 code unit, from its top-left corner, as far as its `laidOut` character (all by default), or with
+ * `laidOut: 'view'` only the lines that meet its container's view; `visible` is the range of it that shows (all by
+ * default, those lines with `laidOut: 'view'`), and `fontSize` may be a function of a character.
  */
 function fakeHelper(windows, { covered = () => null, focused = { role: 'AXTextArea' }, titleBar = () => null, clicked = () => {}, sound = true } = {}) {
   const refs = [], posted = [];
@@ -2775,9 +2776,19 @@ function fakeHelper(windows, { covered = () => null, focused = { role: 'AXTextAr
   const container = (c, element) => ({ ref: ref(c), role: c.role, frame: frameOf(c), vertical: bar(c, 'y'), horizontal: bar(c, 'x'), ...(element && rowsOf(c, element)) });
   // As the helper does, a static text's title is its value, its text.
   const summary = e => ({ ref: ref(e), role: e.role, subrole: e.subrole ?? null, title: e.title || (e.role === 'AXStaticText' && e.value) || '', description: e.description ?? '', label: e.label ?? '', identifier: e.identifier ?? '', frame: frameNow(e) });
+  // The characters of a text area in the lines that meet its container's view, all it lays out with `laidOut: 'view'`.
+  const shownText = e => {
+    const frame = frameOf(e), view = frameOf(ancestors(e).findLast(a => a.content));
+    let start = 0, from = null, to = 0;
+    e.value.split('\n').forEach((line, i) => {
+      if (frame.y + i * 20 + 20 > view.y && frame.y + i * 20 < view.y + view.height) { from ??= start; to = start + line.length; }
+      start += line.length + 1;
+    });
+    return { location: from ?? 0, length: from === null ? 0 : to - from };
+  };
   const bounds = (e, { location, length }) => {
-    const frame = frameOf(e);
-    if (location + length > (e.laidOut ?? e.value.length)) return null;
+    const frame = frameOf(e), shown = e.laidOut === 'view' ? shownText(e) : { location: 0, length: e.laidOut ?? e.value.length };
+    if (location < shown.location || location + length > shown.location + shown.length) return null;
     let box = null;
     e.value.split('\n').reduce((start, line, i) => {
       const from = Math.max(location, start) - start, to = Math.min(location + length, start + line.length) - start;
@@ -2811,7 +2822,7 @@ function fakeHelper(windows, { covered = () => null, focused = { role: 'AXTextAr
       }
       if (kind === 'focused') return focused;
       if (kind === 'fontSize') { const { fontSize } = refs[body.ref]; return { size: (typeof fontSize === 'function' ? fontSize(body.location ?? 0) : fontSize) ?? null }; }
-      if (kind === 'textOf') { const e = refs[body.ref]; return { text: e.value ?? '', visible: e.visible ?? { location: 0, length: (e.value ?? '').length } }; }
+      if (kind === 'textOf') { const e = refs[body.ref]; return { text: e.value ?? '', visible: e.visible ?? (e.laidOut === 'view' ? shownText(e) : { location: 0, length: (e.value ?? '').length }) }; }
       if (kind === 'textBounds') return body.ranges.map(range => bounds(refs[body.ref], range));
       // `covered` gives the covering app's name, or true where nothing at all lies under the point.
       if (kind === 'down' && covered(body)) return covered(body) === true ? { nothing: true } : { covered: covered(body) };
@@ -3229,6 +3240,44 @@ test('d.scroll in an App does not search a window with several containers that s
   windows[0].children.push({ ...list, frame: { ...list.frame, width: 560 } }, { role: 'AXScrollArea', frame: { x: 600, y: 60, width: 580, height: 680 }, content: { width: 580, height: 2000 }, children: [] });
   const d = appDirector(fakeHelper(windows));
   await expect(d.scroll(row(d, 50))).rejects.toThrow(/ at \d+\.\d s found nothing to scroll to, and its window has 2 containers that scroll vertically to search: AXScrollArea at 20, 60, 560×680; AXScrollArea at 600, 60, 580×680; d\.scroll cannot tell yet which holds it$/);
+});
+
+// A TextEdit document of 300 lines of 20 points, 'the lighthouse keeper' on line `at`, in a container 680 points high
+// scrolled `scrolled` points down, that lays out only the lines that show, as an App laying out a long document as it scrolls.
+const longDocument = (at, scrolled = 0) => {
+  const lines = Array.from({ length: 300 }, (_, i) => `Line ${i}: ${'word '.repeat(3 + i % 5).trim()}${i === at ? ' the lighthouse keeper' : ''}`);
+  return [{ role: 'AXWindow', subrole: 'AXStandardWindow', title: 'Story', focused: true, frame: { x: 0, y: 0, width: 1200, height: 760 }, children: [
+    { role: 'AXScrollArea', frame: { x: 20, y: 60, width: 1160, height: 680 }, content: { width: 1160, height: 6000 }, scrolled: { x: 0, y: scrolled }, children: [
+      { role: 'AXTextArea', frame: { x: 20, y: 60, width: 1160, height: 6000 }, value: lines.join('\n'), laidOut: 'view' },
+    ] },
+  ] }];
+};
+const keeper = d => d.page.getByText('the lighthouse keeper');
+
+test('d.scroll in an App scrolls to a passage laid out below the view, as to an element', async () => {
+  const windows = longDocument(30), helper = fakeHelper(windows), d = appDirector(helper), turns = turnsOf(helper);
+  windows[0].children[0].children[0].laidOut = undefined;
+  // Line 30 lies at 660, 532 points below where the view starts, a tenth down from its top; the passage starts 24 characters into the line.
+  expect(await d.scroll(keeper(d))).toEqual({ x: 212, y: 128, width: 168, height: 20 });
+  expect(turns).toEqual([532]);
+});
+
+test('d.scroll in an App scrolls toward a passage the App has not laid out, as far as its place in the text shows, then lands it, as one scroll', async () => {
+  const helper = fakeHelper(longDocument(200)), notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] }, d = appDirector(helper, notes), turns = turnsOf(helper);
+  // Line 200 lies 3932 points below where the view starts; the text that shows puts the passage about that far down.
+  expect(await d.scroll(keeper(d))).toEqual({ x: 220, y: 128, width: 168, height: 20 });
+  expect(turns[0]).toBeGreaterThan(3932 * 0.9);
+  expect(turns[0]).toBeLessThan(3932 * 1.1);
+  expect(turns.length).toBeLessThanOrEqual(3);
+  expect(turns.reduce((sum, dy) => sum + dy, 0)).toBe(3932);
+  expect(notes.scrolls).toHaveLength(1);
+  expect(notes.searches).toEqual([]);
+  // A passage above the view scrolls up: from the end of the document, line 20 lies 4988 points above.
+  const end = fakeHelper(longDocument(20, 5320)), up = appDirector(end), upTurns = turnsOf(end);
+  expect(await up.scroll(keeper(up))).toEqual({ x: 212, y: 128, width: 168, height: 20 });
+  expect(upTurns[0]).toBeLessThan(-4988 * 0.9);
+  expect(upTurns[0]).toBeGreaterThan(-4988 * 1.1);
+  expect(upTurns.reduce((sum, dy) => sum + dy, 0)).toBe(-4988);
 });
 
 test('an App\'s Accessibility tree lists each element with the locator that names it and its frame from its window\'s corner, a static text by its text', () => {

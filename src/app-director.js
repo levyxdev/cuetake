@@ -1,6 +1,6 @@
 import { ALIGNS, APPS, clockOf, followMask, maskOptions, options } from './director.js';
 import { appLocators, isAppLocator, isAppWindow, resolveAll, resolveNow, resolveOne, resolveWindow, windowOf } from './app-locators.js';
-import { SEARCH_STEP, placeOf, restSpots, rowsAway, scrollSteps, scrollsAlong } from './app-scroll.js';
+import { SEARCH_STEP, passagePlace, placeOf, restSpots, rowsAway, scrollSteps, scrollsAlong } from './app-scroll.js';
 import { titleBarSpot } from './desktop.js';
 import { ease, landing, pauseMs, random, reach, scrollMs, typingDelays } from './motion.js';
 import { macKeys } from './mac-keys.js';
@@ -11,6 +11,8 @@ const FIELDS = new Set(['AXTextField', 'AXTextArea', 'AXComboBox', 'AXSearchFiel
 const isField = ({ role, subrole } = {}) => FIELDS.has(role) || FIELDS.has(subrole);
 // Characters typed as their key, since a text field takes them as a key press, not as text.
 const TYPED_AS_KEYS = { '\n': 'Enter', '\t': 'Tab' };
+// How many times d.scroll turns toward a passage the App has not laid out before it searches for it instead.
+const PASSAGE_TURNS = 3;
 // How long a window clicked into may take to come in front, and how often the Director looks.
 const SWITCH_TIMEOUT_MS = 3000, SWITCH_POLL_MS = 50;
 // The widest a title bar's empty stretch counts as a target, in points: a person aims at a spot of it, not the whole bar.
@@ -277,13 +279,27 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     return t;
   }
   /**
+   * How far the container of a passage the App has not laid out must scroll vertically to put it where
+   * `block` says, from its place in its element's whole text against the part that shows (passagePlace):
+   * { container, dy }, or null where the App shows no part of the text to measure against.
+   */
+  async function passageAway({ element, range }, block) {
+    const { visible } = await helper.request({ textOf: { ref: element.ref } });
+    if (!visible?.length) return null;
+    const [shown] = await helper.request({ textBounds: { ref: element.ref, ranges: [visible] } });
+    const containers = await helper.request({ containers: { ref: element.ref } }), container = containers.findLast(c => scrollsAlong(c, 'y'));
+    if (!shown || !container) return null;
+    const dy = scrollSteps(passagePlace(range, visible, shown), containers, { block, inline: 'nearest' }).find(step => step.container.ref === container.ref).delta.y;
+    return dy ? { container, dy } : null;
+  }
+  /**
    * Brings an element the App has not exposed to Accessibility yet, or not placed, into view, as a person
    * would find it, for `scroll` to scroll straight to: toward its row where its list numbers its rows,
-   * else by searching its window's only container that scrolls vertically, SEARCH_STEP of its view at a
+   * toward a passage of text as far as its place in the text shows (passageAway), else by searching its window's only container that scrolls vertically, SEARCH_STEP of its view at a
    * time, down to its end, then up to its start. Answers when its first wheel turned, `t`, and whether it
    * searched; null when the element shows already.
    */
-  async function seek(locator, fail) {
+  async function seek(locator, fail, block) {
     const shows = found => found?.frame?.width > 0 && found.frame.height > 0;
     let element = await resolveNow(locator), t = null;
     if (shows(element)) return null;
@@ -296,6 +312,15 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
       if (shows(element)) return { t, searched: false };
       const next = element?.ref != null && (await helper.request({ containers: { ref: element.ref } })).find(c => c.ref === listed.ref && c.rows);
       listed = next?.vertical !== listed.vertical ? next : null;
+    }
+    // A passage's place in its element's whole text against the part that shows tells which way it lies, and about how far.
+    for (let turns = 0; element?.ref === null && turns < PASSAGE_TURNS; turns++) {
+      const away = await passageAway(element, block);
+      if (!away) break;
+      const at = await turn(away.container, away.dy, fail);
+      t ??= at;
+      element = await resolveNow(locator);
+      if (shows(element)) return { t, searched: false };
     }
     const window = await windowOf(locator), all = window ? await helper.request({ containers: { within: window.ref } }) : [];
     const searchable = all.filter(c => scrollsAlong(c, 'y')), it = 'found nothing to scroll to';
@@ -329,11 +354,12 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     for (const [name, value] of [['block', block], ['inline', inline]]) if (!ALIGNS.includes(value)) throw new Error(`d.scroll needs ${name} ${ALIGNS.map(a => `'${a}'`).join(', ')}, not '${value}'`);
     if (!isAppLocator(locator)) throw new Error("d.scroll needs a locator of the App, such as d.page.getByRole('row', { name: 'Privacy' })");
     const start = time(), fail = text => new Error(`d.scroll(${locator}) at ${start.toFixed(1)} s ${text}`), turned = new Set();
-    const sought = await seek(locator, fail);
+    const sought = await seek(locator, fail, block);
     let t = sought?.t ?? null;
     for (;;) {
-      const { ref, frame } = await resolveOne(locator);
-      const step = scrollSteps(frame, await helper.request({ containers: { ref } }), { block, inline })
+      // A passage scrolls in the containers of the text element around it.
+      const { ref, element, frame } = await resolveOne(locator);
+      const step = scrollSteps(frame, await helper.request({ containers: { ref: ref ?? element.ref } }), { block, inline })
         .find(({ container, delta }) => !turned.has(container.ref) && Math.max(Math.abs(delta.x), Math.abs(delta.y)) >= 1);
       if (!step) break;
       await onto(step, step.delta.y ? 'y' : 'x', fail);
