@@ -77,7 +77,7 @@ _Avoid_: session, cookies, login state
 ### Rendering
 
 **Edit**:
-The editable choices that turn a Source and Timeline into a Final: camera, cursor, click effects and click sounds, the Shortcuts shown and their keycaps, frame styling, how Tabs switch and where popup windows sit, Fast-forwards, Masks, where the Cursor is hidden, Line timing, where Sound is heard and how loud, Subtitles, the Title, and output, together with the shader, drawing-code and image files those choices name, kept in the Take.
+The editable choices that turn a Source and Timeline into a Final: camera, cursor, click effects and click sounds, the Shortcuts shown and their keycaps, frame styling, how Tabs switch and where popup windows sit, Fast-forwards, Masks, where the Cursor is hidden, Line timing, where Sound is heard and how loud, Subtitles, the Title, the End card, the span of the Loop, and output, together with the shader, drawing-code and image files those choices name, kept in the Take.
 _Avoid_: camera edit, render config, project settings
 
 **Fast-forward**:
@@ -100,12 +100,16 @@ _Avoid_: backdrop, wallpaper, gradient
 The words a Take shows above the window throughout its Final, such as the demo's name, styled by the Look.
 _Avoid_: heading, headline, caption
 
+**End card**:
+The card a Final closes on after its Take ends, such as a logo, an address and a call to action, with its words from the Edit and its styling from the Look.
+_Avoid_: outro, end screen, closing slide
+
 **Cursor**:
 The pointer Render draws over the page or Desktop, following the Timeline's pointer path, in the shape the page or macOS showed once it settled, so passing over links and text keeps the shape before, pressed while a button is held. It is gone where the Scenario hid it, while a spotlight shows, and as the Final heads back to the wide shot at its end.
 _Avoid_: mouse, pointer sprite
 
 **Look**:
-A named, reusable set of the Edit choices that do not depend on one Take (frame styling, how Tabs switch, cursor, click effects and click sounds, keycap styling, Subtitle and Title styling, output size and quality, camera behavior), with the files they name, that a new or existing Take can adopt, together with the viewport a new Take is captured at, a page's or the size of an App's Desktop. A Look comes with CueTake or is saved in a Home; one in a project's Home hides one with the same name in the user's, which hides one that comes with CueTake.
+A named, reusable set of the Edit choices that do not depend on one Take (frame styling, how Tabs switch, cursor, click effects and click sounds, keycap styling, Subtitle, Title and End card styling, output size and quality, camera behavior), with the files they name, that a new or existing Take can adopt, together with the viewport a new Take is captured at, a page's or the size of an App's Desktop. A Look comes with CueTake or is saved in a Home; one in a project's Home hides one with the same name in the user's, which hides one that comes with CueTake.
 _Avoid_: style, theme, preset
 
 **Preview**:
@@ -119,6 +123,10 @@ _Avoid_: convert, export, encode
 **Final**:
 The finished video a Take delivers.
 _Avoid_: output, export, result
+
+**Loop**:
+A short, muted video of a Take whose end meets its start, written beside its Final, for pages that autoplay it.
+_Avoid_: GIF, clip, teaser
 
 ### Narration
 
