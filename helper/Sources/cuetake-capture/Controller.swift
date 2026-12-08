@@ -179,33 +179,40 @@ import CoreGraphics
     return ["y": Double(y - desktop.minY), "samples": samples]
   }
 
-  /** The descendants of `within` with one of `roles` and that `identifier`, depth first. */
+  /**
+   * The descendants of `within` with one of `roles` and that `identifier`, depth first; with `values`,
+   * each with its value and its parent's ref, for getByText to match text and keep the innermost.
+   */
   private func find(_ query: [String: Any]) throws -> [[String: Any]] {
     let root = try element(query["within"])
     let roles = (query["roles"] as? [[String: Any]])?.map { ($0["role"] as? String ?? "", $0["subrole"] as? String) }
-    let identifier = query["identifier"] as? String
+    let identifier = query["identifier"] as? String, values = query["values"] as? Bool ?? false
     var found: [[String: Any]] = []
-    AX.walk(root) { element, role, subrole in
+    AX.walk(root) { element, role, subrole, parent in
       if let roles, !roles.contains(where: { $0.0 == role && ($0.1 == nil || $0.1 == subrole) }) { return }
       if let identifier, AX.value(element, kAXIdentifierAttribute) as? String != identifier { return }
-      found.append(summary(element))
+      var summary = self.summary(element)
+      if values { summary["value"] = json(AX.value(element, kAXValueAttribute)); summary["parent"] = ref(parent) }
+      found.append(summary)
     }
     return found
   }
 
+  /** An Accessibility value as JSON takes it: a string or a number, else null. */
+  private func json(_ value: CFTypeRef?) -> Any { (value as? String) ?? (value as? NSNumber) ?? NSNull() }
+
   /** The element's value as JSON takes it, its text and its frame. */
   private func read(_ element: AXUIElement) throws -> [String: Any] {
     let value = AX.value(element, kAXValueAttribute)
-    let json: Any = (value as? String) ?? (value as? NSNumber) ?? NSNull()
     var text = value as? String ?? ""
     if text.isEmpty {
       var parts: [String] = []
-      AX.walk(element) { child, role, _ in
+      AX.walk(element) { child, role, _, _ in
         if ["AXStaticText", "AXTextField", "AXTextArea"].contains(role), let part = AX.value(child, kAXValueAttribute) as? String, !part.isEmpty { parts.append(part) }
       }
       text = parts.joined(separator: "\n")
     }
-    return ["value": json, "text": text, "frame": frame(element)]
+    return ["value": json(value), "text": text, "frame": frame(element)]
   }
 
   // MARK: Input
