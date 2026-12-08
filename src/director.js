@@ -50,9 +50,9 @@ export function followMask({ id, tab, name, t, effect, params }, notes, { watch,
 }
 
 /** Where `d.scroll` puts its target in what scrolls it, as scrollIntoView names them. */
-const ALIGNS = ['start', 'center', 'end', 'nearest'];
+export const ALIGNS = ['start', 'center', 'end', 'nearest'];
 // A scroll lands its target this share of the scrolled view from its edge, so it is not flush against it.
-const SCROLL_MARGIN = 0.1;
+export const SCROLL_MARGIN = 0.1;
 // A container already scrolled once is scrolled again only to correct a target this far off, such as after images loaded above it;
 // a scroll that fails names a move of the layout, or of a scroll position past where the wheel took it, this large as the reason.
 const CORRECTION_PX = 4;
