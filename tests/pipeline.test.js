@@ -2756,14 +2756,18 @@ function fakeHelper(windows, { covered = () => null, focused = { role: 'AXTextAr
   const inside = ({ x, y }, f) => x >= f.x && x < f.x + f.width && y >= f.y && y < f.y + f.height;
   // The innermost container under a point that scrolls along `axis`, as a wheel there reaches it.
   const containerAt = (point, axis) => windows.flatMap(descendants).filter(e => e.content && range(e, axis) > 0 && inside(point, frameOf(e))).at(-1) ?? null;
-  const summary = e => ({ ref: ref(e), role: e.role, subrole: e.subrole ?? null, title: e.title ?? '', description: e.description ?? '', label: e.label ?? '', identifier: e.identifier ?? '', frame: frameOf(e) });
+  // As the helper does, a static text's title is its value, its text.
+  const summary = e => ({ ref: ref(e), role: e.role, subrole: e.subrole ?? null, title: e.title || (e.role === 'AXStaticText' && e.value) || '', description: e.description ?? '', label: e.label ?? '', identifier: e.identifier ?? '', frame: frameOf(e) });
   return {
     posted, windows, ready: { sound },
     async request(message) {
       const [[kind, body]] = Object.entries(message);
       if (kind === 'windows') return windows.map(w => ({ ...summary(w), app: w.app ?? 0, focused: !!w.focused, main: !!(w.main ?? w.focused) }));
       if (kind === 'titleBar') return titleBar(refs[body.ref]);
-      if (kind === 'find') return descendants(refs[body.within]).filter(e => (!body.roles || body.roles.some(r => r.role === e.role && (!r.subrole || r.subrole === e.subrole))) && (!body.identifier || e.identifier === body.identifier)).map(summary);
+      if (kind === 'find') {
+        return descendants(refs[body.within]).filter(e => (!body.roles || body.roles.some(r => r.role === e.role && (!r.subrole || r.subrole === e.subrole))) && (!body.identifier || e.identifier === body.identifier))
+          .map(e => body.values ? { ...summary(e), value: e.value ?? null, parent: ref(parents.get(e)) } : summary(e));
+      }
       if (kind === 'read') { const e = refs[body.ref]; return { value: e.value ?? null, text: e.text ?? '', frame: frameOf(e) }; }
       if (kind === 'containers') return ancestors(refs[body.ref]).filter(a => a.content).map(c => ({ ref: ref(c), role: c.role, frame: frameOf(c), vertical: bar(c, 'y'), horizontal: bar(c, 'x') }));
       if (kind === 'hit') return body.points.map(point => covered(point) === true ? { ref: null, nothing: true } : covered(point) ? { ref: null, covered: covered(point) } : { ref: containerAt(point, body.axis) && ref(containerAt(point, body.axis)) });
@@ -2824,10 +2828,71 @@ test('an App is located by Accessibility role and name in the window in front, a
   await expect(d.page.getByRole('link').waitFor({ timeout: 50 })).rejects.toThrow("d.page.getByRole('link') did not become visible within 50 ms");
   await d.page.getByRole('link').waitFor({ state: 'hidden', timeout: 50 });
   // Only Accessibility locators work; Playwright's other methods throw, naming those that do.
-  expect(() => d.page.locator('#body')).toThrow('d.page.locator does not work in a Take of an App: use getByRole, getByTestId');
+  expect(() => d.page.locator('#body')).toThrow('d.page.locator does not work in a Take of an App: use getByRole, getByText, getByTestId');
   expect(() => d.page.setFrame({ x: 0, y: 0, width: 10, height: 10 })).toThrow('d.page.setFrame does not work in a Take of an App');
-  expect(() => d.page.getByRole('textbox').fill('x')).toThrow('fill does not work on a locator of an App: use getByRole, getByTestId, value, text, isVisible and waitFor, and act with d.click, d.type');
+  expect(() => d.page.getByRole('textbox').fill('x')).toThrow('fill does not work on a locator of an App: use getByRole, getByText, getByTestId, value, text, isVisible and waitFor, and act with d.click, d.type');
   expect(() => d.page.getByRole('blink')).toThrow("getByRole does not know the role 'blink'");
+});
+
+// System Settings: a sidebar whose rows hold a cell holding the static text the viewer reads, and a pane.
+const settings = (bluetooth = {}) => {
+  const at = (x, y, width, height) => ({ x, y, width, height });
+  const row = (text, y, more = {}) => ({ role: 'AXRow', frame: at(10, y, 200, 28), ...more.row, children: [
+    { role: 'AXCell', frame: at(10, y, 200, 28), ...more.cell, children: [{ role: 'AXStaticText', value: text, frame: at(40, y + 4, 120, 20) }] },
+  ] });
+  return [{ role: 'AXWindow', subrole: 'AXStandardWindow', title: 'System Settings', focused: true, frame: at(0, 0, 1200, 760), children: [
+    { role: 'AXOutline', description: 'Sidebar', frame: at(10, 60, 200, 690), children: [row('Wi-Fi', 60), row('Bluetooth', 88, bluetooth), row('Network', 116)] },
+    { role: 'AXGroup', frame: at(220, 60, 970, 690), children: [
+      { role: 'AXStaticText', value: 'Bluetooth\n  accessories   nearby', frame: at(240, 80, 400, 40) },
+      { role: 'AXTextField', value: 'Mystic Mac', frame: at(240, 140, 300, 24) },
+      { role: 'AXTextArea', value: 'Pair your keyboard, mouse or trackpad over Bluetooth to use it with this Mac', frame: at(240, 180, 600, 80) },
+    ] },
+  ] }];
+};
+
+test('an App\'s getByText finds the element whose name or value holds the text, for d.click and d.hover', async () => {
+  const helper = fakeHelper(settings()), d = appDirector(helper);
+  await d.click(d.page.getByText('Wi-Fi'));
+  const near = ({ x, y }, center, size) => Math.abs(x - center.x) <= size.width / 8 && Math.abs(y - center.y) <= size.height / 4;
+  // The press lands a little off the middle of the static text the row shows, not of the row.
+  expect(near(helper.posted.find(p => p.down).down, { x: 100, y: 74 }, { width: 120, height: 20 })).toBe(true);
+  // A value holds the text as well as a name, such as a text field's.
+  await d.hover(d.page.getByText('mystic'));
+  expect(near(helper.posted.at(-1).move, { x: 390, y: 152 }, { width: 300, height: 24 })).toBe(true);
+  expect(await d.page.getByText('mystic').value()).toBe('Mystic Mac');
+  // It chains, inside another locator, and names itself as written.
+  expect(await d.page.getByRole('tree').getByText('Network').isVisible()).toBe(true);
+  expect(String(d.page.getByRole('tree').getByText('Network', { exact: true }))).toBe("d.page.getByRole('tree').getByText('Network', { exact: true })");
+});
+
+test('an App\'s getByText matches as getByRole\'s name does, a part in any case, the whole with exact, or a RegExp, with spaces normalised', async () => {
+  const d = appDirector(fakeHelper(settings()));
+  // Runs of spaces and line breaks match one space, in the text and in what the Scenario looks for.
+  expect(await d.page.getByText('bluetooth accessories  nearby').value()).toBe('Bluetooth\n  accessories   nearby');
+  expect(await d.page.getByText('Bluetooth accessories nearby', { exact: true }).value()).toBe('Bluetooth\n  accessories   nearby');
+  expect(await d.page.getByText('Bluetooth', { exact: true }).value()).toBe('Bluetooth');
+  expect(await d.page.getByText('bluetooth', { exact: true }).isVisible()).toBe(false);
+  expect(await d.page.getByText(/^Net/).value()).toBe('Network');
+  expect(String(d.page.getByText(/^Net/))).toBe('d.page.getByText(/^Net/)');
+  // getByRole's name normalises spaces the same way.
+  expect(await d.page.getByRole('text', { name: 'Bluetooth accessories' }).isVisible()).toBe(true);
+});
+
+test('an App\'s getByText counts only the innermost element holding the text, so a row, its cell and its static text are one match', async () => {
+  const helper = fakeHelper(settings({ row: { title: 'Bluetooth' }, cell: { description: 'Bluetooth' } })), d = appDirector(helper);
+  const sidebar = d.page.getByRole('tree');
+  expect(await sidebar.getByText('Bluetooth').isVisible()).toBe(true);
+  await d.click(sidebar.getByText('Bluetooth'));
+  expect(helper.posted.find(p => p.up).up.x).toBeLessThan(160);
+  // An element holding the text with nothing inside it that does counts itself.
+  expect(await d.page.getByText('sidebar').isVisible()).toBe(true);
+});
+
+test('an App\'s getByText that matches several elements fails with the text around each match and the element it is in', async () => {
+  const d = appDirector(fakeHelper(settings()));
+  await expect(d.click(d.page.getByText('Bluetooth'))).rejects.toThrow("d.page.getByText('Bluetooth') matches 3 elements: 'Bluetooth' in AXStaticText at 40, 92, 120×20; "
+    + "'Bluetooth accessories nearby' in AXStaticText at 240, 80, 400×40; '…mouse or trackpad over Bluetooth to use it with this…' in AXTextArea at 240, 180, 600×80. "
+    + 'Look for a longer part of the text around one, or inside a locator that holds only one');
 });
 
 test('the App Director glides the real pointer at the capture rate, presses where it landed and notes it all in Desktop points', async () => {
@@ -3029,7 +3094,7 @@ test('d.scroll in an App turns the wheel at the page\'s pace, quickly at first a
   expect(quick.wheels.reduce((sum, w) => sum + w.dy, 0)).toBe(612);
 });
 
-test('an App\'s Accessibility tree lists each element with the locator that names it and its frame from its window\'s corner', () => {
+test('an App\'s Accessibility tree lists each element with the locator that names it and its frame from its window\'s corner, a static text by its text', () => {
   const at = (x, y, width, height) => ({ x, y, width, height });
   const tree = { app: 'LocalSend', bundle: 'org.localsend.localsend_app', truncated: false, windows: [
     { role: 'AXWindow', subrole: 'AXStandardWindow', title: 'LocalSend', frame: at(405, 239, 900, 600), children: [
@@ -3043,7 +3108,7 @@ test('an App\'s Accessibility tree lists each element with the locator that name
   expect(treeLines(tree)).toEqual([
     "LocalSend (org.localsend.localsend_app): frames in points from each window's top-left corner, which are Desktop points for the window that fills the Desktop",
     "window 'LocalSend' 900×600: d.app('LocalSend').window('LocalSend')",
-    "  text 'Send\\nTab 2 of 3' 0, 178, 256×44: getByRole('text', { name: 'Send' })",
+    "  text 'Send\\nTab 2 of 3' 0, 178, 256×44: getByText('Send')",
     "  button 'Receive via link' 492, 515, 172×40: getByRole('button', { name: 'Receive via link' })",
     "  textbox 'Alias' = 'Mystic' 308, 62, 300×24: getByTestId('alias')",
     '  group 0, 32, 900×568',

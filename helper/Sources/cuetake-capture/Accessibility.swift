@@ -101,9 +101,9 @@ enum AX {
 
   /**
    * Visits the descendants of `root`, depth first, each with its role and subrole, read with its children
-   * in one call. Stops after `limit` elements, so a runaway tree cannot hold the Take.
+   * in one call, and its parent. Stops after `limit` elements, so a runaway tree cannot hold the Take.
    */
-  static func walk(_ root: AXUIElement, limit: Int = 20_000, depth maxDepth: Int = 64, _ visit: (AXUIElement, String, String?) -> Void) {
+  static func walk(_ root: AXUIElement, limit: Int = 20_000, depth maxDepth: Int = 64, _ visit: (AXUIElement, String, String?, AXUIElement) -> Void) {
     var count = 0
     func children(_ element: AXUIElement) -> [AXUIElement] { value(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] }
     func descend(_ element: AXUIElement, _ depth: Int) {
@@ -115,7 +115,7 @@ enum AX {
         let names = [kAXRoleAttribute, kAXSubroleAttribute] as CFArray
         AXUIElementCopyMultipleAttributeValues(child, names, [], &values)
         let read = values as? [Any] ?? []
-        visit(child, read.first as? String ?? "", read.count > 1 ? read[1] as? String : nil)
+        visit(child, read.first as? String ?? "", read.count > 1 ? read[1] as? String : nil, element)
         descend(child, depth + 1)
       }
     }

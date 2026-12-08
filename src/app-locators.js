@@ -6,9 +6,11 @@
  *                                             focused (the window in front), main (its App's front window), frame, ... },
  *                                             `app` indexing the Take's Apps
  *   { setFrame: { ref, x, y, width, height } } moves and sizes a window, for `prepare` to arrange the Desktop
- *   { find: { within, roles, identifier } }   the elements under `within` with one of `roles` ({ role, subrole }, or
- *                                             null for any) and that `identifier` (or any): { ref, role, subrole, title,
- *                                             description, label, identifier, frame }
+ *   { find: { within, roles, identifier, values } }
+ *                                             the elements under `within`, depth first, with one of `roles` ({ role,
+ *                                             subrole }, or null for any) and that `identifier` (or any): { ref, role,
+ *                                             subrole, title, description, label, identifier, frame }; with `values`,
+ *                                             each also has its `value` (a string, a number or null) and its `parent`'s ref
  *   { read: { ref } }                         the element's { value, text, frame }
  * Frames are Desktop points.
  */
@@ -24,7 +26,7 @@ const ROLES = {
   dialog: [['AXWindow', 'AXDialog'], ['AXSheet']], scrollbar: [['AXScrollBar']], progressbar: [['AXProgressIndicator']],
   text: [['AXStaticText']], window: [['AXWindow']],
 };
-const WORKS = 'getByRole, getByTestId, value, text, isVisible and waitFor';
+const WORKS = 'getByRole, getByText, getByTestId, value, text, isVisible and waitFor';
 const WINDOW = Symbol('window');
 const POLL_MS = 100, READ_TIMEOUT_MS = 10_000, WAIT_TIMEOUT_MS = 30_000;
 const RESOLVE = Symbol('resolve'), MATCHES = Symbol('matches');
@@ -37,14 +39,55 @@ function axRoles(role) {
   return roles.map(([role, subrole]) => subrole ? { role, subrole } : { role });
 }
 
-/** Whether `text` matches `name`: a RegExp, the whole string with `exact`, else a part of it in any case. */
-function matches(text, name, exact) {
-  if (name instanceof RegExp) return name.test(text);
-  return exact ? text === name : text.toLowerCase().includes(String(name).toLowerCase());
+/** Text with each run of spaces and line breaks as one space, and none at either end. */
+const normal = text => String(text).replace(/\s+/g, ' ').trim();
+
+/**
+ * Where `name` matches in `text`, both with spaces normalised: a RegExp's match, the whole text with
+ * `exact`, else the first part of it that equals `name` in any case. `{ text, index, length }` in the
+ * normalised text, or null.
+ */
+function matchIn(text, name, exact) {
+  text = normal(text);
+  if (name instanceof RegExp) {
+    const found = new RegExp(name.source, name.flags.replace(/[gy]/g, '')).exec(text);
+    return found && { text, index: found.index, length: found[0].length };
+  }
+  name = normal(name);
+  const index = exact ? (text === name ? 0 : -1) : text.toLowerCase().indexOf(name.toLowerCase());
+  return index < 0 ? null : { text, index, length: name.length };
 }
+const matches = (text, name, exact) => matchIn(text, name, exact) !== null;
 
 /** An element's accessible name: its title, else description, else label, else a static text's value. */
 const nameOf = e => e.title || e.description || e.label || (e.role === 'AXStaticText' && typeof e.value === 'string' ? e.value : '');
+
+/** Where `text` matches in an element's name, else in its value when that is text: matchIn's answer, or null. */
+const textIn = (element, text, exact) => matchIn(nameOf(element), text, exact) ?? (typeof element.value === 'string' ? matchIn(element.value, text, exact) : null);
+
+/**
+ * The elements of `found` (find's answer with values) where `text` matches, each with its `match`, but
+ * only the innermost: an element holding another that matches does not count, as a row holding a cell
+ * holding the static text that shows it.
+ */
+function innermost(found, text, exact) {
+  const parents = new Map(found.map(e => [e.ref, e.parent])), outer = new Set(), hits = [];
+  for (const element of found) {
+    const match = textIn(element, text, exact);
+    if (!match) continue;
+    hits.push({ ...element, match });
+    for (let up = element.parent; parents.has(up) && !outer.has(up); up = parents.get(up)) outer.add(up);
+  }
+  return hits.filter(e => !outer.has(e.ref));
+}
+
+/** The text around a match, about 20 characters either side, in whole words unless a word runs on. */
+const around = ({ text, index, length }) => {
+  let from = Math.max(0, index - 20), to = Math.min(text.length, index + length + 20);
+  for (let n = 0; n < 20 && from > 0 && text[from - 1] !== ' '; n++) from--;
+  for (let n = 0; n < 20 && to < text.length && text[to] !== ' '; n++) to++;
+  return `${from > 0 ? '…' : ''}${text.slice(from, to).trim()}${to < text.length ? '…' : ''}`;
+};
 
 const quote = value => value instanceof RegExp ? String(value) : `'${String(value).replaceAll('\\', '\\\\').replaceAll('\n', '\\n').replaceAll("'", "\\'")}'`;
 const shown = element => `${element.role} ${quote(nameOf(element) || element.identifier)}`;
@@ -59,6 +102,7 @@ function describe(steps) {
     if (step.window === 'first') return 'page';
     if (step.window) return `d.app(${step.window.label === undefined ? '' : quote(step.window.label)})${step.window.name === undefined ? '' : `.window(${quote(step.window.name)})`}`;
     if (step.testId !== undefined) return `.getByTestId(${quote(step.testId)})`;
+    if (step.text !== undefined) return `.getByText(${quote(step.text)}${step.exact ? ', { exact: true }' : ''})`;
     const options = step.name === undefined ? '' : `, { name: ${quote(step.name)}${step.exact ? ', exact: true' : ''} }`;
     return `.getByRole(${quote(step.role)}${options})`;
   }).join('');
@@ -87,6 +131,10 @@ export function appLocators(helper, apps = [], { arrange = false } = {}) {
     for (const step of rest) {
       const next = new Map();
       for (const scope of found) {
+        if (step.text !== undefined) {
+          for (const element of innermost(await helper.request({ find: { within: scope.ref, roles: null, identifier: null, values: true } }), step.text, step.exact)) next.set(element.ref, element);
+          continue;
+        }
         const query = step.testId !== undefined ? { within: scope.ref, roles: null, identifier: step.testId } : { within: scope.ref, roles: axRoles(step.role), identifier: null };
         for (const element of await helper.request({ find: query })) {
           if (step.name === undefined || matches(nameOf(element), step.name, step.exact)) next.set(element.ref, element);
@@ -101,8 +149,10 @@ export function appLocators(helper, apps = [], { arrange = false } = {}) {
   async function single(steps) {
     const found = await resolve(steps);
     if (found.length > 1) {
-      const listed = found.slice(0, 5).map(e => `${shown(e)} at ${where(e.frame)}`).join('; ') + (found.length > 5 ? `; and ${found.length - 5} more` : '');
-      throw new Error(`${describe(steps)} matches ${found.length} elements: ${listed}. Narrow it by name, or inside a locator that holds only one`);
+      // A text match shows the text around it, for a longer part to look for.
+      const listed = found.slice(0, 5).map(e => `${e.match ? `${quote(around(e.match))} in ${e.role}` : shown(e)} at ${where(e.frame)}`).join('; ') + (found.length > 5 ? `; and ${found.length - 5} more` : '');
+      const narrow = steps.at(-1).text !== undefined ? 'Look for a longer part of the text around one' : 'Narrow it by name';
+      throw new Error(`${describe(steps)} matches ${found.length} elements: ${listed}. ${narrow}, or inside a locator that holds only one`);
     }
     return found[0] ?? null;
   }
@@ -120,6 +170,7 @@ export function appLocators(helper, apps = [], { arrange = false } = {}) {
   function locator(steps) {
     const methods = {
       getByRole: (role, { name, exact = false } = {}) => (axRoles(role), locator([...steps, { role, name, exact }])),
+      getByText: (text, { exact = false } = {}) => locator([...steps, { text, exact }]),
       getByTestId: testId => locator([...steps, { testId }]),
       async value() { return (await helper.request({ read: { ref: (await visibleOne(steps)).ref } })).value; },
       async text() { return (await helper.request({ read: { ref: (await visibleOne(steps)).ref } })).text; },
@@ -148,7 +199,7 @@ export function appLocators(helper, apps = [], { arrange = false } = {}) {
 
   function page(which, more = {}) {
     const steps = [{ window: which }], window = locator(steps), prefix = describe(steps);
-    const methods = { getByRole: window.getByRole, getByTestId: window.getByTestId, toString: () => prefix, ...more, [WINDOW]: () => visibleOne(steps) };
+    const methods = { getByRole: window.getByRole, getByText: window.getByText, getByTestId: window.getByTestId, toString: () => prefix, ...more, [WINDOW]: () => visibleOne(steps) };
     if (arrange) methods.setFrame = async box => {
       const { x, y, width, height } = box ?? {};
       if (![x, y, width, height].every(Number.isFinite) || width <= 0 || height <= 0) throw new Error('setFrame needs a box { x, y, width, height } in Desktop points, with a size');
@@ -157,7 +208,7 @@ export function appLocators(helper, apps = [], { arrange = false } = {}) {
     return new Proxy(methods, {
       get(target, prop) {
         if (typeof prop === 'symbol' || prop in target || prop === 'then') return target[prop];
-        throw new Error(`${prefix}.${prop} does not work in a Take of an App: use getByRole, getByTestId, or d.app(name).window(title) for another window${arrange ? '' : '; arrange windows with setFrame in prepare'}`);
+        throw new Error(`${prefix}.${prop} does not work in a Take of an App: use getByRole, getByText, getByTestId, or d.app(name).window(title) for another window${arrange ? '' : '; arrange windows with setFrame in prepare'}`);
       },
     });
   }
@@ -192,7 +243,8 @@ const relative = ({ x, y, width, height }, origin) => `${Math.round(x - origin.x
 /**
  * The lines `cuetake tree` prints for the tree the helper lists (`cuetake-capture tree`): each element,
  * indented under its parent, with its role, name, value and frame from its window's top-left corner, and
- * the locator that finds it, by test id where it has one of its own, else by role and the first line of its name.
+ * the locator that finds it, by test id where it has one of its own, else a static text by the first line of
+ * its text and any other element by role and the first line of its name.
  */
 export function treeLines({ app, bundle, windows, truncated }) {
   const lines = [`${app} (${bundle}): frames in points from each window's top-left corner, which are Desktop points for the window that fills the Desktop`];
@@ -203,6 +255,7 @@ export function treeLines({ app, bundle, windows, truncated }) {
       const role = ariaRole(element.role, element.subrole), name = nameOf(element), own = element.identifier && !element.identifier.startsWith('_NS:');
       const value = typeof element.value === 'string' && element.value && element.value !== name ? ` = ${quote(element.value)}` : typeof element.value === 'number' ? ` = ${element.value}` : '';
       const locator = own ? `getByTestId(${quote(element.identifier)})`
+        : name && element.role === 'AXStaticText' ? `getByText(${quote(name.split('\n')[0])})`
         : name ? `getByRole('${role}', { name: ${quote(name.split('\n')[0])} })` : '';
       lines.push(`${'  '.repeat(depth)}${role}${name ? ` ${quote(name)}` : ''}${value} ${relative(element.frame, window.frame)}${locator ? `: ${locator}` : ''}`);
       for (const child of element.children ?? []) visit(child, depth + 1);
