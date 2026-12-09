@@ -8,7 +8,7 @@ import { BUILTINS, BUILTIN_DIR } from './styles.js';
 import { doctor, installBrowser } from './environment.js';
 import { uninstall } from './uninstall.js';
 import { login } from './auth.js';
-import { extractFrame } from './render.js';
+import { extractFrame, closeRenderBrowser } from './render.js';
 import { appTree } from './app-capture.js';
 import { treeLines } from './app-locators.js';
 import { writeFile } from 'node:fs/promises';
@@ -99,3 +99,4 @@ try {
   else if (command === 'styles') print(Object.entries(BUILTINS).map(([name, { file, params }]) => ({ name, kind: file.endsWith('.glsl') ? 'shader' : 'draw', path: join(BUILTIN_DIR, file), params })));
   else throw new Error(`Unknown or incomplete command.\n${help}`);
 } catch (error) { console.error(`CueTake: ${error.message}`); process.exitCode = 1; }
+finally { await closeRenderBrowser(); }

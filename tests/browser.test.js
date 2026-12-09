@@ -1,4 +1,4 @@
-import { test, expect } from 'bun:test';
+import { test, expect, afterAll } from 'bun:test';
 import { chromium } from 'playwright';
 import fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -11,7 +11,7 @@ import { maskWarnings } from '../src/masks.js';
 import { createDirector } from '../src/director.js';
 import { followTabs } from '../src/follow-tabs.js';
 import { timelineOf, recordScenario, renderTake, verifyTake } from '../src/pipeline.js';
-import { renderFinal, inspectFinal, extractFrame, composePreview } from '../src/render.js';
+import { renderFinal, inspectFinal, extractFrame, composePreview, closeRenderBrowser } from '../src/render.js';
 import { merge, withDefaults } from '../src/edit.js';
 import { timeMap } from '../src/time-map.js';
 import { easeOutSeconds } from '../src/camera.js';
@@ -23,6 +23,19 @@ import { openRecorder, startTabCapture, stopTabCapture, captureArgs } from '../s
 import { Input, BufferSource, ALL_FORMATS } from 'mediabunny';
 import { SOUND_LAG } from '../src/sound.js';
 
+// On macOS every browser launch shows a Dock icon for a moment, so the tests that need no flags of their own share one.
+const shared = await chromium.launch({ headless: true, channel: 'chromium' });
+afterAll(async () => { await shared.close(); await closeRenderBrowser(); });
+/** The shared browser as one test uses it: close() closes only the contexts this test opened. */
+function testBrowser() {
+  const contexts = [];
+  return {
+    async newContext(options) { const context = await shared.newContext(options); contexts.push(context); return context; },
+    async newPage(options) { return (await this.newContext(options)).newPage(); },
+    close: () => Promise.all(contexts.map(context => context.close())),
+  };
+}
+
 /** Preview tiles as composePreview takes them: Edits with their files served from `dir`. */
 const previewOf = (dir, tiles) => { const files = {}; return { files, tiles: tiles.map(([name, edit]) => ({ name, edit: forRender(edit, dir, files).edit })) }; };
 /** An Edit for a 320×240 viewport, with the page filling the output unless `over` adds a frame. */
@@ -33,7 +46,7 @@ test('local auth state restores cookie and localStorage without adding it to tak
   const directory = await fs.mkdtemp(join(tmpdir(), 'cuetake-auth-'));
   const old = process.env.CUETAKE_AUTH_DIR;
   process.env.CUETAKE_AUTH_DIR = directory;
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const context = await browser.newContext();
     const page = await context.newPage();
@@ -55,7 +68,7 @@ test('local auth state restores cookie and localStorage without adding it to tak
 }, 30_000);
 
 test('probe records the pointer path, clicks with their target box and release, drags and typing bursts', async () => {
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
     await page.setContent('<button style="position:fixed;left:100px;top:100px;width:80px;height:40px">Go</button><input style="position:fixed;left:300px;top:100px;width:200px;height:30px">');
@@ -84,7 +97,7 @@ test('probe records the pointer path, clicks with their target box and release, 
 }, 30_000);
 
 test('probe records right clicks, and Shortcuts but not typing', async () => {
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
     await page.setContent('<div id="board" tabindex="0" style="position:fixed;left:20px;top:20px;width:200px;height:200px"></div><input style="position:fixed;left:300px;top:100px;width:200px;height:30px">');
@@ -111,7 +124,7 @@ test('probe records right clicks, and Shortcuts but not typing', async () => {
 }, 30_000);
 
 test('probe records the cursor shape the page asks for, as the browser resolves it', async () => {
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
     await page.setContent(`<style>body { margin: 0; font: 16px sans-serif } div { position: fixed }</style>
@@ -165,7 +178,7 @@ test('probe follows input inside cross-origin, nested, late and removed iframes,
     '/outer': '<body style="margin:0;height:1000px"><div style="height:40px"></div><iframe id="inner" src="http://checkout.localhost:PORT/checkout" style="border:0;width:300px;height:150px;margin-left:30px"></iframe></body>',
     '/checkout': checkout,
   });
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
     await page.goto(`http://127.0.0.1:${server.port}/`);
@@ -238,7 +251,7 @@ test('probe starts beside a lazy iframe that has not loaded, and follows input i
     '/': '<body style="margin:0"><div style="height:20000px"></div><iframe id="lazy" loading="lazy" src="http://localhost:PORT/form" style="border:0;width:300px;height:100px"></iframe><div style="height:600px"></div></body>',
     '/form': '<body style="margin:0"><button id="go" style="margin:20px;width:100px;height:30px">Go</button></body>',
   });
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
     await page.goto(`http://127.0.0.1:${server.port}/`);
@@ -268,7 +281,7 @@ test('probe scales input inside a scaled iframe, and notes one that is rotated',
       <iframe id="tilted" src="http://localhost:PORT/form" style="position:fixed;left:350px;top:250px;border:0;width:200px;height:150px;rotate:4deg"></iframe></body>`,
     '/form': form,
   });
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
     await page.goto(`http://127.0.0.1:${server.port}/`);
@@ -312,7 +325,7 @@ test('the Director lands inside bordered, nested and scaled cross-origin iframes
     '/outer': '<body style="margin:0"><iframe id="inner" src="http://checkout.localhost:PORT/form" style="border:2px solid;padding:5px;width:220px;height:120px;margin:10px"></iframe></body>',
     '/form': form,
   });
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
     await page.goto(`http://127.0.0.1:${server.port}/`);
@@ -425,7 +438,7 @@ test('Capture keeps one Source and one Timeline through a full navigation and a 
   const page = color => `<title>${color}</title><body style="margin:0;background:${color}"><a href="/next" style="display:block;width:320px;height:240px">Next</a></body>`;
   const server = await sites({ '/': page('rgb(220,30,30)'), '/next': page('rgb(30,180,60)') });
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-navigate-'));
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const { sessionId } = await startRecording(`http://127.0.0.1:${server.port}/`, { width: 640, height: 400, resolutionScale: 1, fps: 30, outputDir: dir, deferCapture: true });
     const recorded = getRecordingPage(sessionId);
@@ -562,7 +575,7 @@ test('the Tab\'s Source sits on the Timeline where its first frame was captured,
   // The page turns white, then black, noting each moment on the clock the Timeline counts from.
   const server = await sites({ '/': '<body style="margin:0;background:#000"><script>window.flips = []; window.flip = color => requestAnimationFrame(now => { document.body.style.background = color; flips.push(performance.timeOrigin + now); });</script></body>' });
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-start-'));
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     // The recorder's start event comes only once the first frame is encoded, longer after it at the larger scale.
     const { sessionId } = await startRecording(`http://127.0.0.1:${server.port}/`, { width: 640, height: 400, resolutionScale: 2, fps: 60, outputDir: dir, deferCapture: true });
@@ -596,7 +609,7 @@ const tonePage = (color = 'rgb(30,30,30)') => `<body style="margin:0;background:
 test('Capture records the Tab\'s Sound unprocessed into its Source, on the Source\'s clock, asking Chromium not to play it aloud', async () => {
   const server = await sites({ '/': tonePage() });
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-sound-'));
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const { sessionId } = await startRecording(`http://127.0.0.1:${server.port}/`, { width: 640, height: 400, resolutionScale: 1, fps: 30, outputDir: dir, deferCapture: true });
     const recorded = getRecordingPage(sessionId);
@@ -722,7 +735,7 @@ test('Capture records each Tab the demo opens; the Director acts only in the one
 
 test('Render maps CSS camera targets onto the 2× Source and holds the last frame to the Take duration', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-render-'));
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const sourcePath = join(dir, 'source.webm'), outputPath = join(dir, 'final.mp4');
     await fs.writeFile(sourcePath, await syntheticSource(browser, 0.6));
@@ -738,7 +751,7 @@ test('Render maps CSS camera targets onto the 2× Source and holds the last fram
 
 test('Render with camera.inWindow zooms inside the window\'s box and leaves the Background around it', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-in-window-'));
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const sourcePath = join(dir, 'source.webm'), outputPath = join(dir, 'final.mp4');
     await fs.writeFile(sourcePath, await syntheticSource(browser, 0.6));
@@ -767,7 +780,7 @@ test('Render with camera.inWindow zooms inside the window\'s box and leaves the 
 
 test('Render plays a fast-forward faster, with the Cursor in step with the page, and the rest as recorded', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-fast-'));
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const sourcePath = join(dir, 'source.webm'), outputPath = join(dir, 'final.mp4');
     await fs.writeFile(sourcePath, await syntheticSource(browser, 3.1, 1.5));
@@ -796,7 +809,7 @@ test('Render plays a fast-forward faster, with the Cursor in step with the page,
 }, 60_000);
 
 test('the Director marks a fast-forwarded wait, and refuses Lines and fast-forwards inside one', async () => {
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const page = await browser.newPage();
     const said = [], forwarded = [];
@@ -816,7 +829,7 @@ test('the Director marks a fast-forwarded wait, and refuses Lines and fast-forwa
 }, 30_000);
 
 test('the Director marks where the page is heard, one span at a time, open to the end when never muted', async () => {
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const page = await browser.newPage();
     const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [] };
@@ -836,7 +849,7 @@ test('the Director marks where the page is heard, one span at a time, open to th
 }, 30_000);
 
 test('the Director refuses a Line while the page is heard, and Sound heard in a fast-forward', async () => {
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const page = await browser.newPage();
     const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [] };
@@ -857,7 +870,7 @@ test('the Director refuses a Line while the page is heard, and Sound heard in a 
 const noteWheels = () => { window.wheels = []; addEventListener('wheel', e => wheels.push([performance.now(), e.deltaX, e.deltaY, e.target.closest('[id]')?.id ?? '']), { capture: true, passive: true }); };
 
 test('the Director scrolls like a person, a little each frame, fast first and settling long, and lands the element where asked', async () => {
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
     await page.setContent(`<body style="margin:0"><div style="height:5000px;position:relative">
@@ -903,7 +916,7 @@ function recordMoves(page) {
 const restsRight = ({ x, y }) => x >= 640 * 0.6 && x <= 640 * 0.85 && y >= 480 * 0.35 && y <= 480 * 0.65;
 
 test('the Director rests the cursor on the right of the page from the start, and a page scroll leaves it there', async () => {
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
     await page.setContent(`<body style="margin:0"><div style="height:5000px;position:relative">
@@ -937,7 +950,7 @@ test('the Director rests the cursor on the right of the page from the start, and
 }, 30_000);
 
 test('the Director starts the first click from where the cursor rests, never sweeping in from the corner over the menu bar', async () => {
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
     await page.setContent(`<nav id="menu" style="position:fixed;left:0;top:0;width:640px;height:60px"></nav>
@@ -953,7 +966,7 @@ test('the Director starts the first click from where the cursor rests, never swe
 }, 30_000);
 
 test('the Director leaves a Cursor hidden from the start off the page until an action shows it', async () => {
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
     await page.setContent(`<body style="margin:0"><div style="height:5000px;position:relative">
@@ -974,7 +987,7 @@ test('the Director leaves a Cursor hidden from the start off the page until an a
 }, 30_000);
 
 test('the Director scrolls the page to a container, moves onto it and scrolls it, both ways at once where it scrolls both', async () => {
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
     const items = Array.from({ length: 50 }, (_, i) => `<div id="item${i}" style="height:40px">Item ${i}</div>`).join('');
@@ -1017,7 +1030,7 @@ test('the Director scrolls the page to a container, moves onto it and scrolls it
 }, 30_000);
 
 test('the Director types over what a field holds, never emptying it, and its Select All shows no keycaps', async () => {
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
     await page.setContent(`<input id="q" value="seatbelt" style="position:fixed;left:100px;top:100px;width:200px;height:30px">
@@ -1048,7 +1061,7 @@ test('the Director types over what a field holds, never emptying it, and its Sel
 }, 30_000);
 
 test('the Director fails a scroll that moves nothing, and one that cannot bring its element into view', async () => {
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
     await page.setContent(`<body style="margin:0"><div style="height:3000px"><h2 id="far" style="margin-top:2000px">Far</h2></div>
@@ -1072,7 +1085,7 @@ test('the Director fails a scroll that moves nothing, and one that cannot bring 
 }, 30_000);
 
 test('the Director says why a scroll could not bring its element into view: the layout moved it, the page moved its own scroll position, or neither', async () => {
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   const director = page => createDirector(followTabs(page), { startedAt: Date.now(), fps: 60, speed: 4 }, { focus: [], wide: [], said: [], forwarded: [], pointer: [] });
   try {
     // A list above the element grows while the page scrolls, as a filter still settling does.
@@ -1105,7 +1118,7 @@ test('the Director says why a scroll could not bring its element into view: the 
 }, 30_000);
 
 test('the Director refuses a focus on a locator at the call, saying how to pass its box', async () => {
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
     await page.setContent('<button>Save</button><p id="gone" hidden>Gone</p>');
@@ -1121,7 +1134,7 @@ test('the Director refuses a focus on a locator at the call, saying how to pass 
 }, 30_000);
 
 test('the Director refuses mask options Render could not draw at the call, as a locator given for a padding', async () => {
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
     await page.setContent('<button>Save</button><p id="email">ada@example.com</p>');
@@ -1165,7 +1178,7 @@ console.log(atScenario(error, ${JSON.stringify(join(dir, 'scenario.mjs'))}).mess
 }, 30_000);
 
 test('the Director masks every element a locator matches, following it as the page scrolls, inside iframes and when it is replaced', async () => {
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
     await page.setContent(`<div style="height:2000px"><input data-testid="email" style="position:absolute;left:100px;top:300px;width:200px;height:30px;margin:0;border:0;padding:0">
@@ -1204,7 +1217,7 @@ test('the Director masks every element a locator matches, following it as the pa
 }, 30_000);
 
 test('the Director masks a passage inside each element a locator matches: one box per line it covers, across inline elements, every match, followed and found again, none until it shows', async () => {
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
     // A monospace font 20 characters wide: "Up to 144 FPS on" fills the first line, so the passage wraps after "on".
@@ -1290,7 +1303,7 @@ test('the Director masks a passage inside each element a locator matches: one bo
 }, 30_000);
 
 test('the Director masks a passage from the moment it shows, whether a details opens or a class shows it', async () => {
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
     await page.setContent(`<style>body { margin: 0; font: 16px/20px monospace } p { margin: 0 } .later { display: none } .shown .later { display: block }</style>
@@ -1320,7 +1333,7 @@ test('the Director masks a passage from the moment it shows, whether a details o
 
 test('Render covers a masked element where it moves, blurs a fixed box past reading, spotlights a box, and Previews show them', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-masks-'));
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const sourcePath = join(dir, 'source.webm'), outputPath = join(dir, 'final.mp4');
     // A black page with a red square at 240, 100, 20 CSS px wide.
@@ -1367,7 +1380,7 @@ test('Render covers a masked element where it moves, blurs a fixed box past read
 
 test('Render highlights text as a selection sweeping in, tinting a light page and lifting a dark one, once where bands overlap, over a blur, under the Cursor, and Previews show it', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-highlight-'));
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const sourcePath = join(dir, 'source.webm'), outputPath = join(dir, 'final.mp4');
     await fs.writeFile(sourcePath, await textSource(browser, 1.6));
@@ -1416,7 +1429,7 @@ test('Render highlights text as a selection sweeping in, tinting a light page an
 
 test('Render dims every window around the spotlights showing together, popups too, and lights each one\'s region', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-spotlights-'));
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const sources = [join(dir, 'source-0.webm'), join(dir, 'source-1.webm')], outputPath = join(dir, 'final.mp4');
     // Each Source is black with a red square: at 240, 100 on the page, 20 CSS px wide, and at 120, 50 in
@@ -1451,7 +1464,7 @@ test('Render dims every window around the spotlights showing together, popups to
 
 test('Render draws a Desktop only inside the App windows showing, each clipped to its frame, with the Background between them', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-desktop-'));
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     // The Source is a 320×240-point Desktop at scale 2: black, with a red square at 240, 100, 20 points wide.
     const source = join(dir, 'source-0.webm'), outputPath = join(dir, 'final.mp4');
@@ -1516,7 +1529,7 @@ async function desktopSource(browser, seconds, tones) {
 
 test('Render plays a Desktop\'s Sound where the Edit hears it, at its Source time, and refuses a span when the Desktop has none', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-desktop-sound-'));
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const source = join(dir, 'source-0.mp4'), finalPath = join(dir, 'final.mp4');
     const viewport = { width: 320, height: 240 }, window = { id: 1, layer: 0, x: 0, y: 0, width: 320, height: 240, radius: 0 };
@@ -1540,7 +1553,7 @@ test('Render plays a Desktop\'s Sound where the Edit hears it, at its Source tim
 
 test('Render fades the Cursor out where the Edit hides it, back in after, and out as the camera heads back wide', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-hidden-'));
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const sourcePath = join(dir, 'source.webm'), outputPath = join(dir, 'final.mp4');
     await fs.writeFile(sourcePath, await syntheticSource(browser, 2.5));
@@ -1556,7 +1569,7 @@ test('Render fades the Cursor out where the Edit hides it, back in after, and ou
 
 test('Render draws the built-in cursor at the pointer and a spark around each click', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-cursor-'));
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const sourcePath = join(dir, 'source.webm'), outputPath = join(dir, 'final.mp4');
     await fs.writeFile(sourcePath, await syntheticSource(browser, 0.6));
@@ -1575,7 +1588,7 @@ test('Render draws the built-in cursor at the pointer and a spark around each cl
 
 test('Render draws the Cursor in the shape the page asked for, pressed while held, and shown while still', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-cursor-'));
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const sourcePath = join(dir, 'source.webm'), outputPath = join(dir, 'final.mp4');
     await fs.writeFile(sourcePath, await syntheticSource(browser, 0.6));
@@ -1636,7 +1649,7 @@ async function partLit(browser, png) {
 
 test('Render blurs the window while the camera moves and the Cursor while it moves, and leaves still frames sharp', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-blur-'));
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const sourcePath = join(dir, 'source.webm');
     await fs.writeFile(sourcePath, await syntheticSource(browser, 0.6));
@@ -1675,7 +1688,7 @@ test('Render blurs the window while the camera moves and the Cursor while it mov
 
 test('Render shows keycaps for each Shortcut outside the camera, fading in and out', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-keycaps-'));
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const sourcePath = join(dir, 'source.webm'), outputPath = join(dir, 'final.mp4');
     await fs.writeFile(sourcePath, await syntheticSource(browser, 0.6));
@@ -1699,7 +1712,7 @@ test('Render shows keycaps for each Shortcut outside the camera, fading in and o
 
 test('Render turns the busy ball once a second', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-cursor-'));
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const sourcePath = join(dir, 'source.webm'), outputPath = join(dir, 'final.mp4');
     await fs.writeFile(sourcePath, await syntheticSource(browser, 0.6));
@@ -1716,7 +1729,7 @@ test('Render turns the busy ball once a second', async () => {
 
 test('Render frames the page in the built-in chrome over an agent shader Background, with its parameters', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-frame-'));
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const sourcePath = join(dir, 'source.webm'), outputPath = join(dir, 'final.mp4');
     await fs.writeFile(sourcePath, await syntheticSource(browser, 0.6));
@@ -1748,7 +1761,7 @@ test('Render frames the page in the built-in chrome over an agent shader Backgro
 
 test('Render draws the chrome even when its sharpest size is past what the GPU holds in one texture', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-wide-chrome-'));
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const sourcePath = join(dir, 'source.webm'), outputPath = join(dir, 'final.mp4');
     await fs.writeFile(sourcePath, await syntheticSource(browser, 0.4));
@@ -1767,7 +1780,7 @@ test('Render draws the chrome even when its sharpest size is past what the GPU h
 
 test('a Preview composes each Look over the Source exactly where Render would place it', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-preview-'));
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const sourcePath = join(dir, 'source.webm');
     await fs.writeFile(sourcePath, await syntheticSource(browser, 0.6));
@@ -1799,7 +1812,7 @@ const titled = title => bare({ output: { width: 540, height: 960 }, frame: { pad
 
 test('a Preview draws the Title in the band above the window, styled by its stylesheet, and none under the default styling', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-title-preview-'));
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const sourcePath = join(dir, 'source.webm');
     await fs.writeFile(sourcePath, await syntheticSource(browser, 0.6));
@@ -1817,7 +1830,7 @@ test('a Preview draws the Title in the band above the window, styled by its styl
 
 test('Render draws the Title from the Edit\'s words outside the camera, the same in every frame, and refuses what its stylesheet fetches', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-title-render-'));
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const sourcePath = join(dir, 'source.webm'), outputPath = join(dir, 'final.mp4');
     await fs.writeFile(sourcePath, await syntheticSource(browser, 0.6));
@@ -1844,7 +1857,7 @@ test('Render draws the Title from the Edit\'s words outside the camera, the same
 
 test('styling code errors name their file and line, and the render page refuses the network', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-errors-'));
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const sourcePath = join(dir, 'source.webm');
     await fs.writeFile(sourcePath, await syntheticSource(browser, 0.6));
@@ -1930,7 +1943,7 @@ function audioOnsets(browser, path, froms, read = finalAudio) {
 
 test('Render mixes each Line in at its start, as long as the video, and burns in its Subtitles outside the camera', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-narration-'));
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const sourcePath = join(dir, 'source.webm'), outputPath = join(dir, 'final.mp4');
     await fs.writeFile(sourcePath, await syntheticSource(browser, 0.6));
@@ -1976,7 +1989,7 @@ test('Render mixes each Line in at its start, as long as the video, and burns in
 test('verify reads a Final larger than one Playwright message, as a long 4K Final is, without taking the render browser down', async () => {
   // A plain request for a Final over about 75 MB used to be answered in one message, and the browser closed.
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-large-final-'));
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const sourcePath = join(dir, 'source.webm'), outputPath = join(dir, 'final.mp4');
     await fs.writeFile(sourcePath, await syntheticSource(browser, 0.6));
@@ -1998,7 +2011,7 @@ test('verify reads a Final larger than one Playwright message, as a long 4K Fina
 
 test('Render burns in Subtitles below the window where the Look places them, at the same place while the camera zooms, and drawing code receives the window', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-below-'));
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const sourcePath = join(dir, 'source.webm'), outputPath = join(dir, 'final.mp4');
     await fs.writeFile(sourcePath, await syntheticSource(browser, 0.6));
@@ -2029,7 +2042,7 @@ test('Render burns in Subtitles below the window where the Look places them, at 
 
 test('Render moves a cue to the top of the Final while it would cover a target the camera frames', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-raised-'));
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const sourcePath = join(dir, 'source.webm'), outputPath = join(dir, 'final.mp4');
     await fs.writeFile(sourcePath, await syntheticSource(browser, 0.6));
@@ -2055,7 +2068,7 @@ test('Render moves a cue to the top of the Final while it would cover a target t
 
 test('Render refuses Lines that overlap or run past the end, naming them, and audio it cannot decode', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-overlap-'));
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const sourcePath = join(dir, 'source.webm');
     await fs.writeFile(sourcePath, await syntheticSource(browser, 0.6));
@@ -2071,7 +2084,7 @@ test('Render refuses Lines that overlap or run past the end, naming them, and au
 test('a Take hears the page only where the Scenario unmuted it, and where its Edit adds a span after, through a full navigation', async () => {
   const server = await sites({ '/': tonePage(), '/next': tonePage('rgb(30,60,30)') });
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-heard-'));
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const config = {
       name: 'tone', url: `http://127.0.0.1:${server.port}/`, viewport: { width: 640, height: 400 }, capture: { fps: 30, resolutionScale: 1 },
@@ -2169,7 +2182,7 @@ export async function run(d) {
 
 test('Render plays a click sound as each press goes down, lower under a Line, none in a fast-forward, and a file of the Edit\'s own', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-click-sound-'));
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const sourcePath = join(dir, 'source.webm'), finalPath = join(dir, 'final.mp4');
     await fs.writeFile(sourcePath, await syntheticSource(browser, 0.6));
@@ -2219,7 +2232,7 @@ test('Render plays a click sound as each press goes down, lower under a Line, no
 
 test('Render refuses Sound it cannot play: spans the Edit gets wrong, and a span in a Take whose Sources have no Sound', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-unheard-'));
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = testBrowser();
   try {
     const sourcePath = join(dir, 'source.webm');
     await fs.writeFile(sourcePath, await syntheticSource(browser, 0.6));
@@ -2233,3 +2246,15 @@ test('Render refuses Sound it cannot play: spans the Edit gets wrong, and a span
     await expect(render({ volume: 1, heard: [{ start: 0.2, end: 0.5 }] })).rejects.toThrow("The span of Sound from 0.20 s cannot be heard: this Take's Sources have no Sound, since they were recorded before CueTake recorded it, or the browser gave Capture no audio track (capture.json then notes \"audio\": null); record the Take again");
   } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 120_000);
+
+test('Render launches its browser again once it is closed', async () => {
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-relaunch-'));
+  const browser = testBrowser();
+  try {
+    const sourcePath = join(dir, 'source.webm');
+    await fs.writeFile(sourcePath, await syntheticSource(browser, 0.6));
+    const before = await extractFrame(sourcePath, 0.3);
+    await closeRenderBrowser();
+    expect(await extractFrame(sourcePath, 0.3)).toEqual(before);
+  } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 60_000);

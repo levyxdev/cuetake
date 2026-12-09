@@ -52,13 +52,33 @@ export async function serveRange(route, path) {
   } finally { await handle.close(); }
 }
 
+let launched = null;
+
+/**
+ * The Render browser, launched once per process and again should it have closed. On macOS each launch
+ * shows a Dock icon for a moment, so every Render task shares it, each in a context of its own.
+ */
+function renderBrowser() {
+  // Each call waits on the one before, so two calls never both launch.
+  launched = Promise.resolve(launched).catch(() => null).then(browser => browser?.isConnected() ? browser
+    // An unreachable proxy stops what request interception does not see, such as WebSockets.
+    : chromium.launch({ headless: true, channel: 'chromium', proxy: { server: 'http://127.0.0.1:9' }, args: ['--force-webrtc-ip-handling-policy=disable_non_proxied_udp'] }));
+  return launched;
+}
+
+/** Closes the Render browser, which otherwise keeps the process running; the next Render task launches another. */
+export async function closeRenderBrowser() {
+  const browser = await launched?.catch(() => null);
+  launched = null;
+  await browser?.close();
+}
+
 /**
  * Opens the render page with `files` ({ name: path }) readable and `writable` ({ name: handle }) writable;
  * `what` names the task, such as `inspecting final.mp4`, for the error should the browser close during it.
  */
 async function withRenderPage({ files = {}, writable = {}, what }, task) {
-  // An unreachable proxy stops what request interception does not see, such as WebSockets.
-  const browser = await chromium.launch({ headless: true, channel: 'chromium', proxy: { server: 'http://127.0.0.1:9' }, args: ['--force-webrtc-ip-handling-policy=disable_non_proxied_udp'] });
+  const browser = await renderBrowser(), context = await browser.newContext();
   const blocked = [];
   let lastRead = null;
   /** Serves the page files, `files` and `own` ({ path: { body, type } }) on ORIGIN, and refuses every other request. */
@@ -81,7 +101,7 @@ async function withRenderPage({ files = {}, writable = {}, what }, task) {
     return route.fulfill({ body: file.body ?? await fs.readFile(file.path), contentType: file.type });
   };
   try {
-    const page = await browser.newPage();
+    const page = await context.newPage();
     const errors = [];
     let crashed = false;
     page.on('pageerror', error => errors.push(error.message));
@@ -100,7 +120,7 @@ async function withRenderPage({ files = {}, writable = {}, what }, task) {
     });
     if (blocked.length) throw offline(null, blocked);
     return result;
-  } finally { await browser.close(); }
+  } finally { await context.close().catch(() => {}); }
 }
 
 const FONT = /\.(woff2?|ttf|otf)$/i;
