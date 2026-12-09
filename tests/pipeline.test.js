@@ -2952,7 +2952,10 @@ test('a key or combination names the macOS key code to post, the modifiers to ho
  * default, those lines with `laidOut: 'view'`), and `fontSize` may be a function of a character. An element with
  * `placedInView` reports a frame of no size outside the window until it meets its container's view, as the buttons in
  * System Settings' sidebar rows below the fold do, while the rows report theirs, and meanwhile has no Accessibility
- * parent: its `ancestors` and `containers` are none, and only a walk of the tree finds it in its row.
+ * parent: its `ancestors` and `containers` are none, and only a walk of the tree finds it in its row. As the helper
+ * does, it reads what each `watch` names whenever `sample(t)` is called: each element's frame, and each passage's
+ * line boxes, the part of each of its lines without the spaces at either end, in reading order; `watched()` gives
+ * them as the helper's answer at the end of a Take, a sample noted at each change.
  */
 function fakeHelper(windows, { covered = () => null, focused = { role: 'AXTextArea' }, titleBar = () => null, clicked = () => {}, sound = true, lag = 0 } = {}) {
   const refs = [], posted = [];
@@ -3009,8 +3012,32 @@ function fakeHelper(windows, { covered = () => null, focused = { role: 'AXTextAr
     }, 0);
     return box;
   };
+  // The line boxes of a passage, as [x, y, width, height], or none where the App has not laid it out.
+  const lineBoxes = (e, { location, length }) => {
+    if (!bounds(e, { location, length })) return [];
+    const frame = frameOf(e), lines = [];
+    e.value.split('\n').reduce((start, line, i) => {
+      const part = line.slice(Math.max(location, start) - start, Math.max(0, Math.min(location + length, start + line.length) - start));
+      const lead = part.length - part.trimStart().length, from = Math.max(location, start) - start + lead, width = part.trim().length;
+      if (width) lines.push([frame.x + from * 8, frame.y + i * 20, width * 8, 20]);
+      return start + line.length + 1;
+    }, 0);
+    return lines;
+  };
+  const watching = new Map(), boxLog = new Map();
   return {
     posted, windows, ready: { sound },
+    /** Reads every watched element's frame and passage's lines at `t` seconds, noting a sample where they changed. */
+    sample(t) {
+      for (const [id, { refs: elements, passages }] of watching) {
+        const boxes = [
+          ...elements.map(r => frameNow(refs[r])).filter(f => f.width > 0 && f.height > 0).map(f => [f.x, f.y, f.width, f.height]),
+          ...passages.map(p => lineBoxes(refs[p.ref], p)).filter(lines => lines.length),
+        ], log = boxLog.get(id) ?? [];
+        if (JSON.stringify(log.at(-1)?.slice(1)) !== JSON.stringify(boxes)) boxLog.set(id, [...log, [t, ...boxes]]);
+      }
+    },
+    watched: () => [...boxLog].map(([id, boxes]) => ({ id, boxes })),
     async request(message) {
       const [[kind, body]] = Object.entries(message);
       if (kind === 'windows') return windows.map(w => ({ ...summary(w), app: w.app ?? 0, focused: !!w.focused, main: !!(w.main ?? w.focused) }));
@@ -3035,6 +3062,7 @@ function fakeHelper(windows, { covered = () => null, focused = { role: 'AXTextAr
       if (kind === 'fontSize') { const { fontSize } = refs[body.ref]; return { size: (typeof fontSize === 'function' ? fontSize(body.location ?? 0) : fontSize) ?? null }; }
       if (kind === 'textOf') { const e = refs[body.ref]; return { text: e.value ?? '', visible: e.visible ?? (e.laidOut === 'view' ? shownText(e) : { location: 0, length: (e.value ?? '').length }) }; }
       if (kind === 'textBounds') return body.ranges.map(range => bounds(refs[body.ref], range));
+      if (kind === 'watch') { watching.set(body.id, body); if (!boxLog.has(body.id)) boxLog.set(body.id, []); }
       // `covered` gives the covering app's name, or true where nothing at all lies under the point.
       if (kind === 'down' && covered(body)) return covered(body) === true ? { nothing: true } : { covered: covered(body) };
       posted.push({ [kind]: body });
@@ -3189,7 +3217,7 @@ test('an App\'s getByText matches a passage in the same case with exact, not the
   await expect(d.page.getByText('stormy night').getByRole('button').isVisible()).rejects.toThrow("d.page.getByText('stormy night') matches a passage of text, which holds no elements; look inside the element around it instead");
 });
 
-test('an App\'s passage that the App has not laid out has no box until it does, and d.mask refuses a passage, pointing at #94', async () => {
+test('an App\'s passage that the App has not laid out has no box until it does', async () => {
   const windows = story({ laidOut: 40 }), notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] }, d = appDirector(fakeHelper(windows), notes);
   const rain = d.page.getByText('the rain fell');
   expect(await rain.isVisible()).toBe(false);
@@ -3199,8 +3227,6 @@ test('an App\'s passage that the App has not laid out has no box until it does, 
   setTimeout(() => { windows[0].children[1].children[0].laidOut = undefined; }, 150);
   await rain.waitFor({ timeout: 2000 });
   expect(await rain.isVisible()).toBe(true);
-  await expect(d.mask(d.page.getByText('stormy night'))).rejects.toThrow("d.mask(d.page.getByText('stormy night')) matches a passage inside a text element, which a Mask cannot follow yet (https://github.com/levyxdev/cuetake/issues/94); mask the element around it, such as d.page.getByRole('textbox')");
-  expect(notes.masks).toEqual([]);
 });
 
 test('the App Director glides the real pointer at the capture rate, presses where it landed and notes it all in Desktop points', async () => {
@@ -3270,7 +3296,7 @@ test('an App\'s Mask follows every element its locator matches, as the helper re
   // A blur made before the Director first waits covers the Take from its first frame; several matches are all masked.
   const masked = await d.mask(d.page.getByRole('button'));
   const watched = () => helper.posted.filter(p => p.watch).map(p => p.watch);
-  expect(watched()).toEqual([{ id: 0, refs: [expect.any(Number), expect.any(Number)] }]);
+  expect(watched()).toEqual([{ id: 0, refs: [expect.any(Number), expect.any(Number)], passages: [] }]);
   expect(notes.elements).toEqual([{ id: 0, tab: 0, name: "d.page.getByRole('button')" }]);
   expect(notes.masks).toEqual([{ t: 0, end: null, element: 0, effect: 'blur' }]);
   // The App may replace the element: the Director resolves the locator again and the helper reads what it matches now.
@@ -3305,7 +3331,7 @@ test('an App\'s highlight tints its element from the call, not from the Take\'s 
   const d = createAppDirector({ startedAt: Date.now() - 1000, fps: 120, helper, signal: ran.signal }, notes);
   await d.mask(d.page.getByRole('button', { name: 'Bold' }), { effect: 'highlight', blend: 'screen', sweep: 0.6 });
   ran.abort();
-  expect(helper.posted.filter(p => p.watch).map(p => p.watch)).toEqual([{ id: 0, refs: [expect.any(Number)] }]);
+  expect(helper.posted.filter(p => p.watch).map(p => p.watch)).toEqual([{ id: 0, refs: [expect.any(Number)], passages: [] }]);
   expect(notes.masks).toEqual([{ t: expect.closeTo(1, 0), end: null, element: 0, effect: 'highlight', blend: 'screen', sweep: 0.6 }]);
   const boxes = [[0.02, [100, 10, 80, 24]]];
   const timeline = desktopTimelineOf({ apps: [{ path: 'com.apple.TextEdit', args: [] }], viewport: desktopViewport, scale: 2 },
@@ -3328,9 +3354,83 @@ test('an App\'s d.mask refuses, at the call, options Render could not draw, and 
   await expect(d.mask(bold, { effect: 'highlight', blend: 'overlay' })).rejects.toThrow("d.mask with effect 'highlight' has blend 'overlay'; use 'multiply' or 'screen'");
   await expect(d.mask(bold, { effect: 'highlight', color: '#ff0' })).rejects.toThrow("d.mask with effect 'highlight' has color '#ff0'; use '#rrggbb'");
   await expect(d.mask(bold, { effect: 'highlight', sweep: '1s' })).rejects.toThrow("d.mask with effect 'highlight' has sweep '1s'; use a number");
-  await expect(d.mask(bold, { effect: 'highlight', text: 'Bold' })).rejects.toThrow("d.mask with text: an App Mask follows whole elements for now; leave out text to mask the whole element");
-  await expect(d.mask(bold, { text: /B\w+/ })).rejects.toThrow("d.mask with text: an App Mask follows whole elements for now; leave out text to mask the whole element");
+  await expect(d.mask(bold, { text: '  ' })).rejects.toThrow("d.mask needs text as a string or a RegExp, such as '144 FPS' or /\\S+@\\S+/, not '  '");
+  // A passage holds no elements, so no passage inside it.
+  await expect(d.mask(d.page.getByText('Hello'), { text: 'ell' })).rejects.toThrow("d.page.getByText('Hello') matches a passage of text, which holds no elements; look inside the element around it instead");
   expect(notes.masks).toEqual([]);
+});
+
+test('an App\'s Mask with text follows each match inside its element as getByText finds it, a box per line in reading order, as it moves', async () => {
+  const windows = story(), helper = fakeHelper(windows), ran = new AbortController();
+  const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] };
+  const d = createAppDirector({ startedAt: Date.now(), fps: 120, helper, signal: ran.signal }, notes);
+  // As getByText matches, a string in any case, with runs of spaces as one; the passage wraps onto a second line.
+  await d.mask(d.page.getByTestId('body'), { effect: 'highlight', text: 'THE RAIN FELL  IN TORRENTS' });
+  expect(helper.posted.filter(p => p.watch).at(-1).watch).toEqual({ id: 0, refs: [], passages: [{ ref: expect.any(Number), location: 47, length: 25 }] });
+  expect(notes.elements).toEqual([{ id: 0, tab: 0, name: "d.page.getByTestId('body')", text: 'THE RAIN FELL  IN TORRENTS' }]);
+  helper.sample(0.5);
+  // The App moves the text down and adds a line before it: the helper reads the lines where they are, and the
+  // Director finds the passage again at its new place in the text.
+  const body = windows[0].children[1].children[0];
+  body.frame = { ...body.frame, y: 100 };
+  helper.sample(1);
+  body.value = `Prologue\n${STORY}`;
+  await d.wait(300);
+  helper.sample(1.3);
+  ran.abort();
+  expect(helper.posted.filter(p => p.watch).at(-1).watch.passages).toEqual([{ ref: expect.any(Number), location: 56, length: 25 }]);
+  const [{ boxes }] = helper.watched();
+  expect(boxes).toEqual([
+    [0.5, [[308, 100, 104, 20], [20, 120, 88, 20]]],
+    [1, [[308, 140, 104, 20], [20, 160, 88, 20]]],
+    [1.3, [[308, 160, 104, 20], [20, 180, 88, 20]]],
+  ]);
+  const timeline = desktopTimelineOf({ apps: [{ path: 'com.apple.TextEdit', args: [] }], viewport: desktopViewport, scale: 2 },
+    { duration: 3, windows: sidecarWindows, watched: helper.watched() }, notes);
+  const edit = createEdit(scenarioSchema.parse({ name: 'story', app: { path: 'com.apple.TextEdit' } }), timeline, []);
+  expect(edit.masks).toEqual([{ effect: 'highlight', element: 0, start: notes.masks[0].t }]);
+  // The highlight sweeps the first line, then the second, each padded by 2 points: halfway, the first line is
+  // swept almost whole, and the second not yet.
+  const track = maskTrack(edit.masks, timeline.elements, timeMap([], 3)), start = notes.masks[0].t;
+  expect(track.at(start + 0.2)[0].rects).toEqual([{ x: 306, y: 98, width: 100, height: 24 }]);
+  expect(track.at(start + 0.5)[0].rects).toEqual([{ x: 306, y: 98, width: 108, height: 24 }, { x: 18, y: 118, width: 92, height: 24 }]);
+  expect(track.at(1.1)[0].rects.map(r => r.y)).toEqual([138, 158]);
+});
+
+test('an App\'s Mask on a passage getByText found follows its lines; with text, a matching element that is not a text element is masked whole', async () => {
+  const windows = story({ laidOut: 50 }), helper = fakeHelper(windows), ran = new AbortController();
+  const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] };
+  const d = createAppDirector({ startedAt: Date.now(), fps: 120, helper, signal: ran.signal }, notes);
+  // A RegExp matches as written; each match is its own passage, and they sweep together.
+  await d.mask(d.page.getByText(/(stormy|occasional) \w+/), { effect: 'highlight', sweep: 1.4 });
+  expect(helper.posted.filter(p => p.watch).at(-1).watch).toEqual({ id: 0, refs: [], passages: [
+    { ref: expect.any(Number), location: 30, length: 12 }, { ref: expect.any(Number), location: 85, length: 20 },
+  ] });
+  // A passage the App has not laid out masks nothing until it does.
+  helper.sample(0);
+  windows[0].children[1].children[0].laidOut = undefined;
+  helper.sample(0.5);
+  // With text, the toolbar's Bold button matches by its name, as getByText finds it, so it is masked whole.
+  await d.mask(d.page.getByRole('toolbar'), { effect: 'cover', text: 'bold' });
+  helper.sample(0.6);
+  ran.abort();
+  expect(helper.posted.filter(p => p.watch).at(-1).watch).toEqual({ id: 1, refs: [expect.any(Number)], passages: [] });
+  const watched = helper.watched();
+  expect(watched).toEqual([
+    { id: 0, boxes: [[0, [[172, 100, 96, 20]]], [0.5, [[172, 100, 96, 20]], [[28, 140, 160, 20]]]] },
+    { id: 1, boxes: [[0.6, [100, 10, 80, 24]]] },
+  ]);
+  const timeline = desktopTimelineOf({ apps: [{ path: 'com.apple.TextEdit', args: [] }], viewport: desktopViewport, scale: 2 },
+    { duration: 3, windows: sidecarWindows, watched }, notes);
+  expect(timeline.elements[0]).toEqual({ id: 0, tab: 0, name: 'd.page.getByText(/(stormy|occasional) \\w+/)', boxes: watched[0].boxes });
+  const edit = createEdit(scenarioSchema.parse({ name: 'story', app: { path: 'com.apple.TextEdit' } }), timeline, []);
+  const track = maskTrack(edit.masks, timeline.elements, timeMap([], 3)), start = notes.masks[0].t;
+  // Halfway through its sweep, each match is half swept; the cover hides the whole button.
+  expect(track.at(start + 0.7).map(m => m.rects)).toEqual([
+    [{ x: 170, y: 98, width: 50, height: 24 }, { x: 26, y: 138, width: 82, height: 24 }],
+    [{ x: 96, y: 6, width: 88, height: 32 }],
+  ]);
+  expect(maskWarnings(edit.masks, timeline.elements)).toEqual([]);
 });
 
 test('a press over another app\'s window fails the Take, naming that app, and presses nothing', async () => {

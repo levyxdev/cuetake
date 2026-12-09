@@ -134,23 +134,23 @@ function heldAt(boxes, s) {
 }
 
 /**
- * The boxes of one of an element's samples, in the groups a highlight sweeps one after another: each
- * match of a passage (`text`), its line boxes in reading order, or else each element the locator matched.
+ * The boxes of a sample, in the groups a highlight sweeps one after another: each match of a passage,
+ * its line boxes in reading order, and each element the locator matched, its box alone.
  */
-const groupsOf = (element, sample) => element.text === undefined ? sample.slice(1).map(box => [box]) : sample.slice(1);
+const groupsOf = sample => sample.slice(1).map(entry => Array.isArray(entry[0]) ? entry : [entry]);
 
 /**
  * An element's boxes at Source time `s`, as groups of rects (groupsOf): those it held then, or with
  * `slack`, every box it held from `slack.before` seconds before to `slack.after` after, each alone. A
- * sample `[t, ...boxes]` lists each element the locator matched as [x, y, width, height], or, for a
- * passage, each match as a list of such boxes; one with neither means none showed.
+ * sample `[t, ...boxes]` lists each element the locator matched as [x, y, width, height], and each
+ * match of a passage as a list of such boxes, its lines; one with neither means none showed.
  */
 function elementBoxesAt(element, s, slack) {
   const { boxes } = element;
   if (!boxes?.length) return [];
-  if (!slack) return groupsOf(element, boxes[heldAt(boxes, s)]).map(group => group.map(rectOf));
+  if (!slack) return groupsOf(boxes[heldAt(boxes, s)]).map(group => group.map(rectOf));
   const from = heldAt(boxes, s - slack.before), to = heldAt(boxes, s + slack.after), seen = new Set(), rects = [];
-  for (const sample of boxes.slice(from, to + 1)) for (const box of groupsOf(element, sample).flat()) {
+  for (const sample of boxes.slice(from, to + 1)) for (const box of groupsOf(sample).flat()) {
     const key = box.join();
     if (!seen.has(key)) { seen.add(key); rects.push([rectOf(box)]); }
   }
