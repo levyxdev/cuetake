@@ -2815,6 +2815,7 @@ function fakeHelper(windows, { covered = () => null, focused = { role: 'AXTextAr
           .map(e => body.values ? { ...summary(e), value: e.value ?? null, parent: ref(parents.get(e)) } : summary(e));
       }
       if (kind === 'read') { const e = refs[body.ref]; return { value: e.value ?? null, text: e.text ?? '', frame: frameNow(e) }; }
+      if (kind === 'container') return container(refs[body.ref]);
       if (kind === 'containers' && body.within !== undefined) return descendants(refs[body.within]).filter(e => e.content).map(c => container(c));
       if (kind === 'containers') return ancestors(refs[body.ref]).filter(a => a.content).map(c => container(c, refs[body.ref]));
       if (kind === 'hit') return body.points.map(point => covered(point) === true ? { ref: null, nothing: true } : covered(point) ? { ref: null, covered: covered(point) } : { ref: containerAt(point, body.axis) && ref(containerAt(point, body.axis)) });
@@ -3312,6 +3313,21 @@ test('d.scroll in an App searches for a row the App has not exposed yet, 80% of 
   const near = fakeHelper(lazyList('view', 2800)), up = appDirector(near), upTurns = turnsOf(near);
   expect(await up.scroll(row(up, 3))).toEqual({ x: 20, y: 128, width: 1160, height: 40 });
   expect(upTurns).toEqual([544, -544, -544, -544, -544, -544, -544, -4]);
+});
+
+test('d.scroll in an App lists its window\'s containers once for a search, and after each turn reads only the container it turned and the element', async () => {
+  const helper = fakeHelper(lazyList('view', 0)), d = appDirector(helper), asked = [], { request } = helper;
+  helper.request = message => { asked.push(message); return request(message); };
+  await d.scroll(row(d, 50));
+  expect(asked.filter(m => m.containers?.within !== undefined)).toHaveLength(1);
+  // Between the turns of the search, each read until the list settles asks for the list alone.
+  const ends = asked.map((m, i) => m.wheel && !asked[i + 1]?.wheel ? i : -1).filter(i => i >= 0);
+  expect(ends).toHaveLength(4);
+  for (const end of ends.slice(0, 3)) {
+    const reads = asked.slice(end + 1, asked.findIndex((m, j) => j > end && m.windows));
+    expect(reads.length).toBeGreaterThan(1);
+    expect(reads.every(m => m.container)).toBe(true);
+  }
 });
 
 test('d.scroll in an App fixes the first turn of the whole call by duration, a search\'s first, and turns the rest at the page\'s pace', async () => {

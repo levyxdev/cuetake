@@ -54,6 +54,7 @@ const NO_SOUND = 'has nothing to hear: this Mac records no Sound of Apps, since 
  *                                            numbers its rows also has `rows`, { index, first, last }: the index of the
  *                                            row that holds the element, and of the first and last rows it shows
  *   { containers: { within } }               the containers inside an element, such as a window, depth first, the same way
+ *   { container: { ref } }                   one container, the same way, without `rows`: a search reads it alone as it settles
  *   { hit: { points, axis } }                for each point, the innermost container that scrolls along `axis` ('x' or
  *                                            'y') a wheel there reaches: { ref }, null where none does, with `covered` or
  *                                            `nothing` as `down` answers them
@@ -363,11 +364,12 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     const shows = found => found?.frame?.width > 0 && found.frame.height > 0;
     let element = await resolveNow(locator);
     if (shows(element)) return false;
-    // `container`, as `look` reads it, turned by `dy` points, up or down, with the wheel over what of it shows
-    // inside the containers around it: what `look` reads once it settles.
-    const turnBy = async (container, dy, look) => {
+    // Turns `container` by `dy` points, up or down, with the wheel over what of it shows inside the containers
+    // around it, reading it alone until it settles, then pauses to look: the container as it reads then.
+    const turnBy = async (container, dy) => {
+      const look = () => helper.request({ container: { ref: container.ref } });
       const shown = shownIn(container.frame, await helper.request({ containers: { ref: container.ref } }));
-      const after = await turn({ container, delta: { x: 0, y: dy }, shown }, { look, before: container }, call);
+      const after = await turn({ container, delta: { x: 0, y: dy }, shown }, { look, before: await look() }, call);
       await pause('look');
       return after;
     };
@@ -375,8 +377,8 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     const listOf = async ({ ref }, list) => (await helper.request({ containers: { ref } })).findLast(c => c.rows && scrollsAlong(c, 'y') && (!list || c.ref === list.ref)) ?? null;
     let listed = element?.ref != null && await listOf(element);
     while (listed && rowsAway(listed.rows, listed.frame)) {
-      const holder = element, list = listed;
-      await turnBy(list, rowsAway(list.rows, list.frame), () => listOf(holder, list));
+      const list = listed;
+      await turnBy(list, rowsAway(list.rows, list.frame));
       element = await resolveNow(locator);
       if (shows(element)) return false;
       const next = element?.ref != null && await listOf(element, list);
@@ -386,8 +388,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     for (let turns = 0; element?.ref === null && turns < PASSAGE_TURNS; turns++) {
       const away = await passageAway(element, block);
       if (!away) break;
-      const { ref } = element.element;
-      await turnBy(away.container, away.dy, async () => (await helper.request({ containers: { ref } })).find(c => c.ref === away.container.ref) ?? null);
+      await turnBy(away.container, away.dy);
       element = await resolveNow(locator);
       if (shows(element)) return false;
     }
@@ -403,14 +404,13 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
       }
       [container] = searchable;
     }
-    const look = async () => (await helper.request({ containers: { within: window.ref } })).find(c => c.ref === container.ref) ?? null;
     const from = container.vertical;
     let farthest = from;
     for (const way of [1, -1]) {
       while (!atEnd(container.vertical, way)) {
-        const next = await turnBy(container, way * Math.round(SEARCH_STEP * container.frame.height), look);
+        const next = await turnBy(container, way * Math.round(SEARCH_STEP * container.frame.height));
         if (shows(await resolveNow(locator))) return true;
-        if (!next || next.vertical === container.vertical) break;
+        if (next.vertical === container.vertical) break;
         container = next;
         farthest = Math.max(farthest, container.vertical);
       }
