@@ -5,7 +5,7 @@
  * Each output frame is the Background (drawn once, still in output pixels), the window effects (drawn
  * every frame around the window as the camera moves it), the page, then the chrome; each popup window
  * over it the same way; then click effects and the Cursor, and outside the camera the Subtitles and
- * keycaps. Masks (masks.js) blur or cover parts of a page as it is drawn, and spotlights dim the windows
+ * keycaps. Masks (masks.js) blur, cover or highlight parts of a page as it is drawn, and spotlights dim the windows
  * and the Background around parts of them, all in one pass after the last window. Everything but the pages and masks is agent-written shaders, drawing code or images (ADR 0005). Each
  * Tab has its own Source (ADR 0008); tabs.js says which show at each moment. A Take of Apps has one Tab,
  * its Desktop, drawn once per App window showing (desktop.js), each clipped to its frame with its own
@@ -28,7 +28,7 @@ import { burnsIn, cuesFor, lineProblems } from '/narration.js';
 import { keycapTrack } from '/shortcuts.js';
 import { badgeAt, linesInFinal, retimed, timeMap } from '/time-map.js';
 import { cropAt, exposure, moments, shutterOf } from '/shutter.js';
-import { mergedPast, maskProblems, maskTrack } from '/masks.js';
+import { hides, mergedPast, maskProblems, maskTrack } from '/masks.js';
 import { drawnWindows, windowsAt } from '/desktop.js';
 import { SOUND_FADE, SOUND_LAG, audioPowers, heardInFinal, soundProblems } from '/sound.js';
 import { clickPlays, clickSamples, clickSoundProblems } from '/click-sound.js';
@@ -77,10 +77,12 @@ float roundedBox(vec2 p, vec4 rect, float r) {
 }`;
 /** How many boxes one pass of the page or a spotlight takes; more are merged into the last (masks.js). */
 const MASK_BOXES = 32;
-// A page inside its window's rounded rectangle, below the chrome, under the camera. Its blurred and
-// covered masks are drawn with it, replacing the page where they sit, so a page fading in or out never
-// shows what they hide. Each hidden box has a style: its corner radius, 0 to blur or 1 to cover, and
-// the blur's mip level; covers have a color.
+// A page inside its window's rounded rectangle, below the chrome, under the camera. Its masks are drawn
+// with it, so they fade with the page: blurs and covers replace the page where they sit, so a page
+// fading in or out never shows what they hide, and highlights then tint it, over them. Each box has a
+// style: its corner radius, its kind (0 blur, 1 cover, 2 highlight multiplied, 3 highlight screened),
+// and a blur's mip level; covers and highlights have a color, and highlights their opacity as its alpha.
+// Highlights tint once, by the strongest of the bands over a pixel, in the color of the last of them.
 const PAGE = `#version 300 es
 precision highp float;
 uniform vec2 uRes; uniform vec3 uCam; uniform vec4 uPage; uniform vec4 uWindow; uniform float uRadius; uniform float uAlpha;
@@ -105,12 +107,16 @@ void main() {
   if (inside <= 0.0 || stage.y < uPage.y) discard;
   vec2 uv = clamp((stage - uPage.xy) / uPage.zw, 0.0, 1.0);
   vec3 rgb = texture(uSource, uv).rgb;
+  float tint = 0.0; vec4 tinted = vec4(0.0);
   for (int i = 0; i < ${MASK_BOXES}; i++) {
     if (i >= uHidden) break;
     vec4 r = uHideRect[i], style = uHideStyle[i];
-    float hidden = clamp(0.5 - roundedBox(stage, r, min(style.x, 0.5 * min(r.z, r.w))) * uCam.z, 0.0, 1.0);
-    if (hidden > 0.0) rgb = mix(rgb, style.y > 0.5 ? uHideColor[i].rgb : blurred(uv, style.z), hidden);
+    float covered = clamp(0.5 - roundedBox(stage, r, min(style.x, 0.5 * min(r.z, r.w))) * uCam.z, 0.0, 1.0);
+    if (covered <= 0.0) continue;
+    if (style.y < 1.5) rgb = mix(rgb, style.y > 0.5 ? uHideColor[i].rgb : blurred(uv, style.z), covered);
+    else { tint = max(tint, covered * uHideColor[i].a); tinted = vec4(uHideColor[i].rgb, style.y); }
   }
+  if (tint > 0.0) rgb = mix(rgb, tinted.a > 2.5 ? 1.0 - (1.0 - rgb) * (1.0 - tinted.rgb) : rgb * tinted.rgb, tint);
   color = vec4(rgb, 1.0) * inside * uAlpha;
 }`;
 // Every spotlight showing, in one pass: the frame dimmed by `uColor.a`, and lit inside each box by its
@@ -421,9 +427,9 @@ function createCompositor(stage, brand) {
      * One frame over the Background. Under each of `views`, the camera ({ x, y, zoom }: the stage point
      * at the Final's center) at the moments the frame averages, each of `windows` is drawn in order, each
      * `{ page, pageRect, window, radius, opacity, effects, chrome: { texture, rect }, hidden, spotlights }`
-     * in stage pixels, with the window effects around it when `effects` and its blurred and covered boxes
-     * (`hidden`: `{ count, rects, styles, colors }`) drawn with the page. Every window's `spotlights`
-     * (`{ rects, corner, feather, color, dim, opacity }`) then dim the windows and the Background together
+     * in stage pixels, with the window effects around it when `effects` and its blurred, covered and
+     * highlighted boxes (`hidden`: `{ count, rects, styles, colors }`) drawn with the page. Every
+     * window's `spotlights` (`{ rects, corner, feather, color, dim, opacity }`) then dim the windows and the Background together
      * in one pass, and `draw(texture, rect, opacity)` in `overlay` places sprites in stage pixels. Then each of `cursors`, `{ view, texture, rect, opacity }` at the moments
      * the Cursor averages, within `cursorArea` in output pixels; and `screen` places sprites in output
      * pixels, outside the camera. Several views or cursors need `blurs`.
@@ -904,21 +910,25 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
   };
   /**
    * A window with the masks on its Tab (`shown`, maskTrack's) in stage pixels: blurs and covers hidden
-   * with its page, a blur at the mip level of its strength in the Tab's Source, and its spotlights.
+   * with its page, a blur at the mip level of its strength in the Tab's Source, then highlights tinting
+   * it, and its spotlights. Past what one pass draws, boxes are merged with blurs and covers first, so a
+   * merged box is one that hides, never a highlight over what should be hidden.
    */
   const masked = (w, tab, now) => {
     const own = now.filter(mask => mask.tab === tab);
     if (!own.length) return w;
     const { width, height } = byId.get(tab).viewport, sx = w.pageRect.w / width, sy = w.pageRect.h / height, devicePerCss = sizes.get(tab).width / width;
     const toStage = r => [w.pageRect.x + r.x * sx, w.pageRect.y + r.y * sy, r.width * sx, r.height * sy];
-    const hidden = mergedPast(own.filter(mask => mask.effect !== 'spotlight').flatMap(mask => mask.rects.map(rect => ({ rect, mask }))), MASK_BOXES);
+    const boxes = masks => masks.flatMap(mask => mask.rects.map(rect => ({ rect, mask })));
+    const hidden = mergedPast([...boxes(own.filter(mask => hides(mask.effect))), ...boxes(own.filter(mask => mask.effect === 'highlight'))], MASK_BOXES);
     const color = value => uniformOf(value)?.[1] ?? [0, 0, 0];
+    const kind = ({ effect, blend }) => effect === 'highlight' ? (blend === 'screen' ? 3 : 2) : effect === 'cover' ? 1 : 0;
     return {
       ...w, masks: own.map(mask => mask.index),
       hidden: hidden.length ? {
         count: hidden.length, rects: new Float32Array(hidden.flatMap(({ rect }) => toStage(rect))),
-        styles: new Float32Array(hidden.flatMap(({ mask }) => [mask.radius * sx, mask.effect === 'cover' ? 1 : 0, Math.max(0, Math.log2(mask.blur * devicePerCss / 2) || 0), 0])),
-        colors: new Float32Array(hidden.flatMap(({ mask }) => [...(mask.effect === 'cover' ? color(mask.color) : [0, 0, 0]), 1])),
+        styles: new Float32Array(hidden.flatMap(({ mask }) => [mask.radius * sx, kind(mask), Math.max(0, Math.log2(mask.blur * devicePerCss / 2) || 0), 0])),
+        colors: new Float32Array(hidden.flatMap(({ mask }) => [...(mask.effect === 'blur' ? [0, 0, 0] : color(mask.color)), mask.effect === 'highlight' ? mask.opacity : 1])),
       } : null,
       spotlights: w.spotlit === false ? [] : own.filter(mask => mask.effect === 'spotlight').map(mask => ({
         rects: mask.rects.map(toStage), corner: mask.radius * sx, feather: mask.feather * sx, color: color(mask.color), dim: mask.dim, opacity: mask.opacity,

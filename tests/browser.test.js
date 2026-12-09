@@ -371,6 +371,40 @@ async function syntheticSource(browser, seconds, greenAt = Infinity) {
   return Buffer.from(base64, 'base64');
 }
 
+/**
+ * A VP9 WebM of a 640×480 stage recorded like a real Source, of a light page beside a dark one: its
+ * left half white with black bars as text, at CSS 20, 50 and 20, 180, 120 wide and 10 high; its right
+ * half near black, #101010, with a white bar at CSS 180, 50.
+ */
+async function textSource(browser, seconds) {
+  const page = await browser.newPage();
+  const base64 = await page.evaluate(async ms => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: 640, height: 480 });
+    const ctx = canvas.getContext('2d');
+    const paint = () => {
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, 320, 480); ctx.fillStyle = '#101010'; ctx.fillRect(320, 0, 320, 480);
+      ctx.fillStyle = '#000'; ctx.fillRect(40, 100, 240, 20); ctx.fillRect(40, 360, 240, 20);
+      ctx.fillStyle = '#fff'; ctx.fillRect(360, 100, 240, 20);
+    };
+    paint();
+    const recorder = new MediaRecorder(canvas.captureStream(30), { mimeType: 'video/webm;codecs=vp9' });
+    const chunks = [];
+    recorder.ondataavailable = e => chunks.push(e.data);
+    const timer = setInterval(paint, 33);
+    recorder.start();
+    await new Promise(r => setTimeout(r, ms));
+    recorder.stop();
+    await new Promise(r => { recorder.onstop = r; });
+    clearInterval(timer);
+    const bytes = new Uint8Array(await new Blob(chunks).arrayBuffer());
+    let binary = '';
+    for (const b of bytes) binary += String.fromCharCode(b);
+    return btoa(binary);
+  }, seconds * 1000);
+  await page.close();
+  return Buffer.from(base64, 'base64');
+}
+
 /** RGB values of a PNG at the given output pixels. */
 async function pixelsAt(browser, png, points) {
   const page = await browser.newPage();
@@ -1094,6 +1128,8 @@ test('the Director refuses mask options Render could not draw at the call, as a 
     const d = createDirector(followTabs(page), { startedAt: Date.now(), fps: 60, speed: 4 }, notes);
     await expect(d.mask('#email', { effect: 'spotlight', padding: d.page.getByRole('button') })).rejects.toThrow("d.mask with effect 'spotlight' has padding getByRole('button'); use a number");
     await expect(d.mask('#email', { effect: 'cover', color: 'red' })).rejects.toThrow("d.mask with effect 'cover' has color 'red'; use '#rrggbb'");
+    await expect(d.mask('#email', { effect: 'highlight', opacity: 0.4 })).rejects.toThrow("d.mask with effect 'highlight' takes color, blend, sweep, ease, padding or radius, not opacity");
+    await expect(d.mask('#email', { effect: 'highlight', blend: 'overlay' })).rejects.toThrow("d.mask with effect 'highlight' has blend 'overlay'; use 'multiply' or 'screen'");
     expect(notes.masks ?? []).toEqual([]);
   } finally { await browser.close(); }
 }, 30_000);
@@ -1210,6 +1246,55 @@ test('Render covers a masked element where it moves, blurs a fixed box past read
     // A mask Render cannot draw stops it, naming the mask.
     await expect(renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline, ...forRender(bare({ masks: [{ effect: 'blur', element: 4 }] }), dir) }))
       .rejects.toThrow('The masks cannot be drawn: Mask 0 (blur) follows element 4, which the Timeline does not record');
+  } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 60_000);
+
+test('Render highlights text as a selection sweeping in, tinting a light page and lifting a dark one, once where bands overlap, over a blur, under the Cursor, and Previews show it', async () => {
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-highlight-'));
+  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  try {
+    const sourcePath = join(dir, 'source.webm'), outputPath = join(dir, 'final.mp4');
+    await fs.writeFile(sourcePath, await textSource(browser, 1.6));
+    const timeline = { viewport: { width: 320, height: 240 }, duration: 1.5, pointer: [[0, 230, 40], [1.5, 230, 40]], events: [] };
+    const band = (x, y, more = {}) => ({ effect: 'highlight', box: { x, y, width: 140, height: 30 }, padding: 0, ...more });
+    const edit = bare({ masks: [
+      // Over the black bar on the light page, and the white one on the dark page.
+      band(10, 40),
+      band(170, 40, { blend: 'screen' }),
+      // Two bands on the light page, overlapping from 120 to 130.
+      band(10, 100), band(10, 120),
+      // A highlight over a blurred bar.
+      { effect: 'blur', box: { x: 10, y: 170, width: 140, height: 30 }, padding: 0 },
+      band(10, 170),
+    ] });
+    const render = await renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline, ...forRender(edit, dir) });
+    expect(render.masks[0]).toEqual({ effect: 'highlight', box: { x: 10, y: 40, width: 140, height: 30 }, start: 0, end: 1.5, frames: [1, 44] });
+    // 0.1 s in, the sweep has crossed a quarter of each band, from the left.
+    const [swept, ahead] = await pixelsAt(browser, await extractFrame(outputPath, 0.1), [[20, 45], [120, 45]]);
+    expect(swept[2] - swept[0]).toBeGreaterThan(40);
+    expect(Math.min(...ahead)).toBeGreaterThan(235);
+    // Swept, the band tints the light page and keeps its text black; on the dark page it lifts the
+    // background and keeps the text white. The default colors are a light and a dark selection blue.
+    const at = [[120, 45], [80, 55], [290, 45], [290, 55], [80, 110], [80, 125], [80, 185], [237, 47]];
+    const [light, text, dark, lightText, once, overlap, blurred, cursor] = await pixelsAt(browser, await extractFrame(outputPath, 0.8), at);
+    expect(light[0]).toBeGreaterThan(160); expect(light[0]).toBeLessThan(200); expect(light[2]).toBeGreaterThan(235);
+    expect(Math.max(...text)).toBeLessThan(40);
+    expect(dark[2]).toBeGreaterThan(90); expect(dark[2] - dark[0]).toBeGreaterThan(50);
+    expect(Math.min(...lightText)).toBeGreaterThan(225);
+    // Overlapping bands tint once, no darker where they overlap.
+    overlap.forEach((value, i) => expect(Math.abs(value - once[i])).toBeLessThan(8));
+    // A highlight over a blur tints it and keeps it blurred: the black bar under it shows only as a smudge.
+    expect(blurred[0]).toBeGreaterThan(60);
+    expect(blurred[2] - blurred[0]).toBeGreaterThan(15);
+    // The Cursor is drawn over the dark band as usual.
+    expect(Math.min(...cursor)).toBeGreaterThan(180);
+    // A Preview shows the highlight as the Final does.
+    const { files, tiles } = previewOf(dir, [['current', edit]]);
+    const [previewed] = await pixelsAt(browser, await composePreview({ sources: [sourcePath], timeline, tiles, files, at: 0.8 }), [[120, 45]]);
+    expect(previewed[0]).toBeLessThan(200); expect(previewed[2]).toBeGreaterThan(235);
+    // A highlight Render cannot draw stops it, naming the highlight.
+    await expect(renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline, ...forRender(bare({ masks: [band(10, 40, { opacity: 0.5 })] }), dir) }))
+      .rejects.toThrow('The masks cannot be drawn: Mask 0 (highlight) takes color, blend, sweep, ease, padding or radius, not opacity');
   } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 60_000);
 
