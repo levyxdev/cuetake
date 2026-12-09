@@ -308,7 +308,12 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     await wheel(step.delta, !call.turned && call.duration !== undefined ? call.duration : scrollMs(Math.hypot(step.delta.x, step.delta.y), { speed }));
     call.turned = true;
     const after = await settled(look, before);
-    if (same(after, before)) throw call.fail(`moved nothing: a wheel at ${at} did not scroll the ${step.container.role} at ${where(step.container.frame)}; the App may take the wheel itself, or something lies over it`);
+    const { ref } = step.container;
+    if (!same(after, before)) call.moved.add(ref);
+    // A container the wheel already moved in this call that moves no more is at its end, whatever its scroll
+    // bar reads: System Settings' sidebar reads 1 at its end, then 0.904 a moment later.
+    else if (call.moved.has(ref)) call.ended.add(ref);
+    else throw call.fail(`moved nothing: a wheel at ${at} did not scroll the ${step.container.role} at ${where(step.container.frame)}; the App may take the wheel itself, or something lies over it`);
     return after;
   }
   /**
@@ -322,7 +327,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
       if (!seen.box) throw call.fail('lost its element: the App no longer shows it, as when it replaces it or no longer lays it out; wait until the App settles before d.scroll');
       const step = scrollSteps(seen.box, seen.containers, { block, inline }).find(({ container, delta }) => {
         const far = Math.max(Math.abs(delta.x), Math.abs(delta.y)), done = times.get(container.ref) ?? 0;
-        return far >= 1 && (done === 0 || (done === 1 && far > CORRECTION_PX));
+        return far >= 1 && !call.ended.has(container.ref) && (done === 0 || (done === 1 && far > CORRECTION_PX));
       });
       if (!step) return;
       seen = await turn(step, { look, before: seen }, call);
@@ -338,9 +343,18 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
    * as for a passage the App no longer lays out.
    */
   async function reading(found) {
-    const ref = found && elementRef(found), containers = ref == null ? [] : await helper.request({ containers: { ref } });
+    const ref = found && elementRef(found);
+    let containers = ref == null ? [] : await helper.request({ containers: { ref } });
     if (!found || shows(found) || isPassage(found)) return { box: found?.frame ?? null, containers };
-    for (const up of await helper.request({ ancestors: { ref } })) {
+    let ups = await helper.request({ ancestors: { ref } });
+    // System Settings gives the buttons in its sidebar's rows below the fold no parent at all: the walk that
+    // found one knows its row.
+    if (!ups.length && found.parent != null) {
+      const { frame } = await helper.request({ read: { ref: found.parent } });
+      ups = [{ ref: found.parent, frame }, ...await helper.request({ ancestors: { ref: found.parent } })];
+      containers = await helper.request({ containers: { ref: found.parent } });
+    }
+    for (const up of ups) {
       if (up.ref === containers.at(-1)?.ref) break;
       if (shows(up)) return { box: up.frame, containers };
     }
@@ -455,7 +469,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     try {
       // A scroll may move the pointer onto a container, so it needs the Cursor shown, whether or not it does.
       clock.assertCursorShown();
-      const call = { fail, duration, turned: false }, searched = await seek(locator, { block, within }, call);
+      const call = { fail, duration, turned: false, moved: new Set(), ended: new Set() }, searched = await seek(locator, { block, within }, call);
       await bring(async () => reading(await resolveNow(locator)), { block, inline }, call);
       if (call.turned) {
         // The camera goes wide before the App scrolls and stays wide until it stops (camera.js).

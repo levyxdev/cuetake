@@ -2751,7 +2751,8 @@ test('a key or combination names the macOS key code to post, the modifiers to ho
  * `laidOut: 'view'` only the lines that meet its container's view; `visible` is the range of it that shows (all by
  * default, those lines with `laidOut: 'view'`), and `fontSize` may be a function of a character. An element with
  * `placedInView` reports a frame of no size outside the window until it meets its container's view, as the buttons in
- * System Settings' sidebar rows below the fold do, while the rows report theirs.
+ * System Settings' sidebar rows below the fold do, while the rows report theirs, and meanwhile has no Accessibility
+ * parent: its `ancestors` and `containers` are none, and only a walk of the tree finds it in its row.
  */
 function fakeHelper(windows, { covered = () => null, focused = { role: 'AXTextArea' }, titleBar = () => null, clicked = () => {}, sound = true, lag = 0 } = {}) {
   const refs = [], posted = [];
@@ -2772,7 +2773,8 @@ function fakeHelper(windows, { covered = () => null, focused = { role: 'AXTextAr
   const meets = (child, c) => { const f = frameOf(child), v = frameOf(c); return f.y + f.height > v.y && f.y < v.y + v.height; };
   const exposed = e => ancestors(e).every((a, i, all) => a.content?.exposes !== 'view' || meets(all[i + 1] ?? e, a));
   const placed = e => { const up = parents.get(e); return up?.content?.exposes !== 'indexed' || meets(e, up); };
-  const frameNow = e => e.placedInView && !meets(e, ancestors(e).findLast(a => a.content)) ? { x: -901, y: 893, width: 0, height: 0 }
+  const orphan = e => e.placedInView && !meets(e, ancestors(e).findLast(a => a.content));
+  const frameNow = e => orphan(e) ? { x: -901, y: 893, width: 0, height: 0 }
     : placed(e) ? frameOf(e) : { ...frameOf(e), width: 0, height: 0 };
   // The rows a container with indexed children shows, and the one holding `element`.
   const rowsOf = (c, element) => {
@@ -2815,13 +2817,13 @@ function fakeHelper(windows, { covered = () => null, focused = { role: 'AXTextAr
       if (kind === 'titleBar') return titleBar(refs[body.ref]);
       if (kind === 'find') {
         return descendants(refs[body.within]).filter(e => exposed(e) && (!body.roles || body.roles.some(r => r.role === e.role && (!r.subrole || r.subrole === e.subrole))) && (!body.identifier || e.identifier === body.identifier))
-          .map(e => body.values ? { ...summary(e), value: e.value ?? null, parent: ref(parents.get(e)) } : summary(e));
+          .map(e => ({ ...summary(e), parent: ref(parents.get(e)), ...(body.values && { value: e.value ?? null }) }));
       }
       if (kind === 'read') { const e = refs[body.ref]; return { value: e.value ?? null, text: e.text ?? '', frame: frameNow(e) }; }
       if (kind === 'container') return container(refs[body.ref]);
-      if (kind === 'ancestors') return ancestors(refs[body.ref]).slice(1).reverse().map(a => ({ ref: ref(a), role: a.role, frame: frameNow(a) }));
+      if (kind === 'ancestors') return orphan(refs[body.ref]) ? [] : ancestors(refs[body.ref]).slice(1).reverse().map(a => ({ ref: ref(a), role: a.role, frame: frameNow(a) }));
       if (kind === 'containers' && body.within !== undefined) return descendants(refs[body.within]).filter(e => e.content).map(c => container(c));
-      if (kind === 'containers') return ancestors(refs[body.ref]).filter(a => a.content).map(c => container(c, refs[body.ref]));
+      if (kind === 'containers') return orphan(refs[body.ref]) ? [] : ancestors(refs[body.ref]).filter(a => a.content).map(c => container(c, refs[body.ref]));
       if (kind === 'hit') return body.points.map(point => covered(point) === true ? { ref: null, nothing: true } : covered(point) ? { ref: null, covered: covered(point) } : { ref: containerAt(point, body.axis) && ref(containerAt(point, body.axis)) });
       if (kind === 'wheel') {
         for (const [axis, delta] of [['x', body.dx], ['y', body.dy]]) {
@@ -3264,6 +3266,15 @@ test('d.scroll in an App takes a scroll bar reading a hair short of its end as t
   await expect(searching.scroll(row(searching, 100))).rejects.toThrow(/ found nothing to scroll to in the AXScrollArea at 20, 60, 1160×680, searching it from 50% of the way down to its end and back up to its start;/);
 });
 
+test('d.scroll in an App stops a container that already moved in the call and then moves nothing, as at its end, though its scroll bar reads short of it', async () => {
+  // System Settings' sidebar reads 1 right after a scroll to its end, then 0.904 a moment later.
+  const windows = longList();
+  windows[0].children[1].barEnd = 0.9;
+  const helper = fakeHelper(windows), notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] }, d = appDirector(helper, notes);
+  expect(await d.scroll(row(d, 99), { block: 'center' })).toEqual({ x: 20, y: 700, width: 1160, height: 40 });
+  expect(notes.scrolls).toHaveLength(1);
+});
+
 test('d.scroll in an App fails as having moved nothing when a turn changes neither a frame nor a scroll bar, naming the call, its second and where the wheel turned', async () => {
   const windows = longList();
   windows[0].children[1].stuck = true;
@@ -3363,7 +3374,7 @@ test('d.scroll in an App notes its scroll from when the call starts, before the 
 });
 
 // System Settings' sidebar: 80 rows of 30 points in a scroll area 700 high, each holding a button that reports a frame
-// of no size outside the window until its row meets the view.
+// of no size outside the window, and no Accessibility parent, until its row meets the view.
 const settingsSidebar = () => {
   const panes = Array.from({ length: 80 }, (_, i) => i === 40 ? 'printerAndScanner' : `pane${i}`);
   return [{ role: 'AXWindow', subrole: 'AXStandardWindow', title: 'System Settings', focused: true, frame: { x: 0, y: 0, width: 1200, height: 760 }, children: [

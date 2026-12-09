@@ -208,7 +208,9 @@ import CoreGraphics
       if let roles, !roles.contains(where: { $0.0 == role && ($0.1 == nil || $0.1 == subrole) }) { return }
       if let identifier, AX.value(element, kAXIdentifierAttribute) as? String != identifier { return }
       var summary = self.summary(element)
-      if values { summary["value"] = json(AX.value(element, kAXValueAttribute)); summary["parent"] = ref(parent) }
+      // The parent the walk found it in: some Apps expose an element with no AXParent of its own (AX.ancestors).
+      summary["parent"] = ref(parent)
+      if values { summary["value"] = json(AX.value(element, kAXValueAttribute)) }
       found.append(summary)
     }
     return found
