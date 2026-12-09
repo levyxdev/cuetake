@@ -1,6 +1,6 @@
-import { ALIGNS, APPS, clockOf, followMask, maskOptions, options } from './director.js';
+import { ALIGNS, APPS, CORRECTION_PX, clockOf, followMask, maskOptions, options } from './director.js';
 import { appLocators, containersOf, isAppLocator, isAppWindow, resolveAll, resolveNow, resolveOne, resolveWindow, windowOf } from './app-locators.js';
-import { SEARCH_STEP, placeOf, restSpots, rowsAway, scrollSteps, scrollsAlong } from './app-scroll.js';
+import { SEARCH_STEP, passagePlace, placeOf, restSpots, rowsAway, scrollSteps, scrollsAlong } from './app-scroll.js';
 import { titleBarSpot } from './desktop.js';
 import { ease, landing, pauseMs, random, reach, scrollMs, typingDelays } from './motion.js';
 import { macKeys } from './mac-keys.js';
@@ -11,11 +11,17 @@ const FIELDS = new Set(['AXTextField', 'AXTextArea', 'AXComboBox', 'AXSearchFiel
 const isField = ({ role, subrole } = {}) => FIELDS.has(role) || FIELDS.has(subrole);
 // Characters typed as their key, since a text field takes them as a key press, not as text.
 const TYPED_AS_KEYS = { '\n': 'Enter', '\t': 'Tab' };
+// How many times d.scroll turns toward a passage the App has not laid out before it searches for it instead.
+const PASSAGE_TURNS = 3;
 // How long a window clicked into may take to come in front, and how often the Director looks.
 const SWITCH_TIMEOUT_MS = 3000, SWITCH_POLL_MS = 50;
 // The widest a title bar's empty stretch counts as a target, in points: a person aims at a spot of it, not the whole bar.
 const TITLE_BAR_AIM = 24;
 const where = ({ x, y, width, height }) => `${Math.round(x)}, ${Math.round(y)}, ${Math.round(width)}×${Math.round(height)}`;
+// Some Apps report stale frames for a moment after a scroll, so after each turn of the wheel the Director reads them this
+// often until two reads in a row agree on something new, or for at most this long, when a turn that changed nothing fails.
+const SETTLE_READ_MS = 50, SETTLE_MS = 1000;
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 // Process taps, which record an App's Sound, came with macOS 14.2 (ADR 0015).
 const NO_SOUND = 'has nothing to hear: this Mac records no Sound of Apps, since recording it needs macOS 14.2 or later; update macOS, or remove the call to record the picture alone';
 
@@ -258,23 +264,78 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
   }
   /**
    * Puts the pointer where a wheel reaches a step's container along `axis`: where it rests when a wheel
-   * there does, else the spot of what shows of it nearest the middle that a wheel reaches.
+   * there does, else the spot of what shows of it nearest the middle that a wheel reaches. Where none
+   * does, it fails, naming the App whose window covers the container as a press does.
    */
   async function onto({ container, shown }, axis, fail) {
     const [here] = await helper.request({ hit: { points: [cursor], axis } });
     if (here.ref === container.ref) return;
     const spots = restSpots(shown).map(({ x, y }) => ({ x: round(x), y: round(y) }));
-    const spot = spots[(await helper.request({ hit: { points: spots, axis } })).findIndex(hit => hit.ref === container.ref)];
-    if (!spot) throw fail(`cannot reach the ${container.role} at ${where(container.frame)}: no part of it a wheel would scroll shows`);
-    await glide(spot);
+    const hits = await helper.request({ hit: { points: spots, axis } }), reached = hits.findIndex(hit => hit.ref === container.ref);
+    if (reached >= 0) return glide(spots[reached]);
+    const named = `the ${container.role} at ${where(container.frame)}`, covered = hits.findIndex(hit => hit.covered);
+    if (covered >= 0) throw fail(`cannot scroll ${named}: it is covered by a window of ${hits[covered].covered} at ${Math.round(spots[covered].x)}, ${Math.round(spots[covered].y)}; close or move that window, then record again`);
+    throw fail(`cannot reach ${named}: no part of it a wheel would scroll shows`);
   }
-  /** Turns the wheel over `container` by `dy` points at the page's pace, then looks at what it brought into view; answers when it started. */
-  async function turn(container, dy, fail) {
-    await onto({ container, shown: container.frame }, 'y', fail);
-    const t = now();
-    await wheel({ x: 0, y: dy }, scrollMs(Math.abs(dy), { speed }));
-    await pause('look');
-    return t;
+  /** Reads with `look` until two reads in a row agree on something other than `before`, or SETTLE_MS pass; returns the last read. */
+  async function settled(look, before) {
+    const deadline = Date.now() + SETTLE_MS;
+    for (let last = await look(); ;) {
+      await wait(SETTLE_READ_MS);
+      const next = await look();
+      if ((same(next, last) && !same(next, before)) || Date.now() >= deadline) return next;
+      last = next;
+    }
+  }
+  /**
+   * Turns a container once, as one of `scrollSteps` says: puts the pointer where a wheel reaches it
+   * (onto), turns the wheel by the step's delta over `duration` ms, then waits until what `look` reads
+   * settles (settled), and returns that. `before` is what `look` read before the turn: when the turn
+   * changed none of it, neither a frame nor a scroll bar, it fails as having moved nothing. `span.t`
+   * notes when the call's first wheel turned, for its one scroll in the notes.
+   */
+  async function turn(step, { look, before, duration, span, fail }) {
+    await onto(step, step.delta.y ? 'y' : 'x', fail);
+    const at = `(${Math.round(cursor.x)}, ${Math.round(cursor.y)})`;
+    span.t ??= now();
+    await wheel(step.delta, duration);
+    const after = await settled(look, before);
+    if (same(after, before)) throw fail(`moved nothing: a wheel at ${at} did not scroll the ${step.container.role} at ${where(step.container.frame)}; the App may take the wheel itself, or something lies over it`);
+    return after;
+  }
+  /**
+   * Turns containers, outermost first, until what `look` reads, the element's `box` and its `containers`,
+   * needs no turn more by `scrollSteps`: each container once, and once more only to correct the element
+   * still more than CORRECTION_PX off. Each turn plans from what settled after the last one. `duration`
+   * fixes the first turn; the others take the page's pace.
+   */
+  async function bring(look, { block, inline, duration, span, fail }) {
+    const times = new Map();
+    for (let seen = await look(); ;) {
+      if (!seen.box) throw fail('lost its element: the App no longer shows it, as when it replaces it or no longer lays it out; wait until the App settles before d.scroll');
+      const step = scrollSteps(seen.box, seen.containers, { block, inline }).find(({ container, delta }) => {
+        const far = Math.max(Math.abs(delta.x), Math.abs(delta.y)), done = times.get(container.ref) ?? 0;
+        return far >= 1 && (done === 0 || (done === 1 && far > CORRECTION_PX));
+      });
+      if (!step) return;
+      const ms = times.size === 0 && duration !== undefined ? duration : scrollMs(Math.hypot(step.delta.x, step.delta.y), { speed });
+      seen = await turn(step, { look, before: seen, duration: ms, span, fail });
+      times.set(step.container.ref, (times.get(step.container.ref) ?? 0) + 1);
+    }
+  }
+  /**
+   * How far the container of a passage the App has not laid out must scroll vertically to put it where
+   * `block` says, from its place in its element's whole text against the part that shows (passagePlace):
+   * { container, dy }, or null where the App shows no part of the text to measure against.
+   */
+  async function passageAway({ element, range }, block) {
+    const { visible } = await helper.request({ textOf: { ref: element.ref } });
+    if (!visible?.length) return null;
+    const [shown] = await helper.request({ textBounds: { ref: element.ref, ranges: [visible] } });
+    const containers = await helper.request({ containers: { ref: element.ref } }), container = containers.findLast(c => scrollsAlong(c, 'y'));
+    if (!shown || !container) return null;
+    const dy = scrollSteps(passagePlace(range, visible, shown), containers, { block, inline: 'nearest' }).find(step => step.container.ref === container.ref).delta.y;
+    return dy ? { container, dy } : null;
   }
   /**
    * The container `within` names, among `all`, its window's: the element it matches when that is a
@@ -291,24 +352,41 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
   }
   /**
    * Brings an element the App has not exposed to Accessibility yet, or not placed, into view, as a person
-   * would find it, for `scroll` to scroll straight to: toward its row where its list numbers its rows,
-   * else by searching the container `within` names, or its window's only container that scrolls
-   * vertically, SEARCH_STEP of its view at a time, down to its end, then up to its start. Answers when its
-   * first wheel turned, `t`, and whether it searched; null when the element shows already.
+   * would find it, for `bring` to scroll straight to: toward its row where its list numbers its rows,
+   * toward a passage of text as far as its place in the text shows (passageAway), else by searching the
+   * container `within` names, or its window's only container that scrolls vertically, SEARCH_STEP of its
+   * view at a time, down to its end, then up to its start. Each turn is one of `turn`'s, pausing after it
+   * to look at what it brought into view, within the call's `span`. Answers whether it searched.
    */
-  async function seek(locator, within, fail) {
+  async function seek(locator, { block, within }, span, fail) {
     const shows = found => found?.frame?.width > 0 && found.frame.height > 0;
-    let element = await resolveNow(locator), t = null;
-    if (shows(element)) return null;
+    let element = await resolveNow(locator);
+    if (shows(element)) return false;
+    // `container`, as `look` reads it, turned by `dy` points: what `look` reads once it settles.
+    const down = async (container, dy, look) => {
+      const after = await turn({ container, delta: { x: 0, y: dy }, shown: container.frame }, { look, before: container, duration: scrollMs(Math.abs(dy), { speed }), span, fail });
+      await pause('look');
+      return after;
+    };
     // A row's index against those of the rows its list shows tells which way it lies, and about how far.
-    let listed = element?.ref != null && (await helper.request({ containers: { ref: element.ref } })).findLast(c => c.rows && scrollsAlong(c, 'y'));
+    const listOf = async ({ ref }, list) => (await helper.request({ containers: { ref } })).findLast(c => c.rows && scrollsAlong(c, 'y') && (!list || c.ref === list.ref)) ?? null;
+    let listed = element?.ref != null && await listOf(element);
     while (listed && rowsAway(listed.rows, listed.frame)) {
-      const at = await turn(listed, rowsAway(listed.rows, listed.frame), fail);
-      t ??= at;
+      const holder = element, list = listed;
+      await down(list, rowsAway(list.rows, list.frame), () => listOf(holder, list));
       element = await resolveNow(locator);
-      if (shows(element)) return { t, searched: false };
-      const next = element?.ref != null && (await helper.request({ containers: { ref: element.ref } })).find(c => c.ref === listed.ref && c.rows);
-      listed = next?.vertical !== listed.vertical ? next : null;
+      if (shows(element)) return false;
+      const next = element?.ref != null && await listOf(element, list);
+      listed = next?.vertical !== list.vertical ? next : null;
+    }
+    // A passage's place in its element's whole text against the part that shows tells which way it lies, and about how far.
+    for (let turns = 0; element?.ref === null && turns < PASSAGE_TURNS; turns++) {
+      const away = await passageAway(element, block);
+      if (!away) break;
+      const { ref } = element.element;
+      await down(away.container, away.dy, async () => (await helper.request({ containers: { ref } })).find(c => c.ref === away.container.ref) ?? null);
+      element = await resolveNow(locator);
+      if (shows(element)) return false;
     }
     const window = await windowOf(within ?? locator), all = window ? await helper.request({ containers: { within: window.ref } }) : [];
     const it = 'found nothing to scroll to';
@@ -322,14 +400,13 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
       }
       [container] = searchable;
     }
+    const look = async () => (await helper.request({ containers: { within: window.ref } })).find(c => c.ref === container.ref) ?? null;
     const from = container.vertical;
     let farthest = from;
     for (const way of [1, -1]) {
       while (way > 0 ? container.vertical < 1 : container.vertical > 0) {
-        const at = await turn(container, way * Math.round(SEARCH_STEP * container.frame.height), fail);
-        t ??= at;
-        if (shows(await resolveNow(locator))) return { t, searched: true };
-        const next = (await helper.request({ containers: { within: window.ref } })).find(c => c.ref === container.ref);
+        const next = await down(container, way * Math.round(SEARCH_STEP * container.frame.height), look);
+        if (shows(await resolveNow(locator))) return true;
         if (!next || next.vertical === container.vertical) break;
         container = next;
         farthest = Math.max(farthest, container.vertical);
@@ -339,37 +416,39 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
   }
   /**
    * Scrolls until the element shows where `block` (vertically) and `inline` (horizontally) put it in
-   * what scrolls it, as a person turns a wheel or swipes a trackpad, at the page's pace. The pointer
-   * stays where it rests when a wheel there reaches the container, else glides onto what shows of it
-   * first. An element the App has not exposed or placed yet it finds first (seek), in the same scroll.
-   * Returns the element's box in Desktop points.
+   * what scrolls it, as a person turns a wheel or swipes a trackpad, at the page's pace: the outermost
+   * container first, then each one inside it, diagonally where one scrolls both ways (bring). An element
+   * the App has not exposed or placed yet it finds first (seek), in the same scroll. A container at its
+   * end stops there, and an element already where asked scrolls nothing. Returns the element's box in
+   * Desktop points. Every failure starts with the call and the second it started at.
    */
   async function scroll(locator, opts) {
     const { duration, block = 'start', inline = 'nearest', within } = options(opts, 'duration');
     for (const [name, value] of [['block', block], ['inline', inline]]) if (!ALIGNS.includes(value)) throw new Error(`d.scroll needs ${name} ${ALIGNS.map(a => `'${a}'`).join(', ')}, not '${value}'`);
     if (!isAppLocator(locator)) throw new Error("d.scroll needs a locator of the App, such as d.page.getByRole('row', { name: 'Privacy' })");
     if (within !== undefined && !isAppLocator(within)) throw new Error(`d.scroll needs within as a locator of the App that names a container or an element inside it, such as d.page.getByRole('list'), not ${typeof within === 'string' ? `'${within}'` : within}`);
-    const start = time(), fail = text => new Error(`d.scroll(${locator}) at ${start.toFixed(1)} s ${text}`), turned = new Set();
-    const sought = await seek(locator, within, fail);
-    let t = sought?.t ?? null;
-    for (;;) {
-      const { ref, frame } = await resolveOne(locator);
-      const step = scrollSteps(frame, await helper.request({ containers: { ref } }), { block, inline })
-        .find(({ container, delta }) => !turned.has(container.ref) && Math.max(Math.abs(delta.x), Math.abs(delta.y)) >= 1);
-      if (!step) break;
-      await onto(step, step.delta.y ? 'y' : 'x', fail);
-      t ??= now();
-      await wheel(step.delta, turned.size === 0 && duration !== undefined ? duration : scrollMs(Math.hypot(step.delta.x, step.delta.y), { speed }));
-      turned.add(step.container.ref);
+    const call = `d.scroll(${locator}) at ${time().toFixed(1)} s`, fail = text => new Error(`${call} ${text}`), span = { t: null };
+    try {
+      // A scroll may move the pointer onto a container, so it needs the Cursor shown, whether or not it does.
+      clock.assertCursorShown();
+      const searched = await seek(locator, { block, within }, span, fail);
+      // A passage scrolls in the containers of the text element around it. One the App no longer lays out has no box.
+      const look = async () => {
+        const found = await resolveNow(locator), ref = found?.ref ?? found?.element?.ref;
+        return { box: found?.frame ?? null, containers: ref == null ? [] : await helper.request({ containers: { ref } }) };
+      };
+      await bring(look, { block, inline, duration, span, fail });
+      if (span.t !== null) {
+        // The camera goes wide before the App scrolls and stays wide until it stops (camera.js).
+        const end = now();
+        scrolls.push({ t: span.t, end });
+        if (searched) searches.push({ call: String(locator), t: span.t, end });
+        await pause('afterScroll');
+      }
+      return (await resolveOne(locator)).frame;
+    } catch (error) {
+      throw error.message.startsWith(call) ? error : new Error(`${call}: ${error.message}`, { cause: error });
     }
-    if (t !== null) {
-      // The camera goes wide before the App scrolls and stays wide until it stops (camera.js).
-      const end = now();
-      scrolls.push({ t, end });
-      if (sought?.searched) searches.push({ call: String(locator), t, end });
-      await pause('afterScroll');
-    }
-    return (await resolveOne(locator)).frame;
   }
   return {
     /** The window in front, whichever App owns it, offering Accessibility locators. */
