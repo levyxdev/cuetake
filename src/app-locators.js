@@ -36,7 +36,7 @@ const TEXT_ELEMENTS = new Set(['AXTextArea']);
 const isTextElement = element => TEXT_ELEMENTS.has(element.role);
 const WINDOW = Symbol('window');
 const POLL_MS = 100, READ_TIMEOUT_MS = 10_000, WAIT_TIMEOUT_MS = 30_000;
-const RESOLVE = Symbol('resolve'), MATCHES = Symbol('matches'), NOW = Symbol('now'), SCOPE = Symbol('scope');
+const RESOLVE = Symbol('resolve'), MATCHES = Symbol('matches'), NOW = Symbol('now'), SCOPE = Symbol('scope'), CONTAINERS = Symbol('containers');
 
 /** The AX roles an ARIA role or a raw AX role names, as `{ role, subrole }`. */
 function axRoles(role) {
@@ -249,6 +249,13 @@ export function appLocators(helper, apps = [], { arrange = false } = {}) {
       [MATCHES]: () => resolve(steps),
       [NOW]: () => single(steps),
       [SCOPE]: async () => (await resolve(steps.slice(0, 1)))[0] ?? null,
+      [CONTAINERS]: async () => {
+        const [window] = await resolve(steps.slice(0, 1));
+        if (!window) return [];
+        const all = await helper.request({ containers: { within: window.ref } });
+        const named = containerSteps(await helper.request({ find: { within: window.ref, roles: null, identifier: null, values: true } }), all.map(c => c.ref));
+        return all.map(c => ({ ...c, within: named.get(c.ref) ? describe([steps[0], named.get(c.ref)]) : null }));
+      },
     };
     return new Proxy(methods, {
       get(target, prop) {
@@ -327,6 +334,49 @@ export function treeLines({ app, bundle, windows, truncated }) {
   return lines;
 }
 
+/** The locators that might name an element, as single steps: by its own test id, by role and its name, then by role alone. */
+function namings(element) {
+  const aria = ariaRole(element.role, element.subrole), name = normal(nameOf(element)), line = nameOf(element).split('\n')[0].trim();
+  return [
+    ...(element.identifier && !element.identifier.startsWith('_NS:') ? [{ testId: element.identifier }] : []),
+    ...(line ? [{ role: aria, name: line, exact: false }] : []),
+    // A long static text's value is cut short in `cuetake tree`, so only a short name is matched whole.
+    ...(name && name !== line && name.length < 80 ? [{ role: aria, name, exact: true }] : []),
+    { role: aria }, ...(aria === element.role ? [] : [{ role: element.role }]),
+  ];
+}
+
+/**
+ * How `d.scroll`'s `within` names each container among `elements`, the elements of one window (find's
+ * answer with values: { ref, parent, role, subrole, title, ..., value }), `containers` being the refs of
+ * those that scroll: a Map from ref to the step that matches only the container itself, else only one
+ * element inside it that no other container inside it holds, the shallowest first, so the container is
+ * the innermost one holding what it matches; null where no step matches only one.
+ */
+export function containerSteps(elements, containers) {
+  const scrolls = new Set(containers), children = new Map(), byRole = new Map(), byId = new Map();
+  for (const element of elements) {
+    for (const [map, key] of [[children, element.parent], [byRole, element.role], [byId, element.identifier]]) map.set(key, [...map.get(key) ?? [], element]);
+  }
+  const count = step => step.testId !== undefined ? (byId.get(step.testId) ?? []).length
+    : axRoles(step.role).flatMap(({ role, subrole }) => (byRole.get(role) ?? []).filter(e => !subrole || e.subrole === subrole))
+      .filter(e => step.name === undefined || matches(nameOf(e), step.name, step.exact)).length;
+  const stepOf = ref => {
+    // Breadth first from the container, leaving out the containers inside it and what they hold.
+    for (let level = elements.filter(e => e.ref === ref); level.length; level = level.flatMap(e => (children.get(e.ref) ?? []).filter(child => !scrolls.has(child.ref)))) {
+      for (const element of level) {
+        const step = namings(element).find(naming => count(naming) === 1);
+        if (step) return step;
+      }
+    }
+    return null;
+  };
+  return new Map(containers.map(ref => [ref, stepOf(ref)]));
+}
+
+/** How a step reads as the start of a locator, as `cuetake tree` prints it after its window. */
+const stepText = step => describe([{ window: 'front' }, step]).slice('d.page.'.length);
+
 /** Whether `target` is a locator of an App. */
 export const isAppLocator = target => typeof target?.[RESOLVE] === 'function';
 
@@ -341,3 +391,9 @@ export const resolveNow = target => target[NOW]();
 
 /** The window an App locator looks in now, { ref, frame, ... }, or null. */
 export const windowOf = target => target[SCOPE]();
+
+/**
+ * The containers of the window an App locator looks in, as the helper lists them ({ ref, role, frame,
+ * vertical, horizontal }), each with `within`, the locator that names it for `d.scroll`, or null.
+ */
+export const containersOf = target => target[CONTAINERS]();

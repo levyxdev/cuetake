@@ -1,5 +1,5 @@
 import { ALIGNS, APPS, clockOf, followMask, maskOptions, options } from './director.js';
-import { appLocators, isAppLocator, isAppWindow, resolveAll, resolveNow, resolveOne, resolveWindow, windowOf } from './app-locators.js';
+import { appLocators, containersOf, isAppLocator, isAppWindow, resolveAll, resolveNow, resolveOne, resolveWindow, windowOf } from './app-locators.js';
 import { SEARCH_STEP, placeOf, restSpots, rowsAway, scrollSteps, scrollsAlong } from './app-scroll.js';
 import { titleBarSpot } from './desktop.js';
 import { ease, landing, pauseMs, random, reach, scrollMs, typingDelays } from './motion.js';
@@ -277,13 +277,26 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     return t;
   }
   /**
+   * The container `within` names, among `all`, its window's: the element it matches when that is a
+   * container, else the innermost container holding it. A search scrolls it vertically, so it must.
+   */
+  async function containerOf(within, all, fail) {
+    let found;
+    try { found = await resolveOne(within); } catch (error) { throw fail(`cannot search within ${within}: ${error.message}`); }
+    const ref = found.ref ?? found.element.ref;
+    const container = all.find(c => c.ref === ref) ?? (await helper.request({ containers: { ref } })).at(-1);
+    if (!container) throw fail(`cannot search within ${within}: no container holds it`);
+    if (!scrollsAlong(container, 'y')) throw fail(`cannot search within ${within}: the ${container.role} at ${where(container.frame)} that holds it does not scroll vertically`);
+    return container;
+  }
+  /**
    * Brings an element the App has not exposed to Accessibility yet, or not placed, into view, as a person
    * would find it, for `scroll` to scroll straight to: toward its row where its list numbers its rows,
-   * else by searching its window's only container that scrolls vertically, SEARCH_STEP of its view at a
-   * time, down to its end, then up to its start. Answers when its first wheel turned, `t`, and whether it
-   * searched; null when the element shows already.
+   * else by searching the container `within` names, or its window's only container that scrolls
+   * vertically, SEARCH_STEP of its view at a time, down to its end, then up to its start. Answers when its
+   * first wheel turned, `t`, and whether it searched; null when the element shows already.
    */
-  async function seek(locator, fail) {
+  async function seek(locator, within, fail) {
     const shows = found => found?.frame?.width > 0 && found.frame.height > 0;
     let element = await resolveNow(locator), t = null;
     if (shows(element)) return null;
@@ -297,11 +310,18 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
       const next = element?.ref != null && (await helper.request({ containers: { ref: element.ref } })).find(c => c.ref === listed.ref && c.rows);
       listed = next?.vertical !== listed.vertical ? next : null;
     }
-    const window = await windowOf(locator), all = window ? await helper.request({ containers: { within: window.ref } }) : [];
-    const searchable = all.filter(c => scrollsAlong(c, 'y')), it = 'found nothing to scroll to';
-    if (!searchable.length) throw fail(`${it}, and no container of its window scrolls vertically to search; it may not show yet: wait for it with waitFor, or open what holds it first`);
-    if (searchable.length > 1) throw fail(`${it}, and its window has ${searchable.length} containers that scroll vertically to search: ${searchable.map(c => `${c.role} at ${where(c.frame)}`).join('; ')}; d.scroll cannot tell yet which holds it`);
-    let [container] = searchable;
+    const window = await windowOf(within ?? locator), all = window ? await helper.request({ containers: { within: window.ref } }) : [];
+    const it = 'found nothing to scroll to';
+    let container = within && await containerOf(within, all, fail);
+    if (!container) {
+      const searchable = all.filter(c => scrollsAlong(c, 'y'));
+      if (!searchable.length) throw fail(`${it}, and no container of its window scrolls vertically to search; it may not show yet: wait for it with waitFor, or open what holds it first`);
+      if (searchable.length > 1) {
+        const listed = (await containersOf(locator)).filter(c => scrollsAlong(c, 'y')).map(c => `${c.role} at ${where(c.frame)}${c.within ? `, within: ${c.within}` : ', which no locator names'}`);
+        throw fail(`${it}, and its window has ${listed.length} containers that scroll vertically to search: ${listed.join('; ')}; pass the one that holds it as within`);
+      }
+      [container] = searchable;
+    }
     const from = container.vertical;
     let farthest = from;
     for (const way of [1, -1]) {
@@ -325,11 +345,12 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
    * Returns the element's box in Desktop points.
    */
   async function scroll(locator, opts) {
-    const { duration, block = 'start', inline = 'nearest' } = options(opts, 'duration');
+    const { duration, block = 'start', inline = 'nearest', within } = options(opts, 'duration');
     for (const [name, value] of [['block', block], ['inline', inline]]) if (!ALIGNS.includes(value)) throw new Error(`d.scroll needs ${name} ${ALIGNS.map(a => `'${a}'`).join(', ')}, not '${value}'`);
     if (!isAppLocator(locator)) throw new Error("d.scroll needs a locator of the App, such as d.page.getByRole('row', { name: 'Privacy' })");
+    if (within !== undefined && !isAppLocator(within)) throw new Error(`d.scroll needs within as a locator of the App that names a container or an element inside it, such as d.page.getByRole('list'), not ${typeof within === 'string' ? `'${within}'` : within}`);
     const start = time(), fail = text => new Error(`d.scroll(${locator}) at ${start.toFixed(1)} s ${text}`), turned = new Set();
-    const sought = await seek(locator, fail);
+    const sought = await seek(locator, within, fail);
     let t = sought?.t ?? null;
     for (;;) {
       const { ref, frame } = await resolveOne(locator);

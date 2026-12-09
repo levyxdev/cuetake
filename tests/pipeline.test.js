@@ -3224,11 +3224,41 @@ test('d.scroll in an App that searched both ways without finding the element fai
   expect(await d.page.getByRole('text', { name: 'Row 0', exact: true }).isVisible()).toBe(true);
 });
 
-test('d.scroll in an App does not search a window with several containers that scroll vertically', async () => {
+// lazyList's rows in a sidebar 560 points wide, beside a pane 580 points wide that also exposes only what meets its view: a text area, then 60 notes of 40 points.
+const sidebarAndPane = () => {
   const windows = lazyList('view'), [list] = windows[0].children.splice(1, 1);
-  windows[0].children.push({ ...list, frame: { ...list.frame, width: 560 } }, { role: 'AXScrollArea', frame: { x: 600, y: 60, width: 580, height: 680 }, content: { width: 580, height: 2000 }, children: [] });
-  const d = appDirector(fakeHelper(windows));
-  await expect(d.scroll(row(d, 50))).rejects.toThrow(/ at \d+\.\d s found nothing to scroll to, and its window has 2 containers that scroll vertically to search: AXScrollArea at 20, 60, 560×680; AXScrollArea at 600, 60, 580×680; d\.scroll cannot tell yet which holds it$/);
+  windows[0].children.push({ ...list, frame: { ...list.frame, width: 560 } }, { role: 'AXScrollArea', frame: { x: 600, y: 60, width: 580, height: 680 }, content: { width: 580, height: 2480, exposes: 'view' }, children: [
+    { role: 'AXTextArea', frame: { x: 600, y: 60, width: 580, height: 40 }, value: '' },
+    ...Array.from({ length: 60 }, (_, i) => ({ role: 'AXStaticText', title: `Note ${i}`, frame: { x: 600, y: 100 + i * 40, width: 580, height: 40 } })),
+  ] });
+  return windows;
+};
+
+test('d.scroll in an App does not search a window with several containers that scroll vertically, listing each with the locator within takes', async () => {
+  const windows = sidebarAndPane();
+  windows[0].children.push({ role: 'AXScrollArea', frame: { x: 0, y: 740, width: 1200, height: 20 }, content: { width: 1200, height: 400 }, children: [] });
+  const helper = fakeHelper(windows), d = appDirector(helper);
+  await expect(d.scroll(row(d, 50))).rejects.toThrow(/ at \d+\.\d s found nothing to scroll to, and its window has 3 containers that scroll vertically to search: AXScrollArea at 20, 60, 560×680, within: d\.page\.getByRole\('text', \{ name: 'Row 0' \}\); AXScrollArea at 600, 60, 580×680, within: d\.page\.getByRole\('textbox'\); AXScrollArea at 0, 740, 1200×20, which no locator names; pass the one that holds it as within$/);
+  expect(helper.posted.some(p => p.wheel)).toBe(false);
+  // Where the element shows already, within is not needed, and is not looked at.
+  expect(await d.scroll(row(d, 5), { within: d.page.getByTestId('nowhere') })).toEqual({ x: 20, y: 128, width: 1160, height: 40 });
+});
+
+test('d.scroll in an App searches only the container within names, by the container or an element inside it', async () => {
+  const helper = fakeHelper(sidebarAndPane()), notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] }, d = appDirector(helper, notes), turns = turnsOf(helper);
+  const [sidebar, pane] = helper.windows[0].children.slice(1);
+  // Note 30 lies 1240 points down the pane; it shows after two turns of 80% of the view, then the pane scrolls straight to it.
+  expect(await d.scroll(d.page.getByRole('text', { name: 'Note 30', exact: true }), { within: d.page.getByRole('textbox') })).toEqual({ x: 600, y: 128, width: 580, height: 40 });
+  expect(turns).toEqual([544, 544, 84]);
+  expect(helper.posted.filter(p => p.wheel).every(p => p.wheel.x >= 600)).toBe(true);
+  expect(sidebar.scrolled.y).toBe(0);
+  expect(pane.scrolled.y).toBe(1172);
+  expect(notes.searches).toHaveLength(1);
+  // The container itself names it as well.
+  sidebar.description = 'Sidebar';
+  expect(await d.scroll(row(d, 50), { within: d.page.getByRole('AXScrollArea', { name: 'Sidebar' }) })).toEqual({ x: 20, y: 128, width: 1160, height: 40 });
+  expect(pane.scrolled.y).toBe(1172);
+  await expect(d.scroll(row(d, 60), { within: 'Sidebar' })).rejects.toThrow("d.scroll needs within as a locator of the App that names a container or an element inside it, such as d.page.getByRole('list'), not 'Sidebar'");
 });
 
 test('an App\'s Accessibility tree lists each element with the locator that names it and its frame from its window\'s corner, a static text by its text', () => {
