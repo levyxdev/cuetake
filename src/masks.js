@@ -5,7 +5,8 @@
  * reading, `cover` fills it with a solid color, `spotlight` dims everything outside it, and `highlight`
  * tints it as a selection a hand just made, keeping the text under it legible. A mask
  * names either a fixed `box` in its Tab's CSS pixels, or an `element`: one of the Timeline's
- * `elements`, whose boxes Capture recorded over time. Its `start` and `end` are Source seconds; without
+ * `elements`, whose boxes Capture recorded over time, or with its `text`, the line boxes of each match
+ * of that passage in it. Its `start` and `end` are Source seconds; without
  * them it runs from the start or to the end of the Take. Masks sit on the page under the camera.
  */
 
@@ -133,18 +134,33 @@ function heldAt(boxes, s) {
 }
 
 /**
- * An element's boxes at Source time `s`, as rects: those it held then, or with `slack`, every box it
- * held from `slack.before` seconds before to `slack.after` after. A sample `[t, ...boxes]` lists each
- * element the locator matched, as [x, y, width, height]; one without boxes means none showed.
+ * The boxes of one of an element's samples, in the groups a highlight sweeps one after another: each
+ * match of a passage (`text`), its line boxes in reading order, or else each element the locator matched.
  */
-export function elementBoxesAt(boxes, s, slack = { before: 0, after: 0 }) {
+const groupsOf = (element, sample) => element.text === undefined ? sample.slice(1).map(box => [box]) : sample.slice(1);
+
+/**
+ * An element's boxes at Source time `s`, as groups of rects (groupsOf): those it held then, or with
+ * `slack`, every box it held from `slack.before` seconds before to `slack.after` after, each alone. A
+ * sample `[t, ...boxes]` lists each element the locator matched as [x, y, width, height], or, for a
+ * passage, each match as a list of such boxes; one with neither means none showed.
+ */
+function elementBoxesAt(element, s, slack) {
+  const { boxes } = element;
   if (!boxes?.length) return [];
+  if (!slack) return groupsOf(element, boxes[heldAt(boxes, s)]).map(group => group.map(rectOf));
   const from = heldAt(boxes, s - slack.before), to = heldAt(boxes, s + slack.after), seen = new Set(), rects = [];
-  for (const sample of boxes.slice(from, to + 1)) for (const box of sample.slice(1)) {
+  for (const sample of boxes.slice(from, to + 1)) for (const box of groupsOf(element, sample).flat()) {
     const key = box.join();
-    if (!seen.has(key)) { seen.add(key); rects.push(rectOf(box)); }
+    if (!seen.has(key)) { seen.add(key); rects.push([rectOf(box)]); }
   }
   return rects;
+}
+
+/** A group of boxes swept a `reached` share of their widths together, one after another: the part of each it has crossed, leaving out those it has not reached. */
+function swept(group, reached) {
+  let left = reached * group.reduce((sum, r) => sum + r.width, 0);
+  return group.map(r => { const width = Math.min(r.width, Math.max(0, left)); left -= r.width; return { ...r, width }; }).filter(r => r.width > 0);
 }
 
 /**
@@ -152,7 +168,8 @@ export function elementBoxesAt(boxes, s, slack = { before: 0, after: 0 }) {
  * `masks`, its Tab, its effect and parameters, its `opacity` and its `rects`, padded, in its Tab's CSS
  * pixels. A blur or cover hides where its element just was or is about to be too (SLACK); a spotlight
  * or highlight shows only where it is. A highlight's rects are the part its sweep has reached, from
- * their left edges, and leave out a box it has not reached yet. `spans` gives each mask's `effect` and
+ * their left edges, and leave out a box it has not reached yet: the line boxes of one match of a
+ * passage one after another, each by its share of their widths, and the rest together. `spans` gives each mask's `effect` and
  * the Final span it lasts, `start` to `end`. `map` is the Take's time map (time-map.js).
  */
 export function maskTrack(masks = [], elements = [], map) {
@@ -161,22 +178,22 @@ export function maskTrack(masks = [], elements = [], map) {
     const { effect, box, element: id, start = 0, end = Infinity, tab = 0, ...rest } = mask;
     const params = { ...MASK_EFFECTS[effect], ...rest }, element = byId.get(id), slack = hides(effect) ? SLACK : undefined;
     if (effect === 'highlight') params.color ??= HIGHLIGHT_COLORS[params.blend];
-    const rects = element ? s => elementBoxesAt(element.boxes, s, slack) : () => [box];
-    return { index, tab: element ? element.tab : tab, effect, params, from: map.outputAt(start), until: end === Infinity ? map.duration : map.outputAt(end), rects };
+    const groups = element ? s => elementBoxesAt(element, s, slack) : () => [[box]];
+    return { index, tab: element ? element.tab : tab, effect, params, from: map.outputAt(start), until: end === Infinity ? map.duration : map.outputAt(end), groups };
   });
   return {
     spans: placed.map(({ effect, from, until }) => ({ effect, start: from, end: until })),
     at(t) {
       const s = map.sourceAt(t);
-      return placed.filter(mask => t >= mask.from && t < mask.until).map(({ index, tab, effect, params, rects, from, until }) => {
-        const boxes = rects(s).map(r => padded(r, params.padding));
+      return placed.filter(mask => t >= mask.from && t < mask.until).map(({ index, tab, effect, params, groups, from, until }) => {
+        const boxes = groups(s).map(group => group.map(r => padded(r, params.padding)));
         if (effect === 'highlight') {
           const { opacity, reached } = highlightAt(params, from, until, t);
-          return { index, tab, effect, opacity, rects: boxes.map(r => ({ ...r, width: r.width * reached })).filter(r => r.width > 0), ...params };
+          return { index, tab, effect, opacity, rects: boxes.flatMap(group => swept(group, reached)), ...params };
         }
         // A spotlight eases in after its start and out before its end, in Final time; a blur or cover is whole at once.
         const { ease } = params, opacity = effect !== 'spotlight' || !(ease > 0) ? 1 : clamp(Math.min((t - from) / ease, (until - t) / ease));
-        return { index, tab, effect, opacity, rects: boxes, ...params };
+        return { index, tab, effect, opacity, rects: boxes.flat(), ...params };
       }).filter(mask => mask.rects.length);
     },
   };
@@ -195,8 +212,18 @@ export function mergedPast(items, n) {
 }
 
 /**
+ * A mask's passage as the Timeline records it, beside its element's locator: a string as it is, a
+ * RegExp as { regexp, flags }, since JSON keeps no RegExp.
+ */
+export const passageOf = text => text instanceof RegExp ? { regexp: text.source, flags: text.flags } : text;
+
+/** A passage the Timeline records (passageOf) as messages name it, such as '144 FPS' or /\S+@\S+/. */
+const passageName = text => typeof text === 'string' ? `'${text}'` : `/${text.regexp}/${text.flags}`;
+
+/**
  * Warnings for masks that drew nothing: each that follows an element its locator never matched on the
- * page during its span, which usually means a locator that misses or a span before the element shows.
+ * page during its span, or a passage never found in it, which usually means a locator or passage that
+ * misses, or a span before it shows.
  */
 export function maskWarnings(masks = [], elements = []) {
   const byId = new Map(elements.map(element => [element.id, element]));
@@ -205,6 +232,9 @@ export function maskWarnings(masks = [], elements = []) {
     if (!element) return [];
     const { start = 0, end = Infinity } = mask, { boxes } = element;
     const seen = boxes.length && (boxes[heldAt(boxes, start)].length > 1 || boxes.some(([t, ...shown]) => t > start && t < end && shown.length));
-    return seen ? [] : [`${nameOf(mask, i)} found no ${element.name} on the page during its span, so it drew nothing; check the locator, or when the element shows`];
+    if (seen) return [];
+    return [element.text === undefined
+      ? `${nameOf(mask, i)} found no ${element.name} on the page during its span, so it drew nothing; check the locator, or when the element shows`
+      : `${nameOf(mask, i)} found no ${passageName(element.text)} in ${element.name} on the page during its span, so it drew nothing; check the passage and the locator, or when the passage shows`];
   });
 }

@@ -2211,6 +2211,27 @@ test('a highlight sweeps in from left to right over Final seconds, with no fade-
   expect(maskTrack([{ effect: 'highlight', element: 0, start: 1, end: 3, padding: 0 }], elements, timeMap([], 5)).at(1.2).map(mask => mask.rects.map(r => +r.width.toFixed(3)))).toEqual([[50, 25]]);
 });
 
+test('a highlight on a passage sweeps its lines one after another in reading order, each by its width, while separate matches sweep together', () => {
+  // Two matches of the passage: one wraps, a 300 px line and a 100 px line below it; the other is 40 px on one line.
+  const elements = [{ id: 0, tab: 0, name: "getByRole('article')", text: '144 FPS', boxes: [[0, [[10, 20, 300, 10], [10, 32, 100, 10]], [[200, 60, 40, 10]]]] }];
+  const bands = (t, padding = 0) => maskTrack([{ effect: 'highlight', element: 0, start: 1, end: 3, sweep: 0.4, padding }], elements, timeMap([], 5)).at(t).map(mask => mask.rects.map(r => [r.y, +r.width.toFixed(3)]));
+  // A quarter through the sweep the wrapped match has crossed 100 of its 400 px, all on its first line; the other match, a quarter of its own width.
+  expect(bands(1.1)).toEqual([[[20, 100], [60, 10]]]);
+  expect(bands(1.35)).toEqual([[[20, 300], [32, 50], [60, 35]]]);
+  expect(bands(2)).toEqual([[[20, 300], [32, 100], [60, 40]]]);
+  // Padded, each line takes its padded width's share: 304 of 408 px.
+  expect(bands(1.2, 2)).toEqual([[[18, 204], [58, 22]]]);
+});
+
+test('a blur, cover or spotlight on a passage marks each line it covers, a blur or cover where the lines just were or are about to be', () => {
+  // The passage wraps on two lines, and scrolls up 40 px at 1 s.
+  const elements = [{ id: 0, tab: 0, name: "getByRole('article')", text: { regexp: '\\d+ FPS', flags: '' }, boxes: [[0, [[10, 100, 300, 10], [10, 112, 100, 10]]], [1, [[10, 60, 300, 10], [10, 72, 100, 10]]]] }];
+  const at = (mask, t) => maskTrack([{ element: 0, padding: 0, ...mask }], elements, timeMap([], 3)).at(t).map(m => m.rects.map(r => r.y));
+  expect(at({ effect: 'blur' }, 0.5)).toEqual([[100, 112]]);
+  expect(at({ effect: 'cover' }, 1.1)).toEqual([[100, 112, 60, 72]]);
+  expect(at({ effect: 'spotlight', ease: 0 }, 1.1)).toEqual([[60, 72]]);
+});
+
 test('a highlight\'s color follows its blend unless it names one', () => {
   const box = { x: 0, y: 0, width: 10, height: 10 };
   const at = mask => maskTrack([{ effect: 'highlight', box, ...mask }], [], timeMap([], 5)).at(2)[0];
@@ -2324,6 +2345,19 @@ test('verification warns about a mask whose element never showed during its span
   expect(maskWarnings([{ effect: 'blur', element: 0, start: 2.5, end: 3.5 }, { effect: 'spotlight', element: 1 }], elements)).toEqual([
     "Mask 0 (blur from 2.50 s) found no getByTestId('email') on the page during its span, so it drew nothing; check the locator, or when the element shows",
     "Mask 1 (spotlight) found no getByText('Total') on the page during its span, so it drew nothing; check the locator, or when the element shows",
+  ]);
+});
+
+test('verification warns about a mask whose passage never showed during its span, naming the passage', () => {
+  // The paragraph shows throughout; its passage matches only from 4 s.
+  const elements = [
+    { id: 0, tab: 0, name: "getByRole('paragraph')", text: '144 FPS', boxes: [[0], [4, [[10, 10, 50, 20]]]] },
+    { id: 1, tab: 0, name: "locator('p')", text: { regexp: '\\S+@\\S+', flags: 'i' }, boxes: [[0]] },
+  ];
+  expect(maskWarnings([{ effect: 'highlight', element: 0, start: 3, end: 5 }], elements)).toEqual([]);
+  expect(maskWarnings([{ effect: 'highlight', element: 0, start: 1, end: 3 }, { effect: 'blur', element: 1 }], elements)).toEqual([
+    "Mask 0 (highlight from 1.00 s) found no '144 FPS' in getByRole('paragraph') on the page during its span, so it drew nothing; check the passage and the locator, or when the passage shows",
+    "Mask 1 (blur) found no /\\S+@\\S+/i in locator('p') on the page during its span, so it drew nothing; check the passage and the locator, or when the passage shows",
   ]);
 });
 
