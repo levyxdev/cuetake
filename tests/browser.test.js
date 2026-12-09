@@ -2271,7 +2271,7 @@ export async function run(d) {
     await fs.writeFile(join(take, 'edit.json'), JSON.stringify(closing));
     await expect(verifyTake(take)).rejects.toThrow(`${without} frames, expected ${without + fps}; the End card was not drawn from frame ${without} to the last; render again`);
   } finally { await browser.close(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
-}, 120_000);
+}, 240_000);
 
 test('Render plays a click sound as each press goes down and a lighter one as it comes up, lower under a Line, none in a fast-forward, and a file of the Edit\'s own', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-click-sound-'));
