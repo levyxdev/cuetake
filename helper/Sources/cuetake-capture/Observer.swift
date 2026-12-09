@@ -6,14 +6,23 @@ import CoreMedia
  * What the helper observes during a Take besides the frames (ADR 0009), from `begin` to `end`:
  * - the system cursor's shape, polled at the capture rate (CursorShapes);
  * - each element an App of the Take focuses, through an AXObserver per App, as a focus target for the camera;
- * - the frames of the elements masks follow, read at the capture rate;
+ * - the frames of the elements masks follow, and the line boxes of the passages, read at the capture rate;
  * - input the Director did not make, through a listen-only event tap that tells events apart by the
  *   process that posted them. That input never enters the Timeline; `verify` warns about it.
  * Times are seconds from the first frame, on the host clock the frames use; positions are Desktop points.
  */
 final class Observer {
-  /** The elements a Mask follows, each with its last frame, and which `watch` call gave them. */
-  private struct Watch { let generation: Int; let elements: [(element: AXUIElement, last: CGRect?)] }
+  /**
+   * The elements a Mask follows, each with its last frame, and the passages, each a character range of a text
+   * element with its last line boxes, and which `watch` call gave them.
+   */
+  private struct Watch {
+    let generation: Int
+    let elements: [(element: AXUIElement, last: CGRect?)]
+    let passages: [(element: AXUIElement, range: CFRange, last: [CGRect]?)]
+  }
+  /** What a sample saw of a watch, in Desktop points: a box per element, and per passage its line boxes in reading order. */
+  private struct Seen: Equatable { let elements: [[Double]]; let passages: [[[Double]]] }
 
   private let pids: [pid_t]
   private let desktop: CGRect
@@ -30,7 +39,7 @@ final class Observer {
   private var watching: [Int: Watch] = [:]
   private var generation = 0
   private var boxLog: [Int: [[Any]]] = [:]
-  private var lastBoxes: [Int: [[Double]]] = [:]
+  private var lastBoxes: [Int: Seen] = [:]
   private var otherLog: [[Any]] = []
   private var lastOther: [String: Double] = [:]
   private var timer: DispatchSourceTimer?
@@ -88,10 +97,16 @@ final class Observer {
   /** Where the Director put the pointer, in global points: the AX fallback for the shape looks there, not where a person may have moved it. */
   func pointerMoved(to point: CGPoint) { lock.lock(); previous = pointer; pointer = point; lock.unlock() }
 
-  /** Follows `elements` as the boxes of the masked element `id`, in place of what it followed before. */
-  func watch(_ id: Int, _ elements: [AXUIElement]) {
-    elements.forEach { AXUIElementSetMessagingTimeout($0, 0.25) }
-    lock.lock(); generation += 1; watching[id] = Watch(generation: generation, elements: elements.map { ($0, nil) }); if boxLog[id] == nil { boxLog[id] = [] }; lock.unlock()
+  /**
+   * Follows `elements`, and the lines of `passages`, as the boxes of the masked element `id`, in place of what it
+   * followed before.
+   */
+  func watch(_ id: Int, _ elements: [AXUIElement], _ passages: [(element: AXUIElement, range: CFRange)]) {
+    (elements + passages.map(\.element)).forEach { AXUIElementSetMessagingTimeout($0, 0.25) }
+    lock.lock(); defer { lock.unlock() }
+    generation += 1
+    watching[id] = Watch(generation: generation, elements: elements.map { ($0, nil) }, passages: passages.map { ($0.element, $0.range, nil) })
+    if boxLog[id] == nil { boxLog[id] = [] }
   }
 
   // MARK: Sampling, on the observe queue
@@ -105,12 +120,15 @@ final class Observer {
     let real = CGEvent(source: nil)?.location
     let directed = real.map { real in [at, before].contains { hypot($0.x - real.x, $0.y - real.y) <= 1 } } ?? false
     let shape = (directed ? shapes.current() : nil) ?? CursorShapes.inferred(at: at)
-    var read: [Int: Watch] = [:], boxes: [Int: [[Double]]] = [:]
+    var read: [Int: Watch] = [:], boxes: [Int: Seen] = [:]
     for (id, watch) in watched {
-      // An element the App removed keeps its last frame until the Director resolves the locator again, so a Mask never lets go early.
+      // An element the App removed, or the text element of a passage, keeps its last frame or lines until the Director
+      // resolves the locator again, so a Mask never lets go early.
       let elements = watch.elements.map { ($0.element, AX.frame($0.element) ?? $0.last) }
-      read[id] = Watch(generation: watch.generation, elements: elements)
-      boxes[id] = elements.compactMap { $0.1 }.filter { $0.width > 0 && $0.height > 0 }.map { inDesktop($0) }
+      let passages = watch.passages.map { ($0.element, $0.range, AX.frame($0.element) == nil ? $0.last : AX.lineBoxes($0.element, $0.range)) }
+      read[id] = Watch(generation: watch.generation, elements: elements, passages: passages)
+      boxes[id] = Seen(elements: elements.compactMap { $0.1 }.filter { $0.width > 0 && $0.height > 0 }.map { inDesktop($0) },
+                       passages: passages.compactMap { $0.2 }.filter { !$0.isEmpty }.map { $0.map { inDesktop($0) } })
     }
     lock.lock(); defer { lock.unlock() }
     guard !zero.isNaN else { return }
@@ -121,7 +139,7 @@ final class Observer {
       watching[id] = read[id]
       if lastBoxes[id] == found, boxLog[id]?.isEmpty == false { continue }
       lastBoxes[id] = found
-      boxLog[id, default: []].append([t] + found.map { $0 as Any })
+      boxLog[id, default: []].append([t] + found.elements.map { $0 as Any } + found.passages.map { $0 as Any })
     }
   }
 
