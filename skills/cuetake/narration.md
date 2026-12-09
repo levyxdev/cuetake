@@ -82,9 +82,9 @@ Burned-in Chinese, Japanese or Korean needs a font. On macOS the built-in uses P
 
 ## Audio in the Final
 
-The Final gets one mono 48 kHz track: AAC where the platform encodes it (macOS, Windows), Opus otherwise. `render.json` records which. `verify` checks that:
+The Final gets one mono 48 kHz track, mixing the Lines, the heard Sound and the click sounds ([styling.md](styling.md)): AAC where the platform encodes it (macOS, Windows), Opus otherwise. `render.json` records which. `verify` checks that:
 
-- the track decodes and lasts as long as the video;
+- the track is there whenever the Edit places Lines, hears Sound or plays click sounds, decodes, and lasts as long as the video;
 - every Line's audio decodes;
 - no Lines overlap and none runs past the end;
 - every span of Sound is heard where [Sound](scenarios.md#sound) allows;

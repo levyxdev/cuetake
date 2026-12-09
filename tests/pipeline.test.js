@@ -8,7 +8,7 @@ import { captureSeconds } from '../src/tab-capture.js';
 import { drawsWithGpu } from '../src/environment.js';
 import { fitZoom, cropAround, zoomSegments, cameraTrack } from '../src/camera.js';
 import { cameraTargets, createEdit, DEFAULT_STYLE, withDefaults, addressBar, addressOf, merge } from '../src/edit.js';
-import { pointerAt, presses, sparksAt, heldSpans, pressScale, shapeAt, drawnShape, cursorTrack, cursorHiddenSpans, cursorHiddenAt } from '../src/cursor.js';
+import { pointerAt, presses, sparksAt, heldSpans, pressScale, shapeAt, drawnShape, cursorTrack, cursorHiddenSpans, cursorHiddenAt, cursorGoneAt } from '../src/cursor.js';
 import { random, reachMs, reach, landing, pauseMs, typingDelays, scrollMs } from '../src/motion.js';
 import { atShortSide, layout, windowBox, cameraView, onScreen, cueOnTop, brandHue, brandColor, previewSheet } from '../src/stage.js';
 import { draw as drawSubtitles } from '../src/styles/subtitles.js';
@@ -25,6 +25,7 @@ import { timeMap, fastForwardProblems, retimed, linesInFinal, badgeAt } from '..
 import { windowMaps, tabTrack, inWindow, carried, seenBy } from '../src/tabs.js';
 import { maskTrack, maskProblems, maskWarnings, mergedPast } from '../src/masks.js';
 import { soundProblems, heardInFinal, audioPowers, soundWarnings } from '../src/sound.js';
+import { clickPlays, clickSamples, clickSoundProblems, CLICK_LENGTH } from '../src/click-sound.js';
 import { deadTime } from '../src/dead-time.js';
 import { finalCamera } from '../src/final-camera.js';
 import { windowsAt, drawnWindows, desktopWarnings, titleBarSpot, desktopFor } from '../src/desktop.js';
@@ -2534,6 +2535,93 @@ test('Sound is heard in Final time, each span to its end or the end of the Take'
   expect(open.end - open.start).toBeCloseTo(1, 9);
   // A span past the Take plays to its end; one after it, not at all.
   expect(heardInFinal([{ start: 1, end: 30 }, { start: 12 }], { map: timeMap([], 10), duration: 10 })).toEqual([{ start: 1, end: 10, from: 1, until: 10 }]);
+});
+
+test('every Edit plays a quiet click sound unless it says false, and a Look carries it', () => {
+  expect(withDefaults({}).clickSound).toEqual({ volume: 0.25 });
+  // An Edit written before click sounds plays them on its next render.
+  expect(withDefaults({ schemaVersion: 4, clickEffect: false }).clickSound).toEqual({ volume: 0.25 });
+  expect(withDefaults({ clickSound: false }).clickSound).toBe(false);
+  expect(withDefaults({ clickSound: { src: 'tick.wav' } }).clickSound).toEqual({ volume: 0.25, src: 'tick.wav' });
+  const edit = withDefaults({ clickSound: { volume: 0.4 } });
+  expect(lookFromEdit(edit).clickSound).toEqual({ volume: 0.4 });
+  expect(applyLook(withDefaults({}), { clickSound: false }).clickSound).toBe(false);
+  expect(applyLook(edit, { clickSound: { volume: 0.1 } }).clickSound).toEqual({ volume: 0.1 });
+});
+
+test('a click sound is refused when it is neither false nor an object, with a bad volume, or with a src that names no file', () => {
+  expect(clickSoundProblems(false)).toEqual([]);
+  expect(clickSoundProblems({ volume: 0.25 })).toEqual([]);
+  expect(clickSoundProblems({ volume: 0, src: 'styles/tick.wav' })).toEqual([]);
+  for (const clickSound of [true, null, 'click', [1]]) expect(clickSoundProblems(clickSound)).toEqual([`clickSound is ${JSON.stringify(clickSound)}; use false for none, or { "volume": 0.25 }, with "src" naming a sound file of your own`]);
+  for (const volume of [-0.1, '0.3', undefined]) expect(clickSoundProblems({ volume })).toEqual([`clickSound.volume is ${JSON.stringify(volume)}; use a number of 0 or more`]);
+  for (const src of ['tick', 3, '']) expect(clickSoundProblems({ volume: 1, src })).toEqual([`clickSound.src is ${JSON.stringify(src)}; name a sound file with its extension, relative to the Look or Take`]);
+});
+
+test('a click sound plays once per press as it goes down, a drag at its start, in Final time', () => {
+  const map = timeMap([], 10);
+  const events = [
+    { type: 'click', t: 1, end: 1.1, x: 5, y: 6 }, { type: 'type', t: 2, end: 3 },
+    { type: 'drag', t: 4, end: 5, from: { x: 1, y: 2 }, to: { x: 3, y: 4 } }, { type: 'shortcut', t: 6, keys: 'Meta+S' }, { type: 'click', t: 0.5, end: 0.6, x: 1, y: 1 },
+  ];
+  expect(clickPlays(events, { map, gone: () => 0, volume: 0.25 })).toEqual([{ t: 0.5, start: 0.5, volume: 0.25 }, { t: 1, start: 1, volume: 0.25 }, { t: 4, start: 4, volume: 0.25 }]);
+  // After a fast-forward, presses play where the Final shows them.
+  const later = timeMap([{ start: 2, end: 3.5, rate: 4 }], 10);
+  expect(clickPlays(events, { map: later, gone: () => 0, volume: 0.25 }).at(-1).start).toBeCloseTo(later.outputAt(4), 9);
+});
+
+test('no click sound plays for a press inside a fast-forward, nor where the Cursor is hidden, and one plays quieter as the Cursor fades', () => {
+  const map = timeMap([{ start: 3, end: 6, rate: 4 }], 10);
+  const click = t => ({ type: 'click', t, end: t + 0.1, x: 0, y: 0 });
+  // Inside the span, its ramps included, no press plays.
+  expect(clickPlays([click(3.01), click(4), click(5.99)], { map, gone: () => 0, volume: 1 })).toEqual([]);
+  expect(clickPlays([click(2.99), click(6.01)], { map, gone: () => 0, volume: 1 })).toHaveLength(2);
+  // `gone` is the Cursor's hidden share in Final time: hidden from 1 to 2 s with a 0.3 s fade.
+  const spans = cursorHiddenSpans([{ start: 1, end: 2 }], t => t, { duration: 10, endWide: 1.5 });
+  const plays = clickPlays([click(0.5), click(1.15), click(1.5), click(9)], { map: timeMap([], 10), gone: t => cursorGoneAt(spans, [], t), volume: 0.2 });
+  expect(plays.map(play => play.t)).toEqual([0.5, 1.15]);
+  expect(plays[0].volume).toBe(0.2);
+  expect(plays[1].volume).toBeCloseTo(0.1, 9);
+});
+
+test('a spotlight hides the Cursor as it eases in, and so silences the clicks under it', () => {
+  const map = timeMap([], 10);
+  const masks = maskTrack([{ effect: 'spotlight', box: { x: 0, y: 0, width: 10, height: 10 }, start: 2, end: 5 }], [], map);
+  const spans = cursorHiddenSpans([], t => t, { duration: 10, endWide: 0 });
+  expect(cursorGoneAt(spans, masks.at(1), 1)).toBe(0);
+  expect(cursorGoneAt(spans, masks.at(2.15), 2.15)).toBeCloseTo(0.5, 9);
+  expect(cursorGoneAt(spans, masks.at(3), 3)).toBe(1);
+  const click = t => ({ type: 'click', t, end: t + 0.1, x: 0, y: 0 });
+  expect(clickPlays([click(1), click(3), click(6)], { map, gone: t => cursorGoneAt(spans, masks.at(t), t), volume: 0.25 }).map(play => play.t)).toEqual([1, 6]);
+});
+
+test('CueTake\'s own click is short and the same every time, starts and ends on silence, and peaks at 0.8', () => {
+  const samples = clickSamples(48000);
+  expect(samples.length).toBe(Math.round(CLICK_LENGTH * 48000));
+  expect(CLICK_LENGTH).toBeLessThanOrEqual(0.05);
+  expect(clickSamples(48000)).toEqual(samples);
+  expect(Math.max(...samples.map(Math.abs))).toBeCloseTo(0.8, 6);
+  expect(Math.abs(samples[0])).toBeLessThan(0.05);
+  expect(Math.abs(samples.at(-1))).toBeLessThan(0.01);
+  // Most of its energy is in its first 10 ms, so it reads as a click, not a tone.
+  const energy = list => list.reduce((sum, v) => sum + v * v, 0);
+  expect(energy(samples.subarray(0, 480)) / energy(samples)).toBeGreaterThan(0.9);
+});
+
+test('a click sound\'s own file is copied beside its Take or Look and served to Render by URL', async () => {
+  const from = await tmp('cuetake-from-'), to = await tmp('cuetake-to-');
+  try {
+    await fs.writeFile(join(from, 'tick.wav'), 'RIFF');
+    const copied = await bundle({ clickSound: { volume: 0.3, src: 'tick.wav' } }, from, join(to, 'styles'), 'styles/');
+    expect(copied.clickSound).toEqual({ volume: 0.3, src: 'styles/tick.wav' });
+    expect(await fs.readFile(join(to, 'styles', 'tick.wav'), 'utf8')).toBe('RIFF');
+    expect(resolvedLook({ look: { clickSound: { src: 'tick.wav' } }, dir: from }).clickSound.src).toBe(join(from, 'tick.wav'));
+    const { edit, files } = forRender(withDefaults(copied), to);
+    expect(edit.clickSound).toEqual({ volume: 0.3, src: 'styles/tick.wav', url: expect.stringMatching(/^\/files\/style-\d+\.wav$/) });
+    expect(files[edit.clickSound.url.slice('/files/'.length)]).toBe(join(to, 'styles', 'tick.wav'));
+    // CueTake's own click needs no file.
+    expect(forRender(withDefaults({}), to).edit.clickSound).toEqual({ volume: 0.25 });
+  } finally { await fs.rm(from, { recursive: true, force: true }); await fs.rm(to, { recursive: true, force: true }); }
 });
 
 /** A mono 48 kHz track `seconds` long, silent but for a 440 Hz tone of amplitude `amplitude` over each [from, to] of `tones`. */

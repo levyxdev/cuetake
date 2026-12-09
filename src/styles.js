@@ -42,6 +42,8 @@ export function mapFiles(style, map) {
     for (const key of KINDS) if (isFile(item[key])) item[key] = map(item[key]);
     if (item.files) item.files = Object.fromEntries(Object.entries(item.files).map(([name, ref]) => [name, isFile(ref) ? map(ref) : ref]));
   }
+  // A click sound names its file as `src`.
+  if (isFile(copy?.clickSound?.src)) copy.clickSound.src = map(copy.clickSound.src);
   return copy;
 }
 
@@ -84,13 +86,13 @@ export async function bundle(style, fromDir, toDir, prefix = '') {
   return mapFiles(style, ref => copies.get(ref));
 }
 
-const PAGE_TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.mjs': 'text/javascript', '.glsl': 'text/plain', '.frag': 'text/plain', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.otf': 'font/otf' };
+const PAGE_TYPES = { '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.flac': 'audio/flac', '.js': 'text/javascript', '.css': 'text/css', '.mjs': 'text/javascript', '.glsl': 'text/plain', '.frag': 'text/plain', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.otf': 'font/otf' };
 export const contentType = path => PAGE_TYPES[extname(path).toLowerCase()] ?? 'application/octet-stream';
 
 /**
  * The Edit as the render page reads it: each drawing becomes a URL under `/files/` (with its built-in
- * parameters underneath the item's own). Refs resolve against `dir`; `files` collects the served
- * names and paths, and may be shared by several Edits.
+ * parameters underneath the item's own), and so does a click sound's file, as its `url`. Refs resolve
+ * against `dir`; `files` collects the served names and paths, and may be shared by several Edits.
  */
 export function forRender(edit, dir, files = {}) {
   const serve = path => {
@@ -107,5 +109,6 @@ export function forRender(edit, dir, files = {}) {
     Object.assign(item, { ...(builtin ? builtin.params : {}), ...item, ref, kind, url: serve(builtin ? join(BUILTIN_DIR, builtin.file) : resolve(dir, ref)) });
     if (item.files) item.files = Object.fromEntries(Object.entries(item.files).map(([name, file]) => [name, serve(resolve(dir, file))]));
   }
+  if (isFile(copy.clickSound?.src)) copy.clickSound.url = serve(resolve(dir, copy.clickSound.src));
   return { edit: copy, files };
 }

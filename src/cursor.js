@@ -29,6 +29,15 @@ export function cursorHiddenAt(spans, t, fade = CURSOR_FADE) {
   return Math.max(0, ...spans.map(({ start, end }) => Math.min(1, Math.max(0, Math.min((t - start) / fade, (end - t) / fade)))));
 }
 
+/**
+ * How hidden the Cursor is at Final time `t`, 0 shown to 1 gone: where it is hidden (`spans`,
+ * cursorHiddenSpans) and as a spotlight among the masks showing then (`masks`, maskTrack's `at(t)`)
+ * fades in, so nothing but the light draws the eye.
+ */
+export function cursorGoneAt(spans, masks, t) {
+  return Math.max(cursorHiddenAt(spans, t), ...masks.filter(mask => mask.effect === 'spotlight').map(mask => mask.opacity));
+}
+
 /** The pointer position at `t`, interpolated between samples; null before the first sample. */
 export function pointerAt(pointer, t) {
   const low = lastAt(pointer, t, sample => sample[0]);

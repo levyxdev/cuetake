@@ -21,7 +21,9 @@ import { ensureHome } from './home.js';
 import { absolute, BUILTINS, bundle, forRender } from './styles.js';
 import { burnsIn, cuesFor, isCjk, lineProblems, phraseProblem, toSrt, toVtt, withRows } from './narration.js';
 import { linesInFinal, timeMap } from './time-map.js';
-import { maskWarnings } from './masks.js';
+import { maskTrack, maskWarnings } from './masks.js';
+import { cursorGoneAt, cursorHiddenSpans } from './cursor.js';
+import { clickPlays, clickSoundProblems } from './click-sound.js';
 import { heardInFinal, soundProblems, soundWarnings } from './sound.js';
 import { deadTime } from './dead-time.js';
 import { loadsDocument } from './tabs.js';
@@ -632,6 +634,14 @@ export function timelineWarnings(timeline) {
   ].filter(Boolean);
 }
 
+/** Where the Final plays a click sound, as Render places them (click-sound.js); none when the Edit's clickSound is off or cannot play. */
+function clickSoundsOf(edit, timeline, map) {
+  if (!edit.clickSound || clickSoundProblems(edit.clickSound).length) return [];
+  const hidden = cursorHiddenSpans(edit.cursorHidden, t => map.outputAt(t), { duration: map.duration, endWide: edit.camera.endWide });
+  const masks = maskTrack(edit.masks, timeline.elements ?? [], map);
+  return clickPlays(timeline.events ?? [], { map, gone: t => edit.cursor ? cursorGoneAt(hidden, masks.at(t), t) : 1, volume: edit.clickSound.volume });
+}
+
 export async function verifyTake(directory) {
   const dir = resolve(directory);
   const { project, config, timeline, edit, narration } = await loadTake(dir);
@@ -642,10 +652,11 @@ export async function verifyTake(directory) {
   // Each Line in Final time, as long as its measured audio; one whose audio does not decode is left out.
   const measured = new Map(media.lines.map(line => [line.id, line.duration]));
   const spokenInFinal = spoken ? linesInFinal(spoken.lines.filter(line => measured.get(line.id) !== undefined).map(line => ({ ...line, duration: measured.get(line.id) })), map).lines : [];
-  // The Final has audio when it places Lines or hears Sound.
+  // The Final has audio when it places Lines, hears Sound or plays a click sound.
   let audio = [];
   if (spoken) audio = await narrationProblems(dir, edit, spoken, media, map, expected.frames / fps);
   else if (edit.sound.heard.length) audio = audioProblems(media, 'hears Sound');
+  else if (clickSoundsOf(edit, timeline, map).length) audio = audioProblems(media, 'plays click sounds');
   const take = { map, duration: project.duration };
   const problems = [
     media.width !== expected.width || media.height !== expected.height ? `size ${media.width}×${media.height}, expected ${expected.width}×${expected.height}` : null,
@@ -654,6 +665,7 @@ export async function verifyTake(directory) {
     media.decodedFrames !== media.packets ? `only ${media.decodedFrames} of ${media.packets} frames decoded` : null,
     ...audio,
     ...soundProblems(edit.sound, { ...take, lines: spokenInFinal, fastForward: edit.fastForward }),
+    ...clickSoundProblems(edit.clickSound),
   ].filter(Boolean);
   if (problems.length) throw new Error(`Final failed verification: ${problems.join('; ')}`);
   const capture = await readJson(join(dir, 'capture.json')), several = capture.tabs.length > 1;

@@ -1874,6 +1874,8 @@ test('a Take hears the page only where the Scenario unmuted it, and where its Ed
     const config = {
       name: 'tone', url: `http://127.0.0.1:${server.port}/`, viewport: { width: 640, height: 400 }, capture: { fps: 30, resolutionScale: 1 },
       output: { width: 640, height: 400 }, frame: { padding: 0, radius: 0, chrome: false, background: [], effects: [] }, camera: { endWide: 0 },
+      // The clicks play no click sound, so the Final's audio is the page's Sound alone.
+      clickSound: false,
     };
     // The page plays from the first click on, heard only from the unmute to the mute; the next page plays unheard.
     await fs.writeFile(join(dir, 'tone.mjs'), `export const config = ${JSON.stringify(config)};
@@ -1947,7 +1949,62 @@ export async function run(d) {
     expect((await inspectFinal(final)).audio).toBeNull();
     await fs.writeFile(join(take, 'edit.json'), JSON.stringify(edit));
     await expect(verifyTake(take)).rejects.toThrow('no audio track, though the Edit hears Sound');
+    // Click sounds alone give the Final audio, from each press as it goes down; verify refuses an Edit that plays them over a Final with none.
+    const clicking = { ...edit, sound: { volume: 1, heard: [] }, clickSound: { volume: 0.25 } };
+    await fs.writeFile(join(take, 'edit.json'), JSON.stringify(clicking));
+    await renderTake(take);
+    expect((await read('render.json')).clickSound).toEqual({ plays: [{ start: first, volume: 0.25 }, { start: second, volume: 0.25 }] });
+    expect((await verifyTake(take)).media.audio).toMatchObject({ channels: 1, sampleRate: 48000 });
+    const clicked = await audioOnsets(browser, final, [first - 0.15, second - 0.15]);
+    for (const [i, onset] of clicked.entries()) expect(Math.abs(onset - clicks[i].t)).toBeLessThan(0.005);
+    await fs.writeFile(join(take, 'edit.json'), JSON.stringify({ ...clicking, clickSound: false }));
+    await renderTake(take);
+    expect((await inspectFinal(final)).audio).toBeNull();
+    await fs.writeFile(join(take, 'edit.json'), JSON.stringify(clicking));
+    await expect(verifyTake(take)).rejects.toThrow('no audio track, though the Edit plays click sounds');
   } finally { await browser.close(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 120_000);
+
+test('Render plays a click sound as each press goes down, none where the Cursor is hidden or in a fast-forward, and a file of the Edit\'s own', async () => {
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-click-sound-'));
+  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  try {
+    const sourcePath = join(dir, 'source.webm'), finalPath = join(dir, 'final.mp4');
+    await fs.writeFile(sourcePath, await syntheticSource(browser, 0.6));
+    await fs.writeFile(join(dir, 'tick.wav'), toneWav(0.05));
+    // A click, a drag, a click while the Cursor is hidden and one inside the fast-forward.
+    const events = [
+      { type: 'click', t: 0.4, end: 0.5, x: 60, y: 60 }, { type: 'drag', t: 1, end: 1.3, from: { x: 60, y: 60 }, to: { x: 200, y: 60 } },
+      { type: 'click', t: 1.95, end: 2.05, x: 200, y: 60 }, { type: 'click', t: 2.7, end: 2.8, x: 200, y: 60 },
+    ];
+    const timeline = { viewport: { width: 320, height: 240 }, duration: 3.4, pointer: [[0, 60, 60], [1, 60, 60], [1.3, 200, 60], [3.4, 200, 60]], events };
+    const render = over => renderFinal({ sources: [sourcePath], finalPath, timeline, ...forRender(bare({ cursorHidden: [{ start: 1.6, end: 2.3 }], fastForward: [{ start: 2.5, end: 3, rate: 2 }], ...over }), dir) });
+    const rendered = await render({});
+    expect(rendered.clickSound).toEqual({ plays: [{ start: 0.4, volume: 0.25 }, { start: 1, volume: 0.25 }] });
+    const [clickStarts, dragStarts] = await audioOnsets(browser, finalPath, [0.3, 0.9]);
+    expect(Math.abs(clickStarts - 0.4)).toBeLessThan(0.005);
+    expect(Math.abs(dragStarts - 1)).toBeLessThan(0.005);
+    // Short and quiet: gone 50 ms after the press, and nothing where the Cursor is hidden or the Final fast-forwards.
+    const forwarded = rendered.fastForwards[0];
+    const [click, after, hidden, fast] = await audioLevels(browser, finalPath, [[0.4, 0.43], [0.45, 0.95], [1.85, 2.05], [forwarded.start, forwarded.end]]);
+    expect(click).toBeGreaterThan(0.01);
+    expect(click).toBeLessThan(0.1);
+    expect(after).toBeLessThan(0.001);
+    expect(hidden).toBeLessThan(0.001);
+    expect(fast).toBeLessThan(0.001);
+    // A sound file of the Edit's own plays in its place, at its volume.
+    expect((await render({ clickSound: { volume: 0.5, src: 'tick.wav' } })).clickSound).toEqual({ src: 'tick.wav', plays: [{ start: 0.4, volume: 0.5 }, { start: 1, volume: 0.5 }] });
+    const [tick] = await audioLevels(browser, finalPath, [[0.41, 0.44]]);
+    expect(tick).toBeGreaterThan(0.12);
+    expect(tick).toBeLessThan(0.2);
+    // false plays none: without Lines or Sound, the Final has no audio.
+    expect(await render({ clickSound: false })).not.toHaveProperty('clickSound');
+    expect((await inspectFinal(finalPath)).audio).toBeNull();
+    // What cannot play is refused, naming it.
+    await expect(render({ clickSound: { volume: -1 } })).rejects.toThrow('The click sound cannot play: clickSound.volume is -1; use a number of 0 or more');
+    await fs.writeFile(join(dir, 'bad.wav'), 'not audio');
+    await expect(render({ clickSound: { src: 'bad.wav' } })).rejects.toThrow('clickSound.src bad.wav is not a format the browser decodes; use WAV, MP3, M4A, Ogg or FLAC');
+  } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 120_000);
 
 test('Render refuses Sound it cannot play: spans the Edit gets wrong, and a span in a Take whose Sources have no Sound', async () => {

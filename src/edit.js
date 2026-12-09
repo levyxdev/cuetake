@@ -20,6 +20,9 @@ export const DEFAULT_STYLE = {
   // the Cursor, so no click effect is drawn unless named.
   cursor: { draw: 'arrow', size: 24, color: '#ffffff', press: 0.8, settle: SETTLE },
   clickEffect: false,
+  // A short, quiet sound as each press goes down (click-sound.js): CueTake's own click, or the file `src`
+  // names, at `volume`. `false` plays none.
+  clickSound: { volume: 0.25 },
   // quality is the H.264 quantizer (lower is sharper and larger). shutter is the fraction of each
   // frame over which the camera and the Cursor blur as they move (shutter.js); 0 turns blur off.
   output: { width: 3840, height: 2160, quality: 22, shutter: 0.5 },
@@ -166,7 +169,7 @@ export function addressBar(config, timeline) {
  */
 export function createEdit(config, timeline, focus, wide = []) {
   return withDefaults({
-    cursor: config.cursor, clickEffect: config.clickEffect, keycaps: config.keycaps, subtitles: config.subtitles, fastForwardBadge: config.fastForwardBadge, output: { ...config.output, fps: config.capture.fps },
+    cursor: config.cursor, clickEffect: config.clickEffect, clickSound: config.clickSound, keycaps: config.keycaps, subtitles: config.subtitles, fastForwardBadge: config.fastForwardBadge, output: { ...config.output, fps: config.capture.fps },
     // The browser chrome shows the host the page is on, unless the config names something else. A Take
     // of Apps shows the App's own windows, without chrome, unless the config names one (ADR 0009).
     frame: config.app ? { chrome: false, ...config.frame } : { ...config.frame, ...addressBar(config, timeline) },
