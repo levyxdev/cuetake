@@ -25,7 +25,7 @@ import { timeMap, fastForwardProblems, retimed, linesInFinal, badgeAt } from '..
 import { windowMaps, tabTrack, inWindow, carried, seenBy } from '../src/tabs.js';
 import { maskTrack, maskProblems, maskWarnings, mergedPast } from '../src/masks.js';
 import { soundProblems, heardInFinal, audioPowers, soundWarnings } from '../src/sound.js';
-import { clickPlays, clickSamples, clickSoundProblems, CLICK_LENGTH, UNDER_LINE } from '../src/click-sound.js';
+import { clickPlays, clickSamples, clickSoundProblems, CLICK_LENGTH, RELEASE, UNDER_LINE } from '../src/click-sound.js';
 import { deadTime } from '../src/dead-time.js';
 import { finalCamera } from '../src/final-camera.js';
 import { windowsAt, drawnWindows, desktopWarnings, titleBarSpot, desktopFor } from '../src/desktop.js';
@@ -2558,38 +2558,45 @@ test('a click sound is refused when it is neither false nor an object, with a ba
   for (const src of ['tick', 3, '']) expect(clickSoundProblems({ volume: 1, src })).toEqual([`clickSound.src is ${JSON.stringify(src)}; name a sound file with its extension, relative to the Look or Take`]);
 });
 
-test('a click sound plays once per press as it goes down, a drag at its start, in Final time, and none inside a fast-forward', () => {
+test('a click sound plays as each press goes down and comes up, a drag\'s at its grab and drop, in Final time, and none inside a fast-forward', () => {
   const events = [
     { type: 'click', t: 1, end: 1.1, x: 5, y: 6 }, { type: 'type', t: 2, end: 3 },
     { type: 'drag', t: 4, end: 5, from: { x: 1, y: 2 }, to: { x: 3, y: 4 } }, { type: 'shortcut', t: 6, keys: 'Meta+S' }, { type: 'click', t: 0.5, end: 0.6, x: 1, y: 1 },
   ];
-  const at = (...times) => times.map(t => ({ at: t, ducked: false }));
-  expect(clickPlays(events, timeMap([], 10))).toEqual(at(0.5, 1, 4));
-  // After a fast-forward, a press plays where the Final shows it; inside one, its ramps included, none plays.
+  const play = (at, release = false) => ({ at, release, ducked: false });
+  expect(clickPlays(events, timeMap([], 10))).toEqual([play(0.5), play(0.6, true), play(1), play(1.1, true), play(4), play(5, true)]);
+  // After a fast-forward, each plays where the Final shows it; inside one, its ramps included, none plays,
+  // so a press just before one plays without its release.
   const map = timeMap([{ start: 2, end: 3.5, rate: 4 }], 10);
-  expect(clickPlays(events, map)).toEqual(at(0.5, 1, map.outputAt(4)));
+  expect(clickPlays(events, map)).toEqual([play(0.5), play(0.6, true), play(1), play(1.1, true), play(map.outputAt(4)), play(map.outputAt(5), true)]);
   const click = t => ({ type: 'click', t, end: t + 0.1, x: 0, y: 0 });
-  expect(clickPlays([click(2.01), click(3), click(3.49)], map)).toEqual([]);
+  expect(clickPlays([click(2.01), click(3), click(3.39)], map)).toEqual([]);
+  expect(clickPlays([click(1.95)], map)).toEqual([play(1.95)]);
 });
 
 test('a click sound is lowered while a Line speaks, and only then', () => {
-  const click = t => ({ type: 'click', t, end: t + 0.1, x: 0, y: 0 });
+  const click = t => ({ type: 'click', t, end: t + 0.05, x: 0, y: 0 });
   const lines = [{ start: 1, duration: 2 }];
-  expect(clickPlays([click(0.99), click(1), click(2.99), click(3)], timeMap([], 10), lines).map(play => play.ducked)).toEqual([false, true, true, false]);
+  expect(clickPlays([click(0.9), click(1), click(2.95)], timeMap([], 10), lines).map(({ release, ducked }) => [release, ducked]))
+    .toEqual([[false, false], [true, false], [false, true], [true, true], [false, true], [true, false]]);
   expect(UNDER_LINE).toBe(0.5);
+  expect(RELEASE).toBe(0.5);
 });
 
-test('CueTake\'s own click is short and the same every time, starts and ends on silence, and peaks at 0.8', () => {
-  const samples = clickSamples(48000);
-  expect(samples.length).toBe(Math.round(CLICK_LENGTH * 48000));
-  expect(CLICK_LENGTH).toBeLessThanOrEqual(0.05);
-  expect(clickSamples(48000)).toEqual(samples);
-  expect(Math.max(...samples.map(Math.abs))).toBeCloseTo(0.8, 6);
-  expect(Math.abs(samples[0])).toBeLessThan(0.05);
-  expect(Math.abs(samples.at(-1))).toBeLessThan(0.01);
-  // Most of its energy is in its first 10 ms, so it reads as a click, not a tone.
+test('CueTake\'s own click and its release are short and the same every time, start and end on silence, and peak at 0.8', () => {
   const energy = list => list.reduce((sum, v) => sum + v * v, 0);
-  expect(energy(samples.subarray(0, 480)) / energy(samples)).toBeGreaterThan(0.9);
+  for (const release of [false, true]) {
+    const samples = clickSamples(48000, release);
+    expect(samples.length).toBe(Math.round(CLICK_LENGTH * 48000));
+    expect(CLICK_LENGTH).toBeLessThanOrEqual(0.05);
+    expect(clickSamples(48000, release)).toEqual(samples);
+    expect(Math.max(...samples.map(Math.abs))).toBeCloseTo(0.8, 6);
+    expect(Math.abs(samples[0])).toBeLessThan(0.05);
+    expect(Math.abs(samples.at(-1))).toBeLessThan(0.01);
+    // Most of its energy is in its first 15 ms, so it reads as a tap, not a tone.
+    expect(energy(samples.subarray(0, 720)) / energy(samples)).toBeGreaterThan(0.9);
+  }
+  expect(clickSamples(48000, true)).not.toEqual(clickSamples(48000));
 });
 
 test('a click sound\'s own file is copied beside its Take or Look and served to Render by URL', async () => {

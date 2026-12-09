@@ -31,7 +31,7 @@ import { cropAt, exposure, moments, shutterOf } from '/shutter.js';
 import { mergedPast, maskProblems, maskTrack } from '/masks.js';
 import { drawnWindows, windowsAt } from '/desktop.js';
 import { SOUND_FADE, SOUND_LAG, audioPowers, heardInFinal, soundProblems } from '/sound.js';
-import { clickPlays, clickSamples, clickSoundProblems, UNDER_LINE } from '/click-sound.js';
+import { RELEASE, UNDER_LINE, clickPlays, clickSamples, clickSoundProblems } from '/click-sound.js';
 import { firstEncoder } from '/encoders.js';
 
 const VERTEX = `#version 300 es
@@ -684,25 +684,32 @@ async function decodeSound(sources, heard, { lag, missing }) {
 }
 
 /**
- * The click sound (`clickSound`, its Edit item as forRender serves it) as one AudioBuffer at SAMPLE_RATE:
- * the file its `url` names, or CueTake's own click (clickSamples). The error names a file it cannot read.
+ * The click sound (`clickSound`, its Edit item as forRender serves it) as AudioBuffers at SAMPLE_RATE,
+ * `{ press, release }`: CueTake's own click and its release (clickSamples), or the file its `url` names for
+ * both. The error names a file it cannot read.
  */
 async function decodeClickSound(clickSound) {
   if (!clickSound.url) {
-    const samples = clickSamples(SAMPLE_RATE), buffer = new AudioBuffer({ length: samples.length, sampleRate: SAMPLE_RATE, numberOfChannels: 1 });
-    buffer.copyToChannel(samples, 0);
-    return buffer;
+    const buffer = samples => {
+      const made = new AudioBuffer({ length: samples.length, sampleRate: SAMPLE_RATE, numberOfChannels: 1 });
+      made.copyToChannel(samples, 0);
+      return made;
+    };
+    return { press: buffer(clickSamples(SAMPLE_RATE)), release: buffer(clickSamples(SAMPLE_RATE, true)) };
   }
   const response = await fetch(clickSound.url);
   if (!response.ok) throw new Error(`clickSound.src ${clickSound.src} could not be read (${response.status})`);
-  try { return await new OfflineAudioContext(1, 1, SAMPLE_RATE).decodeAudioData(await response.arrayBuffer()); }
+  let decoded;
+  try { decoded = await new OfflineAudioContext(1, 1, SAMPLE_RATE).decodeAudioData(await response.arrayBuffer()); }
   catch { throw new Error(`clickSound.src ${clickSound.src} is not a format the browser decodes; use WAV, MP3, M4A, Ogg or FLAC`); }
+  return { press: decoded, release: decoded };
 }
 
 /**
  * The Lines (`voice`, at `volume`), the Sound (`sound`: each Tab's from decodeSound, in the spans `heard`
- * in Final time, at `sound.volume`) and the click sounds (`clicks`: its `buffer` at `volume`, UNDER_LINE of
- * it where ducked, starting at each of `plays`, from clickPlays) mixed into one mono track `seconds` long.
+ * in Final time, at `sound.volume`) and the click sounds (`clicks`: its `press` or `release` buffer starting at
+ * each of `plays`, from clickPlays, at `volume`, a release at RELEASE of it, and either at UNDER_LINE of that
+ * where ducked) mixed into one mono track `seconds` long.
  * Each span of Sound plays the Tabs from its Source time `from`, fading in and out over SOUND_FADE.
  */
 function mixAudio({ voice, volume, sound, clicks }, seconds) {
@@ -725,9 +732,9 @@ function mixAudio({ voice, volume, sound, clicks }, seconds) {
       source.start(start + delay, offset + delay, end - start - delay);
     }
   }
-  for (const { at, ducked } of clicks?.plays ?? []) {
-    const source = new AudioBufferSourceNode(context, { buffer: clicks.buffer });
-    source.connect(new GainNode(context, { gain: clicks.volume * (ducked ? UNDER_LINE : 1) })).connect(context.destination);
+  for (const { at, release, ducked } of clicks?.plays ?? []) {
+    const source = new AudioBufferSourceNode(context, { buffer: release ? clicks.release : clicks.press });
+    source.connect(new GainNode(context, { gain: clicks.volume * (release ? RELEASE : 1) * (ducked ? UNDER_LINE : 1) })).connect(context.destination);
     source.start(at);
   }
   return context.startRendering();
@@ -1083,11 +1090,11 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
   if (soundIssues.length) throw new Error(`The Sound cannot be heard: ${soundIssues.join('; ')}`);
   const tabSounds = await decodeSound(sources, edit.sound.heard, windows ? { lag: 0, missing: DESKTOP_HAS_NO_SOUND } : { lag: SOUND_LAG, missing: SOURCES_HAVE_NO_SOUND });
   const sound = tabSounds && { volume: edit.sound.volume, tabs: tabSounds, heard: heardInFinal(edit.sound.heard, take) };
-  // A click sound plays as each press goes down, lower while a Line speaks, never in a fast-forward.
+  // A click sound plays as each press goes down and comes up, lower while a Line speaks, never in a fast-forward.
   const clickIssues = clickSoundProblems(edit.clickSound);
   if (clickIssues.length) throw new Error(`The click sound cannot play: ${clickIssues.join('; ')}`);
   const plays = edit.clickSound ? clickPlays(events, map, voice?.placed) : [];
-  const clicks = plays.length ? { buffer: await decodeClickSound(edit.clickSound), volume: edit.clickSound.volume, plays } : null;
+  const clicks = plays.length ? { ...await decodeClickSound(edit.clickSound), volume: edit.clickSound.volume, plays } : null;
   const output = new MB.Output({ format: new MB.Mp4OutputFormat({ fastStart: 'reserve' }), target: new MB.StreamTarget(uploadStream(finalUrl), { chunked: true }) });
   const packets = new MB.EncodedVideoPacketSource('avc');
   output.addVideoTrack(packets, { frameRate: fps, maximumPacketCount: frameCount });
@@ -1197,7 +1204,7 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
     ...(audio && { audio: { codec: audio.codec, sampleRate: SAMPLE_RATE, channels: 1, bitrate: AUDIO_BITRATE, encoderDelay: audio.delay } }),
     // Where the viewer hears the Sound, in Final seconds.
     ...(sound && { sound: { volume: sound.volume, heard: sound.heard.map(({ start, end }) => ({ start, end })) } }),
-    // Where a click sound plays, in Final seconds, and whether a Line lowered it.
+    // Where a click sound plays, in Final seconds, whether as a release, and whether a Line lowered it.
     ...(clicks && { clickSound: { volume: clicks.volume, ...(edit.clickSound.src && { src: edit.clickSound.src }), plays: clicks.plays } }),
     ...(voice && {
       lines: voice.placed.map(({ id, start, duration }) => ({ id, start, duration })),
