@@ -21,7 +21,7 @@ import { ensureHome } from './home.js';
 import { absolute, BUILTINS, bundle, forRender } from './styles.js';
 import { burnsIn, isCjk, phraseProblem, toSrt, toVtt, withRows } from './narration.js';
 import { timeMap } from './time-map.js';
-import { finalCues, finalTiming } from './end-card.js';
+import { finalCues, finalTiming, showsEndCard } from './end-card.js';
 import { maskWarnings } from './masks.js';
 import { clickPlays, clickSoundProblems } from './click-sound.js';
 import { heardInFinal, soundProblems, soundWarnings } from './sound.js';
@@ -107,16 +107,26 @@ async function intoTakeNarration(file, dir) {
 }
 
 /**
- * The Edit with a Line added for each Narration Line that has a `start` or an `endCard` and is not placed
- * yet, the Take's Lines in the order they start and the End card's after them; also names the Lines left unplaced.
+ * The Edit with a Line added for each Narration Line that has a `start`, or an `endCard` once the Edit shows an
+ * End card, and is not placed yet, the Take's Lines in the order they start and the End card's after them.
+ * Also names the Lines left unplaced, and those `waiting` for the End card: its words and logo are written into
+ * the Edit after recording, so a new Take shows none yet.
  */
 export function placeLines(edit, narration) {
-  const placed = new Set(edit.narration.lines.map(line => line.id)), placeable = line => line.start !== undefined || line.endCard !== undefined;
-  const added = narration.lines.filter(line => !placed.has(line.id) && placeable(line)).map(({ id, start, endCard }) => ({ id, ...(endCard !== undefined ? { endCard } : { start }) }));
+  const placed = new Set(edit.narration.lines.map(line => line.id)), fresh = narration.lines.filter(line => !placed.has(line.id));
+  const card = showsEndCard(edit.endCard), placeable = line => line.start !== undefined || (card && line.endCard !== undefined);
+  const added = fresh.filter(placeable).map(({ id, start, endCard }) => ({ id, ...(endCard !== undefined ? { endCard } : { start }) }));
   const order = line => line.endCard === undefined ? [0, line.start] : [1, line.endCard];
   const lines = [...edit.narration.lines, ...added].sort((a, b) => order(a)[0] - order(b)[0] || order(a)[1] - order(b)[1]);
-  return { edit: { ...edit, narration: { ...edit.narration, lines } }, unplaced: narration.lines.filter(line => !placed.has(line.id) && !placeable(line)).map(line => line.id) };
+  return {
+    edit: { ...edit, narration: { ...edit.narration, lines } },
+    unplaced: fresh.filter(line => line.start === undefined && line.endCard === undefined).map(line => line.id),
+    waiting: fresh.filter(line => !placeable(line) && line.endCard !== undefined).map(line => line.id),
+  };
 }
+
+/** What `record` and `narrate import` report of the Lines `waiting` for the End card (placeLines), or nothing. */
+const waitingForEndCard = (waiting, dir) => waiting.length ? { endCard: { lines: waiting, note: `These Lines speak on the End card, which the Edit does not show yet: write its words or logo into endCard in edit.json, then run cuetake narrate import ${dir} <narration.json> to place them` } } : {};
 
 /**
  * The Edit's Lines joined with the Narration's text, audio and word timings, as Render takes them.
@@ -390,7 +400,7 @@ export async function recordScenario(scenarioPath, outputDir, options = {}) {
   let project = { schemaVersion: SCHEMA_VERSION, tool: 'CueTake', version: pkg.version, createdAt: new Date().toISOString(), status: 'recording', authenticated: Boolean(authState), ...(look && { look: look.name }), config };
   await writeJson(join(dir, 'project.json'), project);
   await fs.copyFile(resolve(scenarioPath), join(dir, 'scenario.mjs'));
-  let unplaced = [], unvoiced = [], captured;
+  let unplaced = [], waiting = [], unvoiced = [], captured;
   try {
     // The Narration is voiced before Capture, so d.say can hold each Line for its audio (ADR 0006).
     const imported = options.narration ? await intoTakeNarration(options.narration, dir) : null;
@@ -399,7 +409,7 @@ export async function recordScenario(scenarioPath, outputDir, options = {}) {
     const { timeline, notes: { focus, wide }, evidence } = captured;
     await writeJson(join(dir, 'timeline.json'), timeline);
     let edit = createEdit(config, timeline, focus, wide);
-    if (imported) ({ edit, unplaced } = placeLines(edit, imported.narration));
+    if (imported) ({ edit, unplaced, waiting } = placeLines(edit, imported.narration));
     else unvoiced = edit.narration.lines.map(line => line.id);
     await writeJson(join(dir, 'edit.json'), await intoTake(edit, dir));
     project = { ...project, status: 'captured', duration: timeline.duration, evidence: evidence ?? null };
@@ -417,6 +427,7 @@ export async function recordScenario(scenarioPath, outputDir, options = {}) {
     ...(config.app && { capture: { resolutionScale: config.capture.resolutionScale, note: 'The Desktop records at the scale of the display it sits on' } }),
     ...(config.app && appReport(captured) && { app: appReport(captured) }),
     ...(unplaced.length && { unplaced: { lines: unplaced, note: 'These Lines were never said and have no start; add d.say, a start in edit.json, or an endCard to speak them on the End card' } }),
+    ...waitingForEndCard(waiting, dir),
     ...(unvoiced.length && { unvoiced: { lines: unvoiced, note: `These Lines have no audio yet; voice them and run cuetake narrate import ${dir} <narration.json>` } }) };
 }
 
@@ -429,13 +440,13 @@ export async function importNarration(directory, file) {
   const dir = resolve(directory);
   const { timeline, edit } = await loadTake(dir);
   const { narration, durations } = await intoTakeNarration(file, dir);
-  const { edit: next, unplaced } = placeLines(edit, narration);
+  const { edit: next, unplaced, waiting } = placeLines(edit, narration);
   await writeJson(join(dir, 'edit.json'), next);
   const lines = next.narration.lines.filter(line => line.id in durations).map(line => ({ ...line, duration: durations[line.id] }));
   const missing = next.narration.lines.filter(line => !(line.id in durations)).map(line => line.id);
   const timing = finalTiming({ map: timeMap(next.fastForward, timeline.duration), fps: next.output.fps, endCard: next.endCard, lines });
   const problems = [...timing.problems, ...missing.map(id => `Line '${id}' is placed in edit.json but the Narration has no audio for it`)];
-  return { narration: join(dir, 'narration', 'narration.json'), lines, unplaced, problems, next: `cuetake render ${dir}` };
+  return { narration: join(dir, 'narration', 'narration.json'), lines, unplaced, ...waitingForEndCard(waiting, dir), problems, next: `cuetake render ${dir}` };
 }
 
 /** The Edit with every file it names copied into the Take's styles/ folder, so the Take stands alone (ADR 0002). */

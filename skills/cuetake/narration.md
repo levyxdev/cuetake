@@ -27,7 +27,7 @@ Then write `narration.json` beside the audio:
 - `words` (optional): word timings from the speech tool or an aligner, in seconds from the start of the Line's audio. With them Subtitles change exactly as each word is spoken; without them, time is spread across the Line by character count.
 - `phrases` (optional): the text cut into the runs a Subtitle row must not split, such as words and short phrases. Joined, they must be exactly `text`, spaces and punctuation included; `record` and `narrate import` refuse a Line whose `phrases` do not join to its text. Write them for every Chinese or Japanese Line, since those languages have no spaces to break at.
 - `start` (optional): seconds from the start of the Take, for a Line the Scenario does not say.
-- `endCard` (optional): seconds after the End card appears ([styling.md](styling.md)), for a Line spoken over it, such as the call to action. Give a Line `start` or `endCard`, not both.
+- `endCard` (optional): seconds after the End card appears ([styling.md](styling.md)), for a Line spoken over it, such as the call to action. Give a Line `start` or `endCard`, not both. A new Take shows no End card until you write its words or logo into `edit.json`, so `record` reports such a Line under `endCard`, unplaced; once the End card has words, `narrate import` places it.
 
 Write `phrases` with the text, before voicing: the speech tool only adds `audio` and `words`. When you change a Line's text, write its `phrases` again.
 

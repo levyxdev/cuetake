@@ -2264,7 +2264,10 @@ test('a Narration Line starts in the Take or on the End card, never both, and im
   expect(both.error.issues.map(issue => issue.message)).toEqual(['A Line starts in the Take (start) or on the End card (endCard), not both']);
   const edit = withDefaults({ narration: { lines: [{ id: 'said', start: 4 }] } });
   const narration = { lines: [{ id: 'said' }, { id: 'outro', endCard: 0.5 }, { id: 'early', start: 1 }, { id: 'loose' }] };
-  expect(placeLines(edit, narration)).toEqual({ edit: { ...edit, narration: { ...edit.narration, lines: [{ id: 'early', start: 1 }, { id: 'said', start: 4 }, { id: 'outro', endCard: 0.5 }] } }, unplaced: ['loose'] });
+  // An End card Line waits until the Edit shows an End card, which only words or a logo written into it after recording do.
+  expect(placeLines(edit, narration)).toEqual({ edit: { ...edit, narration: { ...edit.narration, lines: [{ id: 'early', start: 1 }, { id: 'said', start: 4 }] } }, unplaced: ['loose'], waiting: ['outro'] });
+  const closing = { ...edit, endCard: { css: 'end-card', html: 'Try it free' } };
+  expect(placeLines(closing, narration)).toEqual({ edit: { ...closing, narration: { ...closing.narration, lines: [{ id: 'early', start: 1 }, { id: 'said', start: 4 }, { id: 'outro', endCard: 0.5 }] } }, unplaced: ['loose'], waiting: [] });
 });
 
 test('a Narration keeps the Phrases of a Line and refuses Phrases that do not join to its text', () => {
