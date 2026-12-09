@@ -821,7 +821,7 @@ test('the Director refuses a Line while the page is heard, and Sound heard in a 
 /** Notes each wheel event the page takes: when, by how much, and what it scrolled, as [ms, dx, dy, target id]. */
 const noteWheels = () => { window.wheels = []; addEventListener('wheel', e => wheels.push([performance.now(), e.deltaX, e.deltaY, e.target.closest('[id]')?.id ?? '']), { capture: true, passive: true }); };
 
-test('the Director scrolls like a person, a little each frame, fast first and settling long, and lands the target where asked', async () => {
+test('the Director scrolls like a person, a little each frame, fast first and settling long, and lands the element where asked', async () => {
   const browser = await chromium.launch({ headless: true, channel: 'chromium' });
   try {
     const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
@@ -832,8 +832,9 @@ test('the Director scrolls like a person, a little each frame, fast first and se
     await page.evaluate(noteWheels);
     const d = createDirector(followTabs(page), { startedAt: Date.now(), fps: 60, speed: 2 }, { focus: [], wide: [], said: [], forwarded: [], pointer: [] });
     await expect(d.scroll('#far', { block: 'top' })).rejects.toThrow("d.scroll needs block 'start', 'center', 'end', 'nearest', not 'top'");
+    await expect(d.scroll('#far', { within: d.page.locator('body') })).rejects.toThrow('d.scroll takes within only in a Take of Apps, to name the container to search for an element the App has not exposed yet; on a page, remove it');
     const box = await d.scroll('#far');
-    // 'start' leaves a tenth of the view above the target.
+    // 'start' leaves a tenth of the view above the element.
     expect(box.y).toBeCloseTo(48, 0);
     expect(await page.evaluate(() => scrollY)).toBe(2452);
     const wheels = await page.evaluate(() => wheels);
@@ -1011,7 +1012,7 @@ test('the Director types over what a field holds, never emptying it, and its Sel
   } finally { await browser.close(); }
 }, 30_000);
 
-test('the Director fails a scroll that moves nothing, and one that cannot bring its target into view', async () => {
+test('the Director fails a scroll that moves nothing, and one that cannot bring its element into view', async () => {
   const browser = await chromium.launch({ headless: true, channel: 'chromium' });
   try {
     const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
@@ -1026,28 +1027,28 @@ test('the Director fails a scroll that moves nothing, and one that cannot bring 
     await framed.setContent(`<body style="margin:0"><div style="height:2000px"></div><iframe srcdoc="<p id=deep>Deep</p>" style="height:100px;border:0"></iframe></body>`);
     const e = createDirector(followTabs(framed), { startedAt: Date.now(), fps: 60, speed: 4 }, { focus: [], wide: [], said: [], forwarded: [], pointer: [] });
     const hidden = await e.scroll(e.page.frameLocator('iframe').locator('#deep')).catch(e => e);
-    expect(hidden.message).toMatch(/^d\.scroll\(locator\('iframe'\)\.contentFrame\(\)\.locator\('#deep'\)\) at \d+\.\d s could not bring the target into view: /);
+    expect(hidden.message).toMatch(/^d\.scroll\(locator\('iframe'\)\.contentFrame\(\)\.locator\('#deep'\)\) at \d+\.\d s could not bring the element into view: /);
     expect(hidden.message).toContain('640×480 viewport');
-    expect(hidden.message).toContain('nothing scrolled. The target is inside an iframe');
+    expect(hidden.message).toContain('nothing scrolled. The element is inside an iframe');
     expect(hidden.message).toContain("scroll the iframe into view first with d.scroll(d.page.locator('iframe'))");
     await e.scroll(e.page.locator('iframe'));
     expect((await e.scroll(e.page.frameLocator('iframe').locator('#deep'))).y).toBeLessThan(480);
   } finally { await browser.close(); }
 }, 30_000);
 
-test('the Director says why a scroll could not bring its target into view: the layout moved it, the page moved its own scroll position, or neither', async () => {
+test('the Director says why a scroll could not bring its element into view: the layout moved it, the page moved its own scroll position, or neither', async () => {
   const browser = await chromium.launch({ headless: true, channel: 'chromium' });
   const director = page => createDirector(followTabs(page), { startedAt: Date.now(), fps: 60, speed: 4 }, { focus: [], wide: [], said: [], forwarded: [], pointer: [] });
   try {
-    // A list above the target grows while the page scrolls, as a filter still settling does.
+    // A list above the element grows while the page scrolls, as a filter still settling does.
     let page = await browser.newPage({ viewport: { width: 640, height: 480 } });
     await page.setContent(`<body style="margin:0;overflow-anchor:none"><div id="list" style="height:1500px"></div><h2 id="far" style="margin:0;height:40px">Far</h2><div style="height:20000px"></div>
       <script>addEventListener('wheel', () => { list.style.height = list.offsetHeight + 100 + 'px'; }, { passive: true })</script></body>`);
     let error = await director(page).scroll('#far').catch(e => e);
-    expect(error.message).toMatch(/^d\.scroll\(locator\('#far'\)\) at \d+\.\d s could not bring the target into view: /);
+    expect(error.message).toMatch(/^d\.scroll\(locator\('#far'\)\) at \d+\.\d s could not bring the element into view: /);
     expect(error.message).toMatch(/the page scrolled from \(0, 0\) to \(0, \d+\)/);
     // 100 px for each wheel event, and how many there are follows the frames the page draws.
-    const moved = Number(/layout moved the target (\d+) px/.exec(error.message)?.[1]);
+    const moved = Number(/layout moved the element (\d+) px/.exec(error.message)?.[1]);
     expect(moved).toBeGreaterThan(1000);
     expect(error.message).not.toContain('iframe');
     await page.close();
@@ -1058,13 +1059,13 @@ test('the Director says why a scroll could not bring its target into view: the l
     error = await director(page).scroll('#top').catch(e => e);
     const jumped = Number(/page moved its own scroll position (-?\d+) px past where the wheel took it/.exec(error.message)?.[1]);
     expect(jumped).toBeGreaterThan(1000);
-    expect(error.message).not.toContain("layout moved the target");
+    expect(error.message).not.toContain("layout moved the element");
     await page.close();
-    // A target clipped where nothing scrolls to it gets the facts and no guess.
+    // An element clipped where nothing scrolls to it gets the facts and no guess.
     page = await browser.newPage({ viewport: { width: 640, height: 480 } });
     await page.setContent(`<body style="margin:0"><div style="width:300px;height:100px;overflow:hidden;position:relative"><span id="clipped" style="position:absolute;left:900px;width:40px">Clipped</span></div></body>`);
     error = await director(page).scroll('#clipped').catch(e => e);
-    expect(error.message).toMatch(/^d\.scroll\(locator\('#clipped'\)\) at \d+\.\d s could not bring the target into view: its box on the page was \(900, 0\) 40×\d+ at the start and \(900, 0\) 40×\d+ at the end, in the 640×480 viewport, and nothing scrolled\.?$/);
+    expect(error.message).toMatch(/^d\.scroll\(locator\('#clipped'\)\) at \d+\.\d s could not bring the element into view: its box on the page was \(900, 0\) 40×\d+ at the start and \(900, 0\) 40×\d+ at the end, in the 640×480 viewport, and nothing scrolled\.?$/);
   } finally { await browser.close(); }
 }, 30_000);
 

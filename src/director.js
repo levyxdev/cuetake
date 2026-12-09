@@ -49,25 +49,26 @@ export function followMask({ id, tab, name, t, effect, params }, notes, { watch,
   return { end() { entry.end ??= time(); } };
 }
 
-/** Where `d.scroll` puts its target in what scrolls it, as scrollIntoView names them. */
-const ALIGNS = ['start', 'center', 'end', 'nearest'];
-// A scroll lands its target this share of the scrolled view from its edge, so it is not flush against it.
-const SCROLL_MARGIN = 0.1;
-// A container already scrolled once is scrolled again only to correct a target this far off, such as after images loaded above it;
+/** Where `d.scroll` puts its element in what scrolls it, as scrollIntoView names them. */
+export const ALIGNS = ['start', 'center', 'end', 'nearest'];
+// A scroll lands its element this share of the scrolled view from its edge, so it is not flush against it.
+export const SCROLL_MARGIN = 0.1;
+// A container already scrolled once is scrolled again only to correct an element this far off, such as after images loaded above it;
 // a scroll that fails names a move of the layout, or of a scroll position past where the wheel took it, this large as the reason.
-const CORRECTION_PX = 4;
+// In an App, the same number of Desktop points.
+export const CORRECTION_PX = 4;
 // Chromium scrolls a frame or so after it takes a wheel event, so the Director plans again once the page has drawn two frames, or after this many ms.
 const DRAWN_MS = 100;
 const SETTLE = 'wait until the page settles before d.scroll';
 
 /**
- * Runs in the target's frame: how a person would scroll to `target`, outermost container first. Each
+ * Runs in the element's frame: how a person would scroll to `target`, outermost container first. Each
  * container that scrolls either way, the page last of all, is one step: it brings the next container in
- * that scrolls the same way into view (`nearest`), or the target itself, by `block` and `inline`, where
+ * that scrolls the same way into view (`nearest`), or the element itself, by `block` and `inline`, where
  * no container inside it does. Each step's `delta` is what is left to scroll, in its frame's CSS pixels,
  * clamped to where the container can go; `aim` is null when `point`, where the cursor rests, is over
  * what shows of that container and a wheel there reaches it first, else a spot of it a wheel does reach,
- * or false when none shows; `at` is its scroll position, to see that it moved. Null when the target shows no box.
+ * or false when none shows; `at` is its scroll position, to see that it moved. Null when the element shows no box.
  */
 function scrollPlan(target, { block, inline, point, margin }) {
   if (!target.getClientRects().length) return null;
@@ -146,22 +147,22 @@ const at = ({ x, y }) => `(${Math.round(x)}, ${Math.round(y)})`;
 const boxText = box => box ? `${at(box)} ${Math.round(box.width)}×${Math.round(box.height)}` : 'gone';
 
 /**
- * What `d.scroll` saw when its target ended out of view, and why when it can tell. `startBox` and `box`
- * are the target's box at the start and the end, in top-level CSS px, with `startMap` and `map` placing
+ * What `d.scroll` saw when its element ended out of view, and why when it can tell. `startBox` and `box`
+ * are the element's box at the start and the end, in top-level CSS px, with `startMap` and `map` placing
  * its frame on the page then (placeOf). `containers` are those that scrolled or that the wheel turned,
  * outermost first, each with its scroll position `from` and `to` in its frame's CSS px and what the wheel
- * `sent` it, or null. The reasons: the layout moved the target, a container moved past where the wheel
- * took it, and the target is in an iframe.
+ * `sent` it, or null. The reasons: the layout moved the element, a container moved past where the wheel
+ * took it, and the element is in an iframe.
  */
 function outOfView({ startBox, box, startMap, map, viewport, framed, containers }) {
   const facts = `its box on the page was ${boxText(startBox)} at the start and ${boxText(box)} at the end, in the ${viewport.width}×${viewport.height} viewport`;
   const scrolled = containers.length ? `, and ${containers.map(c => `${c.name} scrolled from ${at(c.from)} to ${at(c.to)}`).join(', ')}` : ', and nothing scrolled';
   const why = [];
-  // In its frame's CSS px, a target the layout leaves alone moves exactly as far as what scrolls it moves the other way.
+  // In its frame's CSS px, an element the layout leaves alone moves exactly as far as what scrolls it moves the other way.
   if (startBox && box) {
     const drift = (axis, size) => (box[axis] - map[axis]) / map[size] - (startBox[axis] - startMap[axis]) / startMap[size] + containers.reduce((sum, c) => sum + c.to[axis] - c.from[axis], 0);
     const moved = Math.round(Math.max(Math.abs(drift('x', 'sx')), Math.abs(drift('y', 'sy'))));
-    if (moved > CORRECTION_PX) why.push(`the page's layout moved the target ${moved} px while it scrolled, as a list still filtering or loading does; ${SETTLE}`);
+    if (moved > CORRECTION_PX) why.push(`the page's layout moved the element ${moved} px while it scrolled, as a list still filtering or loading does; ${SETTLE}`);
   }
   // A container short of where the wheel took it reached its end; one past it was moved by the page.
   const pushed = containers.filter(c => c.sent).map(c => {
@@ -170,7 +171,7 @@ function outOfView({ startBox, box, startMap, map, viewport, framed, containers 
     return { name: c.name, extra: atEnd ? 0 : Math.round(moved - c.sent[axis]) };
   }).find(c => Math.abs(c.extra) > CORRECTION_PX);
   if (pushed) why.push(`${pushed.name} moved its own scroll position ${pushed.extra} px past where the wheel took it, as when scroll anchoring answers content added above the view, or the page grows shorter under it; ${SETTLE}`);
-  if (framed) why.push("the target is inside an iframe, and d.scroll scrolls only within the iframe's page: scroll the iframe into view first with d.scroll(d.page.locator('iframe'))");
+  if (framed) why.push("the element is inside an iframe, and d.scroll scrolls only within the iframe's page: scroll the iframe into view first with d.scroll(d.page.locator('iframe'))");
   return `${facts}${scrolled}.${why.map(w => ` ${w[0].toUpperCase()}${w.slice(1)}.`).join('')}`;
 }
 
@@ -605,8 +606,8 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
     return followMask({ id, tab: tab.id, name: String(target), t, effect, params }, notes, { watch, skip: () => target.page().isClosed(), signal, time });
   }
   /**
-   * The Director's plan to scroll to `target` (scrollPlan), with where the target's frame shows on the
-   * page and whether that frame is an iframe; null when the target has no visible box.
+   * The Director's plan to scroll to `target` (scrollPlan), with where the element's frame shows on the
+   * page and whether that frame is an iframe; null when the element has no visible box.
    */
   async function scrollSteps(target, block, inline) {
     const handle = await target.elementHandle();
@@ -633,15 +634,16 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
     await page.evaluate(ms => new Promise(done => { requestAnimationFrame(() => requestAnimationFrame(done)); setTimeout(done, ms); }), DRAWN_MS).catch(() => {});
   }
   /**
-   * Scrolls until the target shows where `block` (vertically) and `inline` (horizontally) put it in
+   * Scrolls until the element shows where `block` (vertically) and `inline` (horizontally) put it in
    * what scrolls it, as a person turns a wheel or swipes a trackpad: the page first, then each container
    * inside it, each moving both ways at once where it scrolls both. Before the wheel turns, the cursor
    * glides onto the page or container being scrolled when it rests outside what shows of it, or a wheel
    * where it rests would scroll something else; one already over it stays. A container that cannot go farther
-   * stops there; one that does not move at all fails the Take. Returns the target's box on the page.
+   * stops there; one that does not move at all fails the Take. Returns the element's box on the page. `within` is for Apps, and refused.
    */
   async function scroll(locator, opts) {
-    const { duration, block = 'start', inline = 'nearest' } = options(opts, 'duration');
+    const { duration, block = 'start', inline = 'nearest', within } = options(opts, 'duration');
+    if (within !== undefined) throw new Error("d.scroll takes within only in a Take of Apps, to name the container to search for an element the App has not exposed yet; on a page, remove it");
     // A scroll may move the pointer onto a container, so it needs the Cursor shown, whether or not it does.
     clock.assertCursorShown();
     for (const [name, value] of [['block', block], ['inline', inline]]) if (!ALIGNS.includes(value)) throw new Error(`d.scroll needs ${name} ${ALIGNS.map(a => `'${a}'`).join(', ')}, not '${value}'`);
@@ -650,7 +652,7 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
     const fail = text => new Error(`d.scroll(${target}) at ${start.toFixed(1)} s ${text}`);
     const startBox = await boxOnPage(target);
     let first = true, plan = await scrollSteps(target, block, inline);
-    if (!plan) throw fail('found no visible box for its target; wait until it shows, such as with await locator.waitFor()');
+    if (!plan) throw fail('found no visible box for its element; wait until it shows, such as with await locator.waitFor()');
     const begun = plan;
     for (;;) {
       const { map, steps } = plan;
@@ -669,7 +671,7 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
       const total = sent.get(step.index) ?? { x: 0, y: 0 };
       sent.set(step.index, { x: total.x + step.delta.x, y: total.y + step.delta.y });
       plan = await scrollSteps(target, block, inline);
-      if (!plan) throw fail(`lost its target: it no longer has a visible box, as when the page replaces or hides it; ${SETTLE}`);
+      if (!plan) throw fail(`lost its element: it no longer has a visible box, as when the page replaces or hides it; ${SETTLE}`);
       const after = plan.steps[step.index];
       if (after?.at.x === step.at.x && after?.at.y === step.at.y) {
         throw fail(`moved nothing: a wheel at (${Math.round(cursor.x)}, ${Math.round(cursor.y)}) did not scroll ${step.name}; the page may take the wheel itself, or something lies over it`);
@@ -687,7 +689,7 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
       const containers = begun.steps.map(step => ({ step, last: end.steps[step.index] }))
         .filter(({ step, last }) => last?.name === step.name && (sent.has(step.index) || last.at.x !== step.at.x || last.at.y !== step.at.y))
         .map(({ step, last }) => ({ name: step.name, from: step.at, to: last.at, sent: sent.get(step.index) ?? null }));
-      throw fail(`could not bring the target into view: ${outOfView({ startBox, box, startMap: begun.map, map: end.map, viewport, framed: end.framed, containers })}`);
+      throw fail(`could not bring the element into view: ${outOfView({ startBox, box, startMap: begun.map, map: end.map, viewport, framed: end.framed, containers })}`);
     }
     return box;
   }

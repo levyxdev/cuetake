@@ -201,12 +201,14 @@ export async function startTabCapture(page, recorder, { width, height, fps, path
     await page.evaluate(countAnimationFrames);
     await page.evaluate(reportSameDocumentNavigations);
     // Headless Chromium paints only on change, so a settled page sends no frame and the first never
-    // comes. A near-invisible pixel flickers until recording starts to force paints.
+    // comes. A near-invisible pixel flickers until recording starts to force paints. Its two colors must
+    // differ as 8-bit RGBA, alpha 5 and 3 here: Chromium sees two alphas that round to one as no change,
+    // and paints nothing.
     const named = await page.evaluate(title => {
       const nudge = Object.assign(document.createElement('div'), { style: 'position:fixed;left:0;top:0;width:1px;height:1px;pointer-events:none;z-index:2147483647' });
       document.documentElement.append(nudge);
       let flip = false;
-      const nudging = setInterval(() => { flip = !flip; nudge.style.background = flip ? 'rgba(0,0,0,0.004)' : 'rgba(0,0,0,0.002)'; }, 50);
+      const nudging = setInterval(() => { flip = !flip; nudge.style.background = flip ? 'rgba(0,0,0,0.02)' : 'rgba(0,0,0,0.012)'; }, 50);
       window.__cuetakeStopNudging = () => { clearInterval(nudging); nudge.remove(); delete window.__cuetakeStopNudging; };
       const had = Boolean(document.querySelector('title')), old = document.title;
       document.title = title;

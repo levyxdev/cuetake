@@ -28,6 +28,9 @@ Every Source records its Tab's Sound, which the Final plays only in the Edit's `
 - `recorder.js` / `tab-capture.js`: supported HD capture only, one stream per Tab from one recorder page.
 - `follow-tabs.js`: the Tabs a Take shows, which is in front, and starting each one's capture.
 - `app-capture.js` / `helper/`: Capture of a Desktop of macOS Apps (ADR 0009) through `cuetake-capture`, a Swift helper run as a child process over JSON lines, and the `doctor` checks of its grants. The helper starts the Take's Apps and records their windows (ScreenCaptureKit, filtered to those Apps, no pointer) to an H.264 Source and samples each window's frame, layer and corner radius with every frame.
+- `app-director.js`: the Director of a Take of Apps, acting with real input through the helper in Desktop points, and finding and scrolling to an element the App has not exposed or placed yet.
+- `app-locators.js`: the Accessibility locators of a Take of Apps (by role, text and test id, passages of text inside a text element), and the lines `cuetake tree` prints.
+- `app-scroll.js`: how an App's `d.scroll` plans its turns from what the helper reports: the steps through each container, where the pointer rests, and how far a row or passage it has not placed lies; pure.
 - `desktop.js`: which App windows show at each moment, where Render draws them, the warnings about the Desktop, and where on a title bar `d.switchTo` clicks; shared by Node and the render page.
 - `tabs.js`: where popup windows sit, which Tabs the Final shows at each moment, and moving input between Tabs and the window; shared by Node and the render page.
 - `cursor.js`: the Cursor's position, press, fade and shape over time, and click-effect timing; shared by Node and the render page.
