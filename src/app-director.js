@@ -1,6 +1,6 @@
 import { ALIGNS, APPS, CORRECTION_PX, clockOf, followMask, maskOptions, options } from './director.js';
 import { appLocators, containersOf, isAppLocator, isAppWindow, resolveAll, resolveNow, resolveOne, resolveWindow, windowOf } from './app-locators.js';
-import { SEARCH_STEP, passagePlace, placeOf, restSpots, rowsAway, scrollSteps, scrollsAlong } from './app-scroll.js';
+import { SEARCH_STEP, atEnd, passagePlace, placeOf, restSpots, rowsAway, scrollSteps, scrollsAlong, shownIn } from './app-scroll.js';
 import { titleBarSpot } from './desktop.js';
 import { ease, landing, pauseMs, random, reach, scrollMs, typingDelays } from './motion.js';
 import { macKeys } from './mac-keys.js';
@@ -22,6 +22,8 @@ const where = ({ x, y, width, height }) => `${Math.round(x)}, ${Math.round(y)}, 
 // often until two reads in a row agree on something new, or for at most this long, when a turn that changed nothing fails.
 const SETTLE_READ_MS = 50, SETTLE_MS = 1000;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// How a value a Scenario passed reads in a message: a locator as written, a string quoted.
+const written = value => typeof value === 'string' ? `'${value}'` : String(value);
 // Process taps, which record an App's Sound, came with macOS 14.2 (ADR 0015).
 const NO_SOUND = 'has nothing to hear: this Mac records no Sound of Apps, since recording it needs macOS 14.2 or later; update macOS, or remove the call to record the picture alone';
 
@@ -289,37 +291,35 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
   }
   /**
    * Turns a container once, as one of `scrollSteps` says: puts the pointer where a wheel reaches it
-   * (onto), turns the wheel by the step's delta over `duration` ms, then waits until what `look` reads
-   * settles (settled), and returns that. `before` is what `look` read before the turn: when the turn
-   * changed none of it, neither a frame nor a scroll bar, it fails as having moved nothing. `span.t`
-   * notes when the call's first wheel turned, for its one scroll in the notes.
+   * (onto), turns the wheel by the step's delta, then waits until what `look` reads settles (settled),
+   * and returns that. `before` is what `look` read before the turn: when the turn changed none of it,
+   * neither a frame nor a scroll bar, it fails as having moved nothing. The `call`'s first turn takes
+   * its `duration` where it has one, every other the page's pace; `call.turned` notes that it turned.
    */
-  async function turn(step, { look, before, duration, span, fail }) {
-    await onto(step, step.delta.y ? 'y' : 'x', fail);
+  async function turn(step, { look, before }, call) {
+    await onto(step, step.delta.y ? 'y' : 'x', call.fail);
     const at = `(${Math.round(cursor.x)}, ${Math.round(cursor.y)})`;
-    span.t ??= now();
-    await wheel(step.delta, duration);
+    await wheel(step.delta, !call.turned && call.duration !== undefined ? call.duration : scrollMs(Math.hypot(step.delta.x, step.delta.y), { speed }));
+    call.turned = true;
     const after = await settled(look, before);
-    if (same(after, before)) throw fail(`moved nothing: a wheel at ${at} did not scroll the ${step.container.role} at ${where(step.container.frame)}; the App may take the wheel itself, or something lies over it`);
+    if (same(after, before)) throw call.fail(`moved nothing: a wheel at ${at} did not scroll the ${step.container.role} at ${where(step.container.frame)}; the App may take the wheel itself, or something lies over it`);
     return after;
   }
   /**
    * Turns containers, outermost first, until what `look` reads, the element's `box` and its `containers`,
    * needs no turn more by `scrollSteps`: each container once, and once more only to correct the element
-   * still more than CORRECTION_PX off. Each turn plans from what settled after the last one. `duration`
-   * fixes the first turn; the others take the page's pace.
+   * still more than CORRECTION_PX off. Each turn plans from what settled after the last one.
    */
-  async function bring(look, { block, inline, duration, span, fail }) {
+  async function bring(look, { block, inline }, call) {
     const times = new Map();
     for (let seen = await look(); ;) {
-      if (!seen.box) throw fail('lost its element: the App no longer shows it, as when it replaces it or no longer lays it out; wait until the App settles before d.scroll');
+      if (!seen.box) throw call.fail('lost its element: the App no longer shows it, as when it replaces it or no longer lays it out; wait until the App settles before d.scroll');
       const step = scrollSteps(seen.box, seen.containers, { block, inline }).find(({ container, delta }) => {
         const far = Math.max(Math.abs(delta.x), Math.abs(delta.y)), done = times.get(container.ref) ?? 0;
         return far >= 1 && (done === 0 || (done === 1 && far > CORRECTION_PX));
       });
       if (!step) return;
-      const ms = times.size === 0 && duration !== undefined ? duration : scrollMs(Math.hypot(step.delta.x, step.delta.y), { speed });
-      seen = await turn(step, { look, before: seen, duration: ms, span, fail });
+      seen = await turn(step, { look, before: seen }, call);
       times.set(step.container.ref, (times.get(step.container.ref) ?? 0) + 1);
     }
   }
@@ -341,7 +341,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
    * The container `within` names, among `all`, its window's: the element it matches when that is a
    * container, else the innermost container holding it. A search scrolls it vertically, so it must.
    */
-  async function containerOf(within, all, fail) {
+  async function containerOf(within, all, { fail }) {
     let found;
     try { found = await resolveOne(within); } catch (error) { throw fail(`cannot search within ${within}: ${error.message}`); }
     const ref = found.ref ?? found.element.ref;
@@ -356,15 +356,18 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
    * toward a passage of text as far as its place in the text shows (passageAway), else by searching the
    * container `within` names, or its window's only container that scrolls vertically, SEARCH_STEP of its
    * view at a time, down to its end, then up to its start. Each turn is one of `turn`'s, pausing after it
-   * to look at what it brought into view, within the call's `span`. Answers whether it searched.
+   * to look at what it brought into view. Answers whether it searched.
    */
-  async function seek(locator, { block, within }, span, fail) {
+  async function seek(locator, { block, within }, call) {
+    const { fail } = call;
     const shows = found => found?.frame?.width > 0 && found.frame.height > 0;
     let element = await resolveNow(locator);
     if (shows(element)) return false;
-    // `container`, as `look` reads it, turned by `dy` points: what `look` reads once it settles.
-    const down = async (container, dy, look) => {
-      const after = await turn({ container, delta: { x: 0, y: dy }, shown: container.frame }, { look, before: container, duration: scrollMs(Math.abs(dy), { speed }), span, fail });
+    // `container`, as `look` reads it, turned by `dy` points, up or down, with the wheel over what of it shows
+    // inside the containers around it: what `look` reads once it settles.
+    const turnBy = async (container, dy, look) => {
+      const shown = shownIn(container.frame, await helper.request({ containers: { ref: container.ref } }));
+      const after = await turn({ container, delta: { x: 0, y: dy }, shown }, { look, before: container }, call);
       await pause('look');
       return after;
     };
@@ -373,7 +376,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     let listed = element?.ref != null && await listOf(element);
     while (listed && rowsAway(listed.rows, listed.frame)) {
       const holder = element, list = listed;
-      await down(list, rowsAway(list.rows, list.frame), () => listOf(holder, list));
+      await turnBy(list, rowsAway(list.rows, list.frame), () => listOf(holder, list));
       element = await resolveNow(locator);
       if (shows(element)) return false;
       const next = element?.ref != null && await listOf(element, list);
@@ -384,13 +387,13 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
       const away = await passageAway(element, block);
       if (!away) break;
       const { ref } = element.element;
-      await down(away.container, away.dy, async () => (await helper.request({ containers: { ref } })).find(c => c.ref === away.container.ref) ?? null);
+      await turnBy(away.container, away.dy, async () => (await helper.request({ containers: { ref } })).find(c => c.ref === away.container.ref) ?? null);
       element = await resolveNow(locator);
       if (shows(element)) return false;
     }
     const window = await windowOf(within ?? locator), all = window ? await helper.request({ containers: { within: window.ref } }) : [];
     const it = 'found nothing to scroll to';
-    let container = within && await containerOf(within, all, fail);
+    let container = within && await containerOf(within, all, call);
     if (!container) {
       const searchable = all.filter(c => scrollsAlong(c, 'y'));
       if (!searchable.length) throw fail(`${it}, and no container of its window scrolls vertically to search; it may not show yet: wait for it with waitFor, or open what holds it first`);
@@ -404,8 +407,8 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     const from = container.vertical;
     let farthest = from;
     for (const way of [1, -1]) {
-      while (way > 0 ? container.vertical < 1 : container.vertical > 0) {
-        const next = await down(container, way * Math.round(SEARCH_STEP * container.frame.height), look);
+      while (!atEnd(container.vertical, way)) {
+        const next = await turnBy(container, way * Math.round(SEARCH_STEP * container.frame.height), look);
         if (shows(await resolveNow(locator))) return true;
         if (!next || next.vertical === container.vertical) break;
         container = next;
@@ -424,30 +427,30 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
    */
   async function scroll(locator, opts) {
     const { duration, block = 'start', inline = 'nearest', within } = options(opts, 'duration');
-    for (const [name, value] of [['block', block], ['inline', inline]]) if (!ALIGNS.includes(value)) throw new Error(`d.scroll needs ${name} ${ALIGNS.map(a => `'${a}'`).join(', ')}, not '${value}'`);
-    if (!isAppLocator(locator)) throw new Error("d.scroll needs a locator of the App, such as d.page.getByRole('row', { name: 'Privacy' })");
-    if (within !== undefined && !isAppLocator(within)) throw new Error(`d.scroll needs within as a locator of the App that names a container or an element inside it, such as d.page.getByRole('list'), not ${typeof within === 'string' ? `'${within}'` : within}`);
-    const call = `d.scroll(${locator}) at ${time().toFixed(1)} s`, fail = text => new Error(`${call} ${text}`), span = { t: null };
+    const start = now(), named = `d.scroll(${written(locator)}) at ${start.toFixed(1)} s`, fail = text => new Error(`${named} ${text}`);
+    for (const [name, value] of [['block', block], ['inline', inline]]) if (!ALIGNS.includes(value)) throw fail(`needs ${name} ${ALIGNS.map(a => `'${a}'`).join(', ')}, not '${value}'`);
+    if (!isAppLocator(locator)) throw fail("needs a locator of the App, such as d.page.getByRole('row', { name: 'Privacy' })");
+    if (within !== undefined && !isAppLocator(within)) throw fail(`needs within as a locator of the App that names a container or an element inside it, such as d.page.getByRole('list'), not ${written(within)}`);
     try {
       // A scroll may move the pointer onto a container, so it needs the Cursor shown, whether or not it does.
       clock.assertCursorShown();
-      const searched = await seek(locator, { block, within }, span, fail);
+      const call = { fail, duration, turned: false }, searched = await seek(locator, { block, within }, call);
       // A passage scrolls in the containers of the text element around it. One the App no longer lays out has no box.
       const look = async () => {
         const found = await resolveNow(locator), ref = found?.ref ?? found?.element?.ref;
         return { box: found?.frame ?? null, containers: ref == null ? [] : await helper.request({ containers: { ref } }) };
       };
-      await bring(look, { block, inline, duration, span, fail });
-      if (span.t !== null) {
+      await bring(look, { block, inline }, call);
+      if (call.turned) {
         // The camera goes wide before the App scrolls and stays wide until it stops (camera.js).
         const end = now();
-        scrolls.push({ t: span.t, end });
-        if (searched) searches.push({ call: String(locator), t: span.t, end });
+        scrolls.push({ t: start, end });
+        if (searched) searches.push({ call: String(locator), t: start, end });
         await pause('afterScroll');
       }
       return (await resolveOne(locator)).frame;
     } catch (error) {
-      throw error.message.startsWith(call) ? error : new Error(`${call}: ${error.message}`, { cause: error });
+      throw error.message.startsWith(named) ? error : new Error(`${named}: ${error.message}`, { cause: error });
     }
   }
   return {

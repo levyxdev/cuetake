@@ -13,6 +13,11 @@ const BARS = { x: 'horizontal', y: 'vertical' };
 /** Whether a container scrolls along `axis`. */
 export const scrollsAlong = (container, axis) => typeof container[BARS[axis]] === 'number';
 
+// A scroll bar this close to 0 or 1 is at its start or end: some Apps round its value, reading 0.999 at the end.
+const AT_END = 0.002;
+/** Whether a scroll bar's `value` is at its start (`way` below 0) or its end (above 0), where it goes no farther that way. */
+export const atEnd = (value, way) => way > 0 ? value >= 1 - AT_END : value <= AT_END;
+
 /**
  * How far a container showing `view` must scroll along `axis` to put `box` where `align` says, as
  * scrollIntoView places it: `start` and `end` leave SCROLL_MARGIN of the view at the edge, `nearest`
@@ -29,10 +34,13 @@ function want(box, view, align, axis) {
 }
 
 /** The part of `box` inside `clip`, empty where they do not meet. */
-function within(box, clip) {
+function overlap(box, clip) {
   const x = Math.max(box.x, clip.x), y = Math.max(box.y, clip.y);
   return { x, y, width: Math.max(0, Math.min(box.x + box.width, clip.x + clip.width) - x), height: Math.max(0, Math.min(box.y + box.height, clip.y + clip.height) - y) };
 }
+
+/** What of a container's `frame` shows inside `outers`, the containers around it. */
+export const shownIn = (frame, outers) => outers.reduce((shown, outer) => overlap(shown, outer.frame), frame);
 
 /**
  * How a person would scroll to an element at `box` in `containers`, outermost first. Each container
@@ -48,9 +56,9 @@ export function scrollSteps(box, containers, { block, inline }) {
       if (!scrollsAlong(container, axis)) { delta[axis] = 0; continue; }
       const inner = containers.slice(index + 1).find(c => scrollsAlong(c, axis)), bar = container[BARS[axis]];
       const wanted = Math.round(want(inner?.frame ?? box, container.frame, inner ? 'nearest' : axis === 'y' ? block : inline, axis));
-      delta[axis] = (wanted > 0 && bar >= 1) || (wanted < 0 && bar <= 0) ? 0 : wanted;
+      delta[axis] = wanted && atEnd(bar, wanted) ? 0 : wanted;
     }
-    return { container, delta, shown: containers.slice(0, index).reduce((shown, outer) => within(shown, outer.frame), container.frame) };
+    return { container, delta, shown: shownIn(container.frame, containers.slice(0, index)) };
   });
 }
 
@@ -85,4 +93,4 @@ export function passagePlace(range, visible, shown) {
 }
 
 /** Where a container has scrolled to, by its scroll bar's value, as a message says it. */
-export const placeOf = value => value <= 0 ? 'its start' : value >= 1 ? 'its end' : `${Math.round(value * 100)}% of the way`;
+export const placeOf = value => atEnd(value, -1) ? 'its start' : atEnd(value, 1) ? 'its end' : `${Math.round(value * 100)}% of the way`;
