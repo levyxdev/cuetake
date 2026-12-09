@@ -78,15 +78,19 @@ enum AX {
     return rect
   }
 
+  /** Lines a passage's boxes are read for one by one; each costs a few Accessibility calls at the capture rate. */
+  private static let mostLines = 1000
+
   /**
    * The boxes of a character range (UTF-16) of a text element, one per line it covers, in reading order: on
    * each line, the box of the range's part without the spaces and line breaks at either end. Where the App
-   * numbers no lines, the range's one box. Empty where the App has not laid the range out.
+   * numbers no lines, or the range covers more than mostLines, the range's one box. Empty where the App
+   * has not laid the range out.
    */
   static func lineBoxes(_ element: AXUIElement, _ range: CFRange) -> [CGRect] {
     let end = range.location + range.length
     let lineOf = { (index: Int) in value(element, kAXLineForIndexParameterizedAttribute, for: index as CFNumber) as? Int }
-    guard range.length > 0, let first = lineOf(range.location), let last = lineOf(end - 1), last >= first, last - first < 1000 else {
+    guard range.length > 0, let first = lineOf(range.location), let last = lineOf(end - 1), last >= first, last - first < mostLines else {
       return bounds(element, range).map { [$0] } ?? []
     }
     return (first...last).compactMap { line in

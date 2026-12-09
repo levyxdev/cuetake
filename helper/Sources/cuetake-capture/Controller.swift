@@ -93,7 +93,10 @@ import CoreGraphics
     if let wheel = message["wheel"] as? [String: Any] { try self.wheel(wheel); return [:] }
     if let watch = message["watch"] as? [String: Any], let id = watch["id"] as? Int {
       let passages = try (watch["passages"] as? [[String: Any]] ?? []).map { passage in
-        (element: try element(passage["ref"]), range: CFRange(location: passage["location"] as? Int ?? 0, length: passage["length"] as? Int ?? 0))
+        guard let location = passage["location"] as? Int, let length = passage["length"] as? Int, location >= 0, length > 0 else {
+          throw Refusal("request", "A passage to watch needs its location and length, not \(passage)")
+        }
+        return (element: try element(passage["ref"]), range: CFRange(location: location, length: length))
       }
       observer.watch(id, try (watch["refs"] as? [Any] ?? []).map { try element($0) }, passages)
       return [:]
