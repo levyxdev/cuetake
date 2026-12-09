@@ -112,13 +112,14 @@ const clamp = value => Math.max(0, Math.min(1, value));
 /**
  * A highlight shown from Final second `from` to `until`, at Final second `t`: how far its sweep has
  * reached across each box, as a share of its width, and its opacity. It sweeps in over `sweep` with no
- * fade-in, and fades out over `ease` before its end; one ending before its sweep finishes fades from
- * where the sweep reached as the fade began.
+ * fade-in, and fades out before its end over `ease`, or over half its span when that is shorter, so a
+ * brief one still shows; one ending before its sweep finishes fades from where the sweep reached as
+ * the fade began.
  */
 function highlightAt({ sweep, ease }, from, until, t) {
-  const fading = ease > 0 ? until - ease : until;
+  const fade = Math.min(ease, (until - from) / 2), fading = fade > 0 ? until - fade : until;
   return {
-    opacity: ease > 0 ? clamp((until - t) / ease) : 1,
+    opacity: fade > 0 ? clamp((until - t) / fade) : 1,
     reached: sweep > 0 ? clamp((Math.min(t, fading) - from) / sweep) : 1,
   };
 }

@@ -2206,6 +2206,10 @@ test('a highlight sweeps in from left to right over Final seconds, with no fade-
   // Ending before its sweep finishes, it fades out from where the sweep reached: here half way, 0.2 s in.
   const short = { ...highlight, end: 1.4 };
   expect(bands([short], timeMap([], 5), 1.3)).toEqual([[0.5, [[8, 52]]]]);
+  // Shorter than its ease, it still shows: its fade-out takes half its span, here from 0.1 s in, a quarter of the way across.
+  const brief = { ...highlight, end: 1.2, ease: 0.3 };
+  expect(bands([brief], timeMap([], 5), 1.05)).toEqual([[1, [[8, 13]]]]);
+  expect(bands([brief], timeMap([], 5), 1.15)).toEqual([[0.5, [[8, 26]]]]);
   // Several boxes, as of an element the locator matched twice, sweep together.
   const elements = [{ id: 0, tab: 0, name: "getByRole('cell')", boxes: [[0, [10, 20, 100, 10], [10, 40, 50, 10]]] }];
   expect(maskTrack([{ effect: 'highlight', element: 0, start: 1, end: 3, padding: 0 }], elements, timeMap([], 5)).at(1.2).map(mask => mask.rects.map(r => +r.width.toFixed(3)))).toEqual([[50, 25]]);
