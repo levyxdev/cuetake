@@ -7,6 +7,7 @@ import { createServer } from 'node:http';
 import { spawnSync } from 'node:child_process';
 import { saveAuthState, resolveAuthProfile } from '../src/auth.js';
 import { installProbe, collectTimeline } from '../src/probe.js';
+import { maskWarnings } from '../src/masks.js';
 import { createDirector } from '../src/director.js';
 import { followTabs } from '../src/follow-tabs.js';
 import { timelineOf, recordScenario, renderTake, verifyTake } from '../src/pipeline.js';
@@ -367,6 +368,40 @@ async function syntheticSource(browser, seconds, greenAt = Infinity) {
     for (const b of bytes) binary += String.fromCharCode(b);
     return btoa(binary);
   }, [seconds * 1000, greenAt * 1000]);
+  await page.close();
+  return Buffer.from(base64, 'base64');
+}
+
+/**
+ * A VP9 WebM of a 640×480 stage recorded like a real Source, of a light page beside a dark one: its
+ * left half white with black bars as text, at CSS 20, 50 and 20, 180, 120 wide and 10 high; its right
+ * half near black, #101010, with a white bar at CSS 180, 50.
+ */
+async function textSource(browser, seconds) {
+  const page = await browser.newPage();
+  const base64 = await page.evaluate(async ms => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: 640, height: 480 });
+    const ctx = canvas.getContext('2d');
+    const paint = () => {
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, 320, 480); ctx.fillStyle = '#101010'; ctx.fillRect(320, 0, 320, 480);
+      ctx.fillStyle = '#000'; ctx.fillRect(40, 100, 240, 20); ctx.fillRect(40, 360, 240, 20);
+      ctx.fillStyle = '#fff'; ctx.fillRect(360, 100, 240, 20);
+    };
+    paint();
+    const recorder = new MediaRecorder(canvas.captureStream(30), { mimeType: 'video/webm;codecs=vp9' });
+    const chunks = [];
+    recorder.ondataavailable = e => chunks.push(e.data);
+    const timer = setInterval(paint, 33);
+    recorder.start();
+    await new Promise(r => setTimeout(r, ms));
+    recorder.stop();
+    await new Promise(r => { recorder.onstop = r; });
+    clearInterval(timer);
+    const bytes = new Uint8Array(await new Blob(chunks).arrayBuffer());
+    let binary = '';
+    for (const b of bytes) binary += String.fromCharCode(b);
+    return btoa(binary);
+  }, seconds * 1000);
   await page.close();
   return Buffer.from(base64, 'base64');
 }
@@ -1094,6 +1129,8 @@ test('the Director refuses mask options Render could not draw at the call, as a 
     const d = createDirector(followTabs(page), { startedAt: Date.now(), fps: 60, speed: 4 }, notes);
     await expect(d.mask('#email', { effect: 'spotlight', padding: d.page.getByRole('button') })).rejects.toThrow("d.mask with effect 'spotlight' has padding getByRole('button'); use a number");
     await expect(d.mask('#email', { effect: 'cover', color: 'red' })).rejects.toThrow("d.mask with effect 'cover' has color 'red'; use '#rrggbb'");
+    await expect(d.mask('#email', { effect: 'highlight', opacity: 0.4 })).rejects.toThrow("d.mask with effect 'highlight' takes color, blend, sweep, ease, padding or radius, not opacity");
+    await expect(d.mask('#email', { effect: 'highlight', blend: 'overlay' })).rejects.toThrow("d.mask with effect 'highlight' has blend 'overlay'; use 'multiply' or 'screen'");
     expect(notes.masks ?? []).toEqual([]);
   } finally { await browser.close(); }
 }, 30_000);
@@ -1137,7 +1174,7 @@ test('the Director masks every element a locator matches, following it as the pa
     await installProbe(page);
     const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [] }, ran = new AbortController();
     const d = createDirector(followTabs(page), { startedAt: startedAtMs, fps: 60, signal: ran.signal }, notes);
-    await expect(d.mask(d.page.getByTestId('email'), { effect: 'pixelate' })).rejects.toThrow("d.mask needs effect blur, cover or spotlight, not 'pixelate'");
+    await expect(d.mask(d.page.getByTestId('email'), { effect: 'pixelate' })).rejects.toThrow("d.mask needs effect blur, cover, spotlight or highlight, not 'pixelate'");
     const email = await d.mask(d.page.getByTestId('email'));
     await d.mask(d.page.frameLocator('iframe').locator('#card'), { effect: 'cover', color: '#ff0000' });
     await d.wait(200);
@@ -1163,6 +1200,121 @@ test('the Director masks every element a locator matches, following it as the pa
     // The card is placed through its iframe, and moves up with it as the page scrolls.
     expect(ys(1)[0]).toBe('310 120 50 10');
     expect(ys(1).at(-1)).toBe('310 20 50 10');
+  } finally { await browser.close(); }
+}, 30_000);
+
+test('the Director masks a passage inside each element a locator matches: one box per line it covers, across inline elements, every match, followed and found again, none until it shows', async () => {
+  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  try {
+    const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
+    // A monospace font 20 characters wide: "Up to 144 FPS on" fills the first line, so the passage wraps after "on".
+    await page.setContent(`<style>body { margin: 0; font: 16px/20px monospace } p, li { margin: 0 }</style>
+      <div style="height:2000px">
+        <p id="fps" style="position:absolute;left:10px;top:10px;width:20ch">Up to <b>144</b>
+          FPS on every    display we tested</p>
+        <ul style="position:absolute;left:300px;top:10px;width:40ch;margin:0;padding:0;list-style:none">
+          <li>ada@example.com and bob@example.com</li><li>Signed in as cy@example.com</li><li>No email</li>
+        </ul>
+        <p id="late" style="position:absolute;left:10px;top:200px;width:40ch"></p>
+      </div>`);
+    const ch = await page.evaluate(() => { const probe = document.createElement('span'); probe.style.cssText = 'font: 16px monospace; width: 1ch; display: inline-block'; document.body.append(probe); const width = probe.getBoundingClientRect().width; probe.remove(); return width; });
+    const startedAtMs = Date.now();
+    await installProbe(page);
+    const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [] }, ran = new AbortController();
+    const d = createDirector(followTabs(page), { startedAt: startedAtMs, fps: 60, signal: ran.signal }, notes);
+    await expect(d.mask('#fps', { text: 5 })).rejects.toThrow("d.mask needs text as a string or a RegExp, such as '144 FPS' or /\\S+@\\S+/, not 5");
+    await expect(d.mask('#fps', { text: '' })).rejects.toThrow("d.mask needs text as a string or a RegExp, such as '144 FPS' or /\\S+@\\S+/, not ''");
+    await d.mask('#fps', { effect: 'highlight', text: '144 FPS on every display' });
+    await d.mask(d.page.locator('li'), { text: /\S+@\S+/ });
+    // A string matches in the same case only; a passage not on the page yet masks nothing until it shows.
+    await d.mask('#fps', { effect: 'cover', text: 'fps' });
+    await d.mask('#late', { effect: 'cover', text: 'Total: 42' });
+    await d.wait(200);
+    await page.evaluate(() => scrollTo(0, 100));
+    await d.wait(200);
+    await page.evaluate(() => { document.querySelector('#late').textContent = 'Total:\n 42 items'; });
+    await d.wait(200);
+    // The page replaces the paragraph with a new one, lower down; the mask finds the passage in the new one.
+    await page.evaluate(() => { const old = document.querySelector('#fps'), next = old.cloneNode(true); next.style.top = '400px'; old.replaceWith(next); });
+    await d.wait(500);
+    ran.abort();
+    expect(notes.elements).toEqual([
+      { id: 0, tab: 0, name: "locator('#fps')", text: '144 FPS on every display' },
+      { id: 1, tab: 0, name: "locator('li')", text: { regexp: '\\S+@\\S+', flags: '' } },
+      { id: 2, tab: 0, name: "locator('#fps')", text: 'fps' },
+      { id: 3, tab: 0, name: "locator('#late')", text: 'Total: 42' },
+    ]);
+    // The text option is the element's, not the mask's, so the Edit never carries it.
+    expect(notes.masks.map(mask => Object.keys(mask))).not.toContainEqual(expect.arrayContaining(['text']));
+    const { watched } = await collectTimeline(page, startedAtMs);
+    const samples = id => watched.find(w => w.id === id)?.boxes ?? [];
+    const near = (a, b) => Math.abs(a - b) < 1;
+    // A box as [x, which 20 px line it sits in from an element's `top`, width], its text's height inside that line.
+    const onLine = ([x, y, width, height], top) => {
+      const line = Math.floor((y - top) / 20);
+      expect(height).toBeGreaterThan(14);
+      expect(y - top - line * 20 + height).toBeLessThanOrEqual(20.5);
+      return [Math.round(x), line, Math.round(width)];
+    };
+    // The wrapped passage: "144 FPS on" on the first line after "Up to ", "every display" from the start of the second.
+    const [first] = samples(0), [[line1, line2]] = first.slice(1);
+    expect(first.slice(1)).toHaveLength(1);
+    expect(first[1]).toHaveLength(2);
+    const [x1, top1, width1] = onLine(line1, 10);
+    expect([x1, top1]).toEqual([Math.round(10 + 6 * ch), 0]);
+    // The space where the line wraps may count.
+    expect(width1).toBeGreaterThanOrEqual(Math.floor(10 * ch));
+    expect(width1).toBeLessThanOrEqual(Math.ceil(11 * ch));
+    expect(onLine(line2, 10)).toEqual([10, 1, Math.round(13 * ch)]);
+    // Scrolled 100 px up, then found again in the new paragraph at 400 px: 300 px down from where it was.
+    expect(samples(0).some(([, [[, y]]]) => near(y, line1[1] - 100))).toBe(true);
+    const [, [last1, last2]] = samples(0).at(-1);
+    expect([onLine(last1, 300), onLine(last2, 300)].map(([x, line]) => [x, line])).toEqual([[Math.round(10 + 6 * ch), 0], [10, 1]]);
+    // Every match in every element, in order: two in the first item, one in the second, none in the third.
+    const emails = samples(1)[0].slice(1);
+    expect(emails.map(match => match.length)).toEqual([1, 1, 1]);
+    expect(emails.map(([box]) => onLine(box, 10))).toEqual([
+      [300, 0, Math.round(15 * ch)], [Math.round(300 + 20 * ch), 0, Math.round(15 * ch)], [Math.round(300 + 13 * ch), 1, Math.round(14 * ch)],
+    ]);
+    // Never in another case.
+    expect(samples(2).every(sample => sample.length === 1)).toBe(true);
+    // None until the page wrote it, across a line break, then one line.
+    const late = samples(3);
+    expect(late[0]).toHaveLength(1);
+    expect(late.at(-1).slice(1)).toHaveLength(1);
+    expect(onLine(late.at(-1)[1][0], 100)).toEqual([10, 0, Math.round(9 * ch)]);
+    expect(maskWarnings(notes.masks.map(({ t, end, element, effect }) => ({ effect, element, start: t, ...(end != null && { end }) })), watched.map(w => ({ ...notes.elements[w.id], boxes: w.boxes })))).toEqual([
+      "Mask 2 (cover from 0.00 s) found no 'fps' in locator('#fps') on the page during its span, so it drew nothing; check the passage and the locator, or when the passage shows",
+    ]);
+  } finally { await browser.close(); }
+}, 30_000);
+
+test('the Director masks a passage from the moment it shows, whether a details opens or a class shows it', async () => {
+  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  try {
+    const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
+    await page.setContent(`<style>body { margin: 0; font: 16px/20px monospace } p { margin: 0 } .later { display: none } .shown .later { display: block }</style>
+      <details id="more"><summary>More</summary><p>Write to ada@example.com</p></details>
+      <div id="panel"><p>Contact:</p><p class="later">bob@example.com</p></div>`);
+    const startedAtMs = Date.now();
+    await installProbe(page);
+    const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [] }, ran = new AbortController();
+    const d = createDirector(followTabs(page), { startedAt: startedAtMs, fps: 60, signal: ran.signal }, notes);
+    await d.mask('#more', { text: /\S+@\S+/ });
+    await d.mask('#panel', { text: /\S+@\S+/ });
+    await d.wait(300);
+    await page.evaluate(() => { document.querySelector('#more').open = true; document.querySelector('#panel').classList.add('shown'); });
+    await d.wait(300);
+    ran.abort();
+    const { watched } = await collectTimeline(page, startedAtMs);
+    const samples = id => watched.find(w => w.id === id)?.boxes ?? [];
+    for (const id of [0, 1]) {
+      // Nothing while the passage is hidden, then one match on one line once it shows.
+      expect(samples(id)[0]).toHaveLength(1);
+      const [, ...matches] = samples(id).at(-1);
+      expect(matches).toHaveLength(1);
+      expect(matches[0]).toHaveLength(1);
+    }
   } finally { await browser.close(); }
 }, 30_000);
 
@@ -1210,6 +1362,55 @@ test('Render covers a masked element where it moves, blurs a fixed box past read
     // A mask Render cannot draw stops it, naming the mask.
     await expect(renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline, ...forRender(bare({ masks: [{ effect: 'blur', element: 4 }] }), dir) }))
       .rejects.toThrow('The masks cannot be drawn: Mask 0 (blur) follows element 4, which the Timeline does not record');
+  } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 60_000);
+
+test('Render highlights text as a selection sweeping in, tinting a light page and lifting a dark one, once where bands overlap, over a blur, under the Cursor, and Previews show it', async () => {
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-highlight-'));
+  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  try {
+    const sourcePath = join(dir, 'source.webm'), outputPath = join(dir, 'final.mp4');
+    await fs.writeFile(sourcePath, await textSource(browser, 1.6));
+    const timeline = { viewport: { width: 320, height: 240 }, duration: 1.5, pointer: [[0, 230, 40], [1.5, 230, 40]], events: [] };
+    const band = (x, y, more = {}) => ({ effect: 'highlight', box: { x, y, width: 140, height: 30 }, padding: 0, ...more });
+    const edit = bare({ masks: [
+      // Over the black bar on the light page, and the white one on the dark page.
+      band(10, 40),
+      band(170, 40, { blend: 'screen' }),
+      // Two bands on the light page, overlapping from 120 to 130.
+      band(10, 100), band(10, 120),
+      // A highlight over a blurred bar.
+      { effect: 'blur', box: { x: 10, y: 170, width: 140, height: 30 }, padding: 0 },
+      band(10, 170),
+    ] });
+    const render = await renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline, ...forRender(edit, dir) });
+    expect(render.masks[0]).toEqual({ effect: 'highlight', box: { x: 10, y: 40, width: 140, height: 30 }, start: 0, end: 1.5, frames: [1, 44] });
+    // 0.1 s in, the sweep has crossed a quarter of each band, from the left.
+    const [swept, ahead] = await pixelsAt(browser, await extractFrame(outputPath, 0.1), [[20, 45], [120, 45]]);
+    expect(swept[2] - swept[0]).toBeGreaterThan(40);
+    expect(Math.min(...ahead)).toBeGreaterThan(235);
+    // Swept, the band tints the light page and keeps its text black; on the dark page it lifts the
+    // background and keeps the text white. The default colors are a light and a dark selection blue.
+    const at = [[120, 45], [80, 55], [290, 45], [290, 55], [80, 110], [80, 125], [80, 185], [237, 47]];
+    const [light, text, dark, lightText, once, overlap, blurred, cursor] = await pixelsAt(browser, await extractFrame(outputPath, 0.8), at);
+    expect(light[0]).toBeGreaterThan(160); expect(light[0]).toBeLessThan(200); expect(light[2]).toBeGreaterThan(235);
+    expect(Math.max(...text)).toBeLessThan(40);
+    expect(dark[2]).toBeGreaterThan(90); expect(dark[2] - dark[0]).toBeGreaterThan(50);
+    expect(Math.min(...lightText)).toBeGreaterThan(225);
+    // Overlapping bands tint once, no darker where they overlap.
+    overlap.forEach((value, i) => expect(Math.abs(value - once[i])).toBeLessThan(8));
+    // A highlight over a blur tints it and keeps it blurred: the black bar under it shows only as a smudge.
+    expect(blurred[0]).toBeGreaterThan(60);
+    expect(blurred[2] - blurred[0]).toBeGreaterThan(15);
+    // The Cursor is drawn over the dark band as usual.
+    expect(Math.min(...cursor)).toBeGreaterThan(180);
+    // A Preview shows the highlight as the Final does.
+    const { files, tiles } = previewOf(dir, [['current', edit]]);
+    const [previewed] = await pixelsAt(browser, await composePreview({ sources: [sourcePath], timeline, tiles, files, at: 0.8 }), [[120, 45]]);
+    expect(previewed[0]).toBeLessThan(200); expect(previewed[2]).toBeGreaterThan(235);
+    // A highlight Render cannot draw stops it, naming the highlight.
+    await expect(renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline, ...forRender(bare({ masks: [band(10, 40, { opacity: 0.5 })] }), dir) }))
+      .rejects.toThrow('The masks cannot be drawn: Mask 0 (highlight) takes color, blend, sweep, ease, padding or radius, not opacity');
   } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 60_000);
 

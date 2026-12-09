@@ -1,5 +1,6 @@
 import { shortcutKeys } from './shortcuts.js';
 import { contentOf } from './frames.js';
+import { isPassageMatch } from './masks.js';
 
 /**
  * The Timeline probe. It records input exactly as the page receives it, so director actions and raw
@@ -14,10 +15,10 @@ import { contentOf } from './frames.js';
  * positioning, translation and scaling are all followed. A rotated, skewed or 3D-transformed iframe is
  * placed as if it were only scaled, and noted. Each document also measures the elements a mask follows
  * (`watch`), once per animation frame, and sends their boxes whenever they change.
- * Times are epoch milliseconds until collectTimeline rebases them. `contentOf` is frames.js's and
- * `textField` this module's, passed in because the probe runs as page source.
+ * Times are epoch milliseconds until collectTimeline rebases them. `contentOf` is frames.js's, and
+ * `textField`, `passagePattern` and `passageLines` this module's, passed in because the probe runs as page source.
  */
-function probe(contentOf, textField) {
+function probe(contentOf, textField, passagePattern, passageLines) {
   window.__cuetakeProbe?.dispose();
   const abort = new AbortController();
   const send = record => { try { window.__cuetakeRecord?.(record)?.catch?.(() => {}); } catch {} };
@@ -121,18 +122,19 @@ function probe(contentOf, textField) {
     if (rects.length) send({ kind: 'frames', ms: performance.timeOrigin + performance.now(), rects });
   };
   // The elements each mask follows (by Node's `watch` id), measured each animation frame and sent on
-  // change. An element removed from the page keeps its last box until Node watches what replaced it.
-  const watches = new Map();
+  // change: a box per element, or for a passage, each match in it with its line boxes. An element
+  // removed from the page keeps its last boxes until Node watches what replaced it.
+  const watches = new Map(), texts = new WeakMap();
   const sampleBoxes = () => {
     for (const [id, entry] of watches) {
       const boxes = [];
       for (const element of entry.elements) {
-        if (!element.isConnected) { if (entry.last.has(element)) boxes.push(entry.last.get(element)); continue; }
+        if (!element.isConnected) { if (entry.last.has(element)) boxes.push(...entry.last.get(element)); continue; }
         if (!element.getClientRects().length) { entry.last.delete(element); continue; }
-        const r = element.getBoundingClientRect(), box = { x: r.x, y: r.y, width: r.width, height: r.height };
-        entry.last.set(element, box); boxes.push(box);
+        const r = element.getBoundingClientRect(), own = entry.pattern ? passageLines(element, entry.pattern, texts) : [{ x: r.x, y: r.y, width: r.width, height: r.height }];
+        entry.last.set(element, own); boxes.push(...own);
       }
-      const key = boxes.map(b => [b.x, b.y, b.width, b.height].map(v => v.toFixed(2)).join()).join(';');
+      const key = JSON.stringify(boxes, (_, v) => typeof v === 'number' ? v.toFixed(2) : v);
       if (key === entry.key) continue;
       entry.key = key;
       send({ kind: 'box', ms: performance.timeOrigin + performance.now(), watch: id, boxes });
@@ -152,9 +154,12 @@ function probe(contentOf, textField) {
     run();
     return id;
   };
-  /** Follows the elements a mask's locator matches now, replacing those it matched before. */
-  const watch = (id, elements) => {
-    const entry = watches.get(id) ?? { elements: [], last: new Map(), key: null };
+  /**
+   * Follows the elements a mask's locator matches now, replacing those it matched before, or with
+   * `text` (a string, or a RegExp as { regexp, flags }), the passage it matches in each of them.
+   */
+  const watch = (id, elements, text) => {
+    const entry = watches.get(id) ?? { elements: [], last: new Map(), key: null, pattern: passagePattern(text) };
     entry.elements = elements;
     for (const element of entry.last.keys()) if (!elements.includes(element)) entry.last.delete(element);
     watches.set(id, entry);
@@ -173,7 +178,84 @@ export function textField(element) {
     || element.matches('textarea:not(:disabled), input:not(:disabled):not([type=button],[type=submit],[type=reset],[type=checkbox],[type=radio],[type=range],[type=color],[type=file],[type=image])');
 }
 
-const collectors = new WeakMap(), script = `(${probe})(${contentOf}, ${textField})`;
+/**
+ * The global RegExp a mask's passage matches with: a string in the same case, its runs of whitespace
+ * as one space, or a RegExp as { regexp, flags }; null for a whole element. It runs in the page.
+ */
+export function passagePattern(text) {
+  if (text === undefined || text === null) return null;
+  if (typeof text === 'string') return new RegExp(text.replace(/\s+/g, ' ').replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g');
+  return new RegExp(text.regexp, `${text.flags.replace(/[gy]/g, '')}g`);
+}
+
+/**
+ * Where each match of `pattern` (a global RegExp) shows in `element`'s rendered text, as
+ * [[{ x, y, width, height }, ...], ...]: per match, a box per line it covers, in reading order. The
+ * text is read as a person reads it: across inline elements, runs of whitespace as one space, and a
+ * space between blocks and at a line break; text that does not show is left out, and found from the
+ * moment it shows, however the page reveals it: a details opening, a class or a style. `cache`, a
+ * WeakMap, keeps an element's text while its content and the text nodes that show stay the same. It
+ * runs in the page.
+ */
+export function passageLines(element, pattern, cache) {
+  // The text nodes that show now, each parent asked once.
+  const shown = [], showing = new Map(), texts = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  for (let node = texts.nextNode(); node; node = texts.nextNode()) {
+    const parent = node.parentElement;
+    if (!showing.has(parent)) showing.set(parent, parent.checkVisibility());
+    if (showing.get(parent)) shown.push(node);
+  }
+  let read = cache.get(element);
+  if (read?.content !== element.textContent || read.nodes.length !== shown.length || read.nodes.some((node, i) => node !== shown[i])) {
+    // Each character of the text with where it starts in the page, [node, offset, length]; a space
+    // added between blocks takes no character of the page.
+    const chars = [], at = [], nodes = [];
+    const blockOf = node => {
+      for (let e = node.parentElement; e && e !== element; e = e.parentElement) { const { display } = getComputedStyle(e); if (!display.startsWith('inline') && display !== 'contents') return e; }
+      return element;
+    };
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+    let block = null, last = null, gap = false, space = true;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.nodeType !== Node.TEXT_NODE) { if (node.localName === 'br') gap = true; continue; }
+      if (!showing.get(node.parentElement)) continue;
+      const own = blockOf(node);
+      if (last && (gap || own !== block) && !space) { chars.push(' '); at.push([last, last.length, 0]); space = true; }
+      block = own; last = node; gap = false; nodes.push(node);
+      for (let i = 0; i < node.data.length; i++) {
+        const white = /\s/.test(node.data[i]);
+        if (white && space) continue;
+        chars.push(white ? ' ' : node.data[i]); at.push([node, i, 1]); space = white;
+      }
+    }
+    cache.set(element, read = { content: element.textContent, nodes, text: chars.join(''), at });
+  }
+  const matches = [];
+  pattern.lastIndex = 0;
+  for (let match; (match = pattern.exec(read.text));) {
+    if (!match[0]) { pattern.lastIndex++; continue; }
+    const [startNode, startOffset] = read.at[match.index], [endNode, endOffset, endLength] = read.at[match.index + match[0].length - 1];
+    // Each text node's part on its own, so an element inside the match adds no box of its own.
+    const rects = [];
+    for (const node of read.nodes.slice(read.nodes.indexOf(startNode), read.nodes.indexOf(endNode) + 1)) {
+      const range = document.createRange();
+      range.setStart(node, node === startNode ? startOffset : 0);
+      range.setEnd(node, node === endNode ? endOffset + endLength : node.length);
+      rects.push(...[...range.getClientRects()].filter(r => r.width > 0 && r.height > 0));
+    }
+    // Fragments that share most of their height are on one line.
+    const lines = [];
+    for (const r of rects) {
+      const line = lines.find(l => Math.min(r.bottom, l.bottom) - Math.max(r.top, l.top) >= Math.min(r.height, l.bottom - l.top) / 2);
+      if (line) Object.assign(line, { left: Math.min(line.left, r.left), top: Math.min(line.top, r.top), right: Math.max(line.right, r.right), bottom: Math.max(line.bottom, r.bottom) });
+      else lines.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+    }
+    if (lines.length) matches.push(lines.sort((a, b) => a.top - b.top || a.left - b.left).map(l => ({ x: l.left, y: l.top, width: l.right - l.left, height: l.bottom - l.top })));
+  }
+  return matches;
+}
+
+const collectors = new WeakMap(), script = `(${probe})(${contentOf}, ${textField}, ${passagePattern}, ${passageLines})`;
 
 /**
  * The page's frames that hold a document now. One that has not loaded one yet, such as a lazy iframe
@@ -235,8 +317,8 @@ function latest(list, ms) {
  * Places the probe's records from every frame in top-level CSS pixels. A subframe's point goes up
  * through each iframe holding it, by where that iframe's content started and how it was scaled at the
  * moment (the parent's last measure before it, or its first). Each frame's cursor shape counts only
- * while the pointer is over it. A masked element's boxes (`box` records, by `watch` id) are placed
- * the same way, again whenever an iframe holding it moves. Returns the records as the top frame alone would have made them, plus
+ * while the pointer is over it. A masked element's boxes (`box` records, by `watch` id), or each
+ * match of a masked passage with its line boxes, are placed the same way, again whenever an iframe holding it moves. Returns the records as the top frame alone would have made them, plus
  * the times of presses and keys inside a rotated, skewed or 3D-transformed iframe (`turned`) and in a
  * frame that could not be placed (`unplaced`).
  */
@@ -286,7 +368,8 @@ export function placeRecords(records) {
     for (const ms of times) {
       const r = latest(list, ms), map = toTop(r.frame, ms);
       if (!map) continue;
-      const boxes = r.boxes.map(b => [map.x + b.x * map.sx, map.y + b.y * map.sy, b.width * map.sx, b.height * map.sy]), key = JSON.stringify(boxes);
+      const place = b => [map.x + b.x * map.sx, map.y + b.y * map.sy, b.width * map.sx, b.height * map.sy];
+      const boxes = r.boxes.map(b => isPassageMatch(b) ? b.map(place) : place(b)), key = JSON.stringify(boxes);
       if (key !== last) placed.boxes.push({ ms, watch, boxes });
       last = key;
     }
@@ -324,7 +407,8 @@ const CLICK_SLOP = 6; // CSS px a press may travel and still count as a click
  * cursor shapes: each change as [t, keyword], starting with the one shown when Capture began.
  * `turned` lists when a press or key landed in a rotated, skewed or 3D-transformed iframe, placed as
  * if it were only scaled, and `unplaced` when one landed in a frame that could not be placed at all.
- * `watched` lists the boxes of each element a mask follows, by its `watch` id.
+ * `watched` lists the boxes of each element a mask follows, by its `watch` id: one box per element the
+ * locator matched, or for a passage, each match with its line boxes in reading order.
  */
 export async function collectTimeline(page, startedAtMs) {
   const collector = collectors.get(page);
@@ -360,11 +444,12 @@ export async function collectTimeline(page, startedAtMs) {
   const before = raw.shapes.filter(([ms]) => ms < startedAtMs).at(-1);
   const shapes = [...(before ? [[0, before[1]]] : []), ...raw.shapes.filter(([ms]) => ms >= startedAtMs).map(([ms, shape]) => [t(ms), shape])];
   const times = list => [...new Set(list.filter(ms => ms >= startedAtMs).map(t))];
-  // Each masked element's boxes as [t, ...[x, y, width, height]], held back to the start of Capture.
-  const watched = new Map(), round = v => Math.round(v * 100) / 100;
+  // Each masked element's boxes as [t, ...[x, y, width, height]], or a passage's as [t, ...[[x, y, width, height], ...]]
+  // with each match's line boxes, held back to the start of Capture.
+  const watched = new Map(), round = box => box.map(v => Math.round(v * 100) / 100);
   for (const { ms, watch, boxes } of raw.boxes) {
     if (!watched.has(watch)) watched.set(watch, []);
-    watched.get(watch).push([Math.max(0, t(ms)), ...boxes.map(box => box.map(round))]);
+    watched.get(watch).push([Math.max(0, t(ms)), ...boxes.map(box => isPassageMatch(box) ? box.map(round) : round(box))]);
   }
   return {
     pointer, shapes, events: events.sort((a, b) => a.t - b.t), turned: times(raw.turned), unplaced: times(raw.unplaced),

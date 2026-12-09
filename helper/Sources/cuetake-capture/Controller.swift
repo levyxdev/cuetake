@@ -6,7 +6,7 @@ import CoreGraphics
  * What the Director asks of the Take's Apps (app-locators.js, app-director.js): Accessibility reads by
  * role and identifier, the containers that scroll an element and the one a wheel reaches, and real
  * input, the pointer moved and pressed, the wheel turned and keys posted as a person's would be, and the
- * elements a Mask follows, handed to the Observer; and for `prepare`, windows moved and sized. It reports
+ * elements and passages a Mask follows, handed to the Observer; and for `prepare`, windows moved and sized. It reports
  * facts and plans nothing. Positions are Desktop points; elements are numbered refs the Node side passes back, whichever
  * App they belong to; Apps are numbered in the Take's order.
  */
@@ -92,7 +92,13 @@ import CoreGraphics
     if let up = message["up"] as? [String: Any] { try pointer(up, type: .up); return [:] }
     if let wheel = message["wheel"] as? [String: Any] { try self.wheel(wheel); return [:] }
     if let watch = message["watch"] as? [String: Any], let id = watch["id"] as? Int {
-      observer.watch(id, try (watch["refs"] as? [Any] ?? []).map { try element($0) })
+      let passages = try (watch["passages"] as? [[String: Any]] ?? []).map { passage in
+        guard let location = passage["location"] as? Int, let length = passage["length"] as? Int, location >= 0, length > 0 else {
+          throw Refusal("request", "A passage to watch needs its location and length, not \(passage)")
+        }
+        return (element: try element(passage["ref"]), range: CFRange(location: location, length: length))
+      }
+      observer.watch(id, try (watch["refs"] as? [Any] ?? []).map { try element($0) }, passages)
       return [:]
     }
     if let key = message["key"] as? [String: Any] { try self.key(key); return [:] }
@@ -288,9 +294,7 @@ import CoreGraphics
 
   /** The box of a character range of a text element, in Desktop points, or null where the App has not laid it out and gives no box with a size. */
   private func bounds(_ element: AXUIElement, location: Int, length: Int) -> Any {
-    var range = CFRange(location: location, length: length), bounds: CFTypeRef?, rect = CGRect.zero
-    guard length > 0, AXUIElementCopyParameterizedAttributeValue(element, kAXBoundsForRangeParameterizedAttribute as CFString, AXValueCreate(.cfRange, &range)!, &bounds) == .success,
-          let bounds, CFGetTypeID(bounds) == AXValueGetTypeID(), AXValueGetValue(bounds as! AXValue, .cgRect, &rect), rect.width > 0, rect.height > 0 else { return NSNull() }
+    guard let rect = AX.bounds(element, CFRange(location: location, length: length)) else { return NSNull() }
     return ["x": Double(rect.minX - desktop.minX), "y": Double(rect.minY - desktop.minY), "width": Double(rect.width), "height": Double(rect.height)]
   }
 
