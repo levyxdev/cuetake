@@ -13,6 +13,8 @@ const isField = ({ role, subrole } = {}) => FIELDS.has(role) || FIELDS.has(subro
 const TYPED_AS_KEYS = { '\n': 'Enter', '\t': 'Tab' };
 // How many times d.scroll turns toward a passage the App has not laid out before it searches for it instead.
 const PASSAGE_TURNS = 3;
+// How d.scroll's errors start when it finds no element to scroll to.
+const FOUND_NOTHING = 'found nothing to scroll to';
 // How long a window clicked into may take to come in front, and how often the Director looks.
 const SWITCH_TIMEOUT_MS = 3000, SWITCH_POLL_MS = 50;
 // The widest a title bar's empty stretch counts as a target, in points: a person aims at a spot of it, not the whole bar.
@@ -126,10 +128,10 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
   }
   /** Presses at `at`, refused when another app's window, or nothing, lies there: the App would never get the press. */
   async function down(at, button, action, target) {
-    const { covered, nothing } = await helper.request({ down: { ...at, button } }) ?? {}, where = `${Math.round(at.x)}, ${Math.round(at.y)}`;
+    const { covered, nothing } = await helper.request({ down: { ...at, button } }) ?? {}, spot = `${Math.round(at.x)}, ${Math.round(at.y)}`;
     const named = `d.${action} target${target ? `, ${target},` : ''}`;
-    if (covered) throw new Error(`${named} is covered by a window of ${covered} at ${where}; close or move that window, then record again`);
-    if (nothing) throw new Error(`${named} lands at ${where}, where no window shows; it may lie outside the Desktop`);
+    if (covered) throw new Error(`${named} is covered by a window of ${covered} at ${spot}; close or move that window, then record again`);
+    if (nothing) throw new Error(`${named} lands at ${spot}, where no window shows; it may lie outside the Desktop`);
   }
   /** Presses and releases at `at`, where the pointer is, noting a click on `box`, with its `text` size, for the Cursor, click effect and camera. */
   async function clickAt(at, box, button, action, target, text = {}) {
@@ -413,14 +415,13 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
       if (await placed()) return false;
     }
     const window = await windowOf(within ?? locator), all = window ? await helper.request({ containers: { within: window.ref } }) : [];
-    const it = 'found nothing to scroll to';
     let container = within && await containerOf(within, all, call);
     if (!container) {
       const searchable = all.filter(c => scrollsAlong(c, 'y'));
-      if (!searchable.length) throw fail(`${it}, and no container of its window scrolls vertically to search; it may not show yet: wait for it with waitFor, or open what holds it first`);
+      if (!searchable.length) throw fail(`${FOUND_NOTHING}, and no container of its window scrolls vertically to search; it may not show yet: wait for it with waitFor, or open what holds it first`);
       if (searchable.length > 1) {
         const listed = (await containersOf(locator)).filter(c => scrollsAlong(c, 'y')).map(c => `${c.role} at ${where(c.frame)}${c.within ? `, within: ${c.within}` : ', which no locator names'}`);
-        throw fail(`${it}, and its window has ${listed.length} containers that scroll vertically to search: ${listed.join('; ')}; pass the one that holds it as within`);
+        throw fail(`${FOUND_NOTHING}, and its window has ${listed.length} containers that scroll vertically to search: ${listed.join('; ')}; pass the one that holds it as within`);
       }
       [container] = searchable;
     }
@@ -435,7 +436,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
         farthest = Math.max(farthest, container.vertical);
       }
     }
-    throw fail(`${it} in the ${container.role} at ${where(container.frame)}, searching it from ${placeOf(from)} down to ${placeOf(farthest)} and back up to ${placeOf(container.vertical)}; it may not show yet: wait for it with waitFor, or open what holds it first`);
+    throw fail(`${FOUND_NOTHING} in the ${container.role} at ${where(container.frame)}, searching it from ${placeOf(from)} down to ${placeOf(farthest)} and back up to ${placeOf(container.vertical)}; it may not show yet: wait for it with waitFor, or open what holds it first`);
   }
   /**
    * Scrolls until the element shows where `block` (vertically) and `inline` (horizontally) put it in
