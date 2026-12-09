@@ -1289,6 +1289,35 @@ test('the Director masks a passage inside each element a locator matches: one bo
   } finally { await browser.close(); }
 }, 30_000);
 
+test('the Director masks a passage from the moment it shows, whether a details opens or a class shows it', async () => {
+  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  try {
+    const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
+    await page.setContent(`<style>body { margin: 0; font: 16px/20px monospace } p { margin: 0 } .later { display: none } .shown .later { display: block }</style>
+      <details id="more"><summary>More</summary><p>Write to ada@example.com</p></details>
+      <div id="panel"><p>Contact:</p><p class="later">bob@example.com</p></div>`);
+    const startedAtMs = Date.now();
+    await installProbe(page);
+    const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [] }, ran = new AbortController();
+    const d = createDirector(followTabs(page), { startedAt: startedAtMs, fps: 60, signal: ran.signal }, notes);
+    await d.mask('#more', { text: /\S+@\S+/ });
+    await d.mask('#panel', { text: /\S+@\S+/ });
+    await d.wait(300);
+    await page.evaluate(() => { document.querySelector('#more').open = true; document.querySelector('#panel').classList.add('shown'); });
+    await d.wait(300);
+    ran.abort();
+    const { watched } = await collectTimeline(page, startedAtMs);
+    const samples = id => watched.find(w => w.id === id)?.boxes ?? [];
+    for (const id of [0, 1]) {
+      // Nothing while the passage is hidden, then one match on one line once it shows.
+      expect(samples(id)[0]).toHaveLength(1);
+      const [, ...matches] = samples(id).at(-1);
+      expect(matches).toHaveLength(1);
+      expect(matches[0]).toHaveLength(1);
+    }
+  } finally { await browser.close(); }
+}, 30_000);
+
 test('Render covers a masked element where it moves, blurs a fixed box past reading, spotlights a box, and Previews show them', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-masks-'));
   const browser = await chromium.launch({ headless: true, channel: 'chromium' });

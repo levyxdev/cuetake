@@ -191,12 +191,21 @@ export function passagePattern(text) {
  * Where each match of `pattern` (a global RegExp) shows in `element`'s rendered text, as
  * [[{ x, y, width, height }, ...], ...]: per match, a box per line it covers, in reading order. The
  * text is read as a person reads it: across inline elements, runs of whitespace as one space, and a
- * space between blocks and at a line break; text that does not show is left out. `cache`, a WeakMap,
- * keeps an element's text while its content stays. It runs in the page.
+ * space between blocks and at a line break; text that does not show is left out, and found from the
+ * moment it shows, however the page reveals it: a details opening, a class or a style. `cache`, a
+ * WeakMap, keeps an element's text while its content and the text nodes that show stay the same. It
+ * runs in the page.
  */
 export function passageLines(element, pattern, cache) {
+  // The text nodes that show now, each parent asked once.
+  const shown = [], showing = new Map(), texts = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  for (let node = texts.nextNode(); node; node = texts.nextNode()) {
+    const parent = node.parentElement;
+    if (!showing.has(parent)) showing.set(parent, parent.checkVisibility());
+    if (showing.get(parent)) shown.push(node);
+  }
   let read = cache.get(element);
-  if (read?.content !== element.textContent || !read.nodes.every(node => node.isConnected && element.contains(node))) {
+  if (read?.content !== element.textContent || read.nodes.length !== shown.length || read.nodes.some((node, i) => node !== shown[i])) {
     // Each character of the text with where it starts in the page, [node, offset, length]; a space
     // added between blocks takes no character of the page.
     const chars = [], at = [], nodes = [];
@@ -208,7 +217,7 @@ export function passageLines(element, pattern, cache) {
     let block = null, last = null, gap = false, space = true;
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       if (node.nodeType !== Node.TEXT_NODE) { if (node.localName === 'br') gap = true; continue; }
-      if (!node.parentElement.checkVisibility()) continue;
+      if (!showing.get(node.parentElement)) continue;
       const own = blockOf(node);
       if (last && (gap || own !== block) && !space) { chars.push(' '); at.push([last, last.length, 0]); space = true; }
       block = own; last = node; gap = false; nodes.push(node);
