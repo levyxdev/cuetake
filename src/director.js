@@ -2,7 +2,7 @@ import { ease, landing, pauseMs, random, reach, restSpot, scrollMs, typingDelays
 import { boxOnPage, onPage, placeOf } from './frames.js';
 import { textField } from './probe.js';
 import { carried, seenBy, windowMaps } from './tabs.js';
-import { EFFECT_NAMES, MASK_EFFECTS, hides, paramProblems, passageOf, unknownParams } from './masks.js';
+import { EFFECT_NAMES, MASK_EFFECTS, hides, paramProblems, passageToJson, unknownParams } from './masks.js';
 import { wordInLine } from './narration.js';
 import { isAppLocator } from './app-locators.js';
 import { DEFAULT_STYLE } from './edit.js';
@@ -37,7 +37,7 @@ export function maskOptions(opts = {}) {
  * whose `end()` ends it at `time()`.
  */
 export function followMask({ id, tab, name, text, t, effect, params }, notes, { watch, skip = () => false, signal, time }) {
-  notes.elements.push({ id, tab, name, ...(text !== undefined && { text: passageOf(text) }) });
+  notes.elements.push({ id, tab, name, ...(text !== undefined && { text: passageToJson(text) }) });
   const entry = { t, end: null, element: id, effect, ...params };
   notes.masks.push(entry);
   let busy = false;
@@ -605,7 +605,7 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
     const t = hides(effect) && !clock.state.waited ? 0 : time();
     await tabs.ready(tab.page);
     const id = elements.length;
-    const watch = () => target.evaluateAll((found, [id, text]) => window.__cuetakeProbe?.watch(id, found, text) ?? false, [id, passageOf(text)]);
+    const watch = () => target.evaluateAll((found, [id, text]) => window.__cuetakeProbe?.watch(id, found, text) ?? false, [id, passageToJson(text)]);
     if (!await watch()) throw new Error(`d.mask could not follow ${target} in Tab ${tab.id}: Capture's probe is not running in its frame`);
     // The page may replace the element, or navigate; watching again follows what the locator matches now.
     return followMask({ id, tab: tab.id, name: String(target), text, t, effect, params }, notes, { watch, skip: () => target.page().isClosed(), signal, time });

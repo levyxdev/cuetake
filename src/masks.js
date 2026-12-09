@@ -10,18 +10,47 @@
  * them it runs from the start or to the end of the Take. Masks sit on the page under the camera.
  */
 
+const clamp = value => Math.max(0, Math.min(1, value));
+
 /**
- * Each effect's parameters: `padding`, `radius` (corner), `blur` and `feather` (how far the light
- * falls off across the region's edge) in CSS px; `color` as '#rrggbb'; `dim`, the share of light taken
- * from the rest of the frame; `ease` (a spotlight's fade in and out, a highlight's fade out) and `sweep`
- * (how long a highlight takes to cross its box) in Final seconds; `blend`, how a highlight's color meets
- * the page. A highlight's `color` defaults by its `blend` (HIGHLIGHT_COLORS).
+ * A highlight shown from Final second `from` to `until`, at Final second `t`: how far its sweep has
+ * reached across each box, as a share of its width, and its opacity. It sweeps in over `sweep` with no
+ * fade-in, and fades out before its end over `ease`, or over half its span when that is shorter, so a
+ * brief one still shows; one ending before its sweep finishes fades from where the sweep reached as
+ * the fade began.
+ */
+function highlightAt({ sweep, ease }, from, until, t) {
+  const fade = Math.min(ease, (until - from) / 2), fading = fade > 0 ? until - fade : until;
+  return {
+    opacity: fade > 0 ? clamp((until - t) / fade) : 1,
+    reached: sweep > 0 ? clamp((Math.min(t, fading) - from) / sweep) : 1,
+  };
+}
+
+/** A blur or cover, whole at once. */
+const whole = () => ({ opacity: 1, reached: 1 });
+
+/** A spotlight, easing in after its start and out before its end over `ease`. */
+const eased = ({ ease }, from, until, t) => ({ opacity: ease > 0 ? clamp(Math.min((t - from) / ease, (until - t) / ease)) : 1, reached: 1 });
+
+/**
+ * Each effect: the parameters it `takes`, its `defaults`, how Render draws it, and how it shows over
+ * its span. `drawn` is `hide` for a blur or cover, which replaces the page where it sits, `tint` for a
+ * highlight, which tints the page over those, and `light` for a spotlight, which dims everything
+ * around it in a pass of its own. `at(params, from, until, t)` gives its `opacity` and the share of
+ * its boxes' widths it has `reached` at Final second `t` of its span from `from` to `until`.
+ *
+ * The parameters: `padding`, `radius` (corner), `blur` and `feather` (how far the light falls off
+ * across the region's edge) in CSS px; `color` as '#rrggbb'; `dim`, the share of light taken from the
+ * rest of the frame; `ease` (a spotlight's fade in and out, a highlight's fade out) and `sweep` (how
+ * long a highlight takes to cross its box) in Final seconds; `blend`, how a highlight's color meets the
+ * page. A highlight's `color` defaults by its `blend` (HIGHLIGHT_COLORS).
  */
 export const MASK_EFFECTS = {
-  blur: { blur: 16, padding: 4, radius: 6 },
-  cover: { color: '#000000', padding: 4, radius: 6 },
-  spotlight: { dim: 0.6, padding: 8, radius: 10, feather: 16, ease: 0.3 },
-  highlight: { color: undefined, blend: 'multiply', sweep: 0.4, ease: 0.3, padding: 2, radius: 2 },
+  blur: { takes: ['blur', 'padding', 'radius'], defaults: { blur: 16, padding: 4, radius: 6 }, drawn: 'hide', at: whole },
+  cover: { takes: ['color', 'padding', 'radius'], defaults: { color: '#000000', padding: 4, radius: 6 }, drawn: 'hide', at: whole },
+  spotlight: { takes: ['dim', 'padding', 'radius', 'feather', 'ease'], defaults: { dim: 0.6, padding: 8, radius: 10, feather: 16, ease: 0.3 }, drawn: 'light', at: eased },
+  highlight: { takes: ['color', 'blend', 'sweep', 'ease', 'padding', 'radius'], defaults: { blend: 'multiply', sweep: 0.4, ease: 0.3, padding: 2, radius: 2 }, drawn: 'tint', at: highlightAt },
 };
 
 /**
@@ -31,15 +60,15 @@ export const MASK_EFFECTS = {
 export const HIGHLIGHT_COLORS = { multiply: '#b3d7ff', screen: '#264f78' };
 
 /** Names as messages list them, such as "blur, cover or spotlight". */
-export const listed = names => names.join(', ').replace(/, ([^,]+)$/, ' or $1');
+const listed = names => names.join(', ').replace(/, ([^,]+)$/, ' or $1');
 
 /** The effects, as messages list them. */
 export const EFFECT_NAMES = listed(Object.keys(MASK_EFFECTS));
 
 /** What `effect` takes and which of `keys` it does not, as a message says it, such as "takes blur, padding or radius, not color"; null when it takes them all. */
 export const unknownParams = (effect, keys) => {
-  const names = Object.keys(MASK_EFFECTS[effect]), unknown = keys.filter(key => !names.includes(key));
-  return unknown.length ? `takes ${listed(names)}, not ${unknown.join(', ')}` : null;
+  const { takes } = MASK_EFFECTS[effect], unknown = keys.filter(key => !takes.includes(key));
+  return unknown.length ? `takes ${listed(takes)}, not ${unknown.join(', ')}` : null;
 };
 
 // Seconds before and after a moment whose boxes a blur or cover also hides. Tab capture shows a
@@ -49,7 +78,7 @@ export const unknownParams = (effect, keys) => {
 const SLACK = { before: 0.2, after: 0.25 };
 
 /** Whether a mask of `effect` hides what it follows, as a blur or cover does, rather than pointing at it. */
-export const hides = effect => effect === 'blur' || effect === 'cover';
+export const hides = effect => MASK_EFFECTS[effect]?.drawn === 'hide';
 
 /** Below this many CSS px, a blur leaves body text readable. */
 const LEAST_BLUR = 8;
@@ -67,7 +96,7 @@ const shown = value => typeof value === 'string' ? `'${value}'` : String(value);
  */
 export function paramProblems(effect, params) {
   const problems = [];
-  for (const key of Object.keys(MASK_EFFECTS[effect] ?? {})) {
+  for (const key of MASK_EFFECTS[effect]?.takes ?? []) {
     const value = params[key];
     if (value === undefined) continue;
     if (key === 'color') { if (!isColor(value)) problems.push(`has color ${shown(value)}; use '#rrggbb'`); }
@@ -75,7 +104,7 @@ export function paramProblems(effect, params) {
     else if (!Number.isFinite(value)) problems.push(`has ${key} ${shown(value)}; use a number`);
     else if (key === 'dim' && !(value >= 0 && value <= 1)) problems.push(`has dim ${value}; use a share of the light from 0 to 1`);
   }
-  const blur = params.blur ?? MASK_EFFECTS.blur.blur;
+  const blur = params.blur ?? MASK_EFFECTS.blur.defaults.blur;
   if (effect === 'blur' && Number.isFinite(blur) && !(blur >= LEAST_BLUR)) problems.push(`blurs ${blur} CSS px, too little to hide text; use at least ${LEAST_BLUR}`);
   return problems;
 }
@@ -107,23 +136,6 @@ export function maskProblems(masks = [], elements = [], tabs = null) {
   });
 }
 
-const clamp = value => Math.max(0, Math.min(1, value));
-
-/**
- * A highlight shown from Final second `from` to `until`, at Final second `t`: how far its sweep has
- * reached across each box, as a share of its width, and its opacity. It sweeps in over `sweep` with no
- * fade-in, and fades out before its end over `ease`, or over half its span when that is shorter, so a
- * brief one still shows; one ending before its sweep finishes fades from where the sweep reached as
- * the fade began.
- */
-function highlightAt({ sweep, ease }, from, until, t) {
-  const fade = Math.min(ease, (until - from) / 2), fading = fade > 0 ? until - fade : until;
-  return {
-    opacity: fade > 0 ? clamp((until - t) / fade) : 1,
-    reached: sweep > 0 ? clamp((Math.min(t, fading) - from) / sweep) : 1,
-  };
-}
-
 const padded = ({ x, y, width, height }, p) => ({ x: x - p, y: y - p, width: width + 2 * p, height: height + 2 * p });
 const rectOf = ([x, y, width, height]) => ({ x, y, width, height });
 
@@ -135,10 +147,17 @@ function heldAt(boxes, s) {
 }
 
 /**
+ * Whether an entry of a sample of boxes is one match of a passage, a list of its line boxes, rather
+ * than the box of one element the locator matched. A box is [x, y, width, height] or, as the probe
+ * sends it, { x, y, width, height }.
+ */
+export const isPassageMatch = entry => Array.isArray(entry) && typeof entry[0] === 'object';
+
+/**
  * The boxes of a sample, in the groups a highlight sweeps one after another: each match of a passage,
  * its line boxes in reading order, and each element the locator matched, its box alone.
  */
-const groupsOf = sample => sample.slice(1).map(entry => Array.isArray(entry[0]) ? entry : [entry]);
+const groupsOf = sample => sample.slice(1).map(entry => isPassageMatch(entry) ? entry : [entry]);
 
 /**
  * An element's boxes at Source time `s`, as groups of rects (groupsOf): those it held then, or with
@@ -166,35 +185,32 @@ function swept(group, reached) {
 
 /**
  * The masks through the Final: `at(t)` lists those showing at Final time `t`, each with its index in
- * `masks`, its Tab, its effect and parameters, its `opacity` and its `rects`, padded, in its Tab's CSS
+ * `masks`, its Tab, its effect, how it is `drawn` (MASK_EFFECTS) and its parameters, a highlight's
+ * `color` by its `blend` unless it names one, its `opacity` and its `rects`, padded, in its Tab's CSS
  * pixels. A blur or cover hides where its element just was or is about to be too (SLACK); a spotlight
- * or highlight shows only where it is. A highlight's rects are the part its sweep has reached, from
- * their left edges, and leave out a box it has not reached yet: the line boxes of one match of a
- * passage one after another, each by its share of their widths, and the rest together. `spans` gives each mask's `effect` and
- * the Final span it lasts, `start` to `end`. `map` is the Take's time map (time-map.js).
+ * or highlight shows only where it is. Its rects are the part it has reached (a highlight's sweep),
+ * from their left edges, leaving out a box it has not reached yet: the line boxes of one match of a
+ * passage one after another, each by its share of their widths, and the rest together. `spans` gives
+ * each mask's `effect` and the Final span it lasts, `start` to `end`. `map` is the Take's time map
+ * (time-map.js).
  */
 export function maskTrack(masks = [], elements = [], map) {
   const byId = new Map(elements.map(element => [element.id, element]));
   const placed = masks.map((mask, index) => {
     const { effect, box, element: id, start = 0, end = Infinity, tab = 0, ...rest } = mask;
-    const params = { ...MASK_EFFECTS[effect], ...rest }, element = byId.get(id), slack = hides(effect) ? SLACK : undefined;
-    if (effect === 'highlight') params.color ??= HIGHLIGHT_COLORS[params.blend];
+    const { defaults, drawn } = MASK_EFFECTS[effect], params = { ...defaults, ...rest }, element = byId.get(id), slack = hides(effect) ? SLACK : undefined;
+    if (params.blend) params.color ??= HIGHLIGHT_COLORS[params.blend];
     const groups = element ? s => elementBoxesAt(element, s, slack) : () => [[box]];
-    return { index, tab: element ? element.tab : tab, effect, params, from: map.outputAt(start), until: end === Infinity ? map.duration : map.outputAt(end), groups };
+    return { index, tab: element ? element.tab : tab, effect, drawn, params, from: map.outputAt(start), until: end === Infinity ? map.duration : map.outputAt(end), groups };
   });
   return {
     spans: placed.map(({ effect, from, until }) => ({ effect, start: from, end: until })),
     at(t) {
       const s = map.sourceAt(t);
-      return placed.filter(mask => t >= mask.from && t < mask.until).map(({ index, tab, effect, params, groups, from, until }) => {
-        const boxes = groups(s).map(group => group.map(r => padded(r, params.padding)));
-        if (effect === 'highlight') {
-          const { opacity, reached } = highlightAt(params, from, until, t);
-          return { index, tab, effect, opacity, rects: boxes.flatMap(group => swept(group, reached)), ...params };
-        }
-        // A spotlight eases in after its start and out before its end, in Final time; a blur or cover is whole at once.
-        const { ease } = params, opacity = effect !== 'spotlight' || !(ease > 0) ? 1 : clamp(Math.min((t - from) / ease, (until - t) / ease));
-        return { index, tab, effect, opacity, rects: boxes.flat(), ...params };
+      return placed.filter(mask => t >= mask.from && t < mask.until).map(({ index, tab, effect, drawn, params, groups, from, until }) => {
+        const { opacity, reached } = MASK_EFFECTS[effect].at(params, from, until, t);
+        const rects = groups(s).flatMap(group => swept(group.map(r => padded(r, params.padding)), reached));
+        return { index, tab, effect, drawn, opacity, rects, ...params };
       }).filter(mask => mask.rects.length);
     },
   };
@@ -216,9 +232,9 @@ export function mergedPast(items, n) {
  * A mask's passage as the Timeline records it, beside its element's locator: a string as it is, a
  * RegExp as { regexp, flags }, since JSON keeps no RegExp.
  */
-export const passageOf = text => text instanceof RegExp ? { regexp: text.source, flags: text.flags } : text;
+export const passageToJson = text => text instanceof RegExp ? { regexp: text.source, flags: text.flags } : text;
 
-/** A passage the Timeline records (passageOf) as messages name it, such as '144 FPS' or /\S+@\S+/. */
+/** A passage the Timeline records (passageToJson) as messages name it, such as '144 FPS' or /\S+@\S+/. */
 const passageName = text => typeof text === 'string' ? `'${text}'` : `/${text.regexp}/${text.flags}`;
 
 /**

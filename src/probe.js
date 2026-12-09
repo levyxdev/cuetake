@@ -1,5 +1,6 @@
 import { shortcutKeys } from './shortcuts.js';
 import { contentOf } from './frames.js';
+import { isPassageMatch } from './masks.js';
 
 /**
  * The Timeline probe. It records input exactly as the page receives it, so director actions and raw
@@ -368,7 +369,7 @@ export function placeRecords(records) {
       const r = latest(list, ms), map = toTop(r.frame, ms);
       if (!map) continue;
       const place = b => [map.x + b.x * map.sx, map.y + b.y * map.sy, b.width * map.sx, b.height * map.sy];
-      const boxes = r.boxes.map(b => Array.isArray(b) ? b.map(place) : place(b)), key = JSON.stringify(boxes);
+      const boxes = r.boxes.map(b => isPassageMatch(b) ? b.map(place) : place(b)), key = JSON.stringify(boxes);
       if (key !== last) placed.boxes.push({ ms, watch, boxes });
       last = key;
     }
@@ -448,7 +449,7 @@ export async function collectTimeline(page, startedAtMs) {
   const watched = new Map(), round = box => box.map(v => Math.round(v * 100) / 100);
   for (const { ms, watch, boxes } of raw.boxes) {
     if (!watched.has(watch)) watched.set(watch, []);
-    watched.get(watch).push([Math.max(0, t(ms)), ...boxes.map(box => Array.isArray(box[0]) ? box.map(round) : round(box))]);
+    watched.get(watch).push([Math.max(0, t(ms)), ...boxes.map(box => isPassageMatch(box) ? box.map(round) : round(box))]);
   }
   return {
     pointer, shapes, events: events.sort((a, b) => a.t - b.t), turned: times(raw.turned), unplaced: times(raw.unplaced),

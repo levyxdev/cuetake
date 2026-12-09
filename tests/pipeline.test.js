@@ -2148,7 +2148,7 @@ test('a fixed mask covers its box, padded, only during its span', () => {
   const masks = [{ effect: 'cover', box: { x: 100, y: 50, width: 200, height: 40 }, start: 1, end: 3 }];
   const track = maskTrack(masks, [], timeMap([], 5));
   expect(track.at(0.5)).toEqual([]);
-  expect(track.at(1)).toEqual([{ index: 0, tab: 0, effect: 'cover', opacity: 1, rects: [{ x: 96, y: 46, width: 208, height: 48 }], color: '#000000', padding: 4, radius: 6 }]);
+  expect(track.at(1)).toEqual([{ index: 0, tab: 0, effect: 'cover', drawn: 'hide', opacity: 1, rects: [{ x: 96, y: 46, width: 208, height: 48 }], color: '#000000', padding: 4, radius: 6 }]);
   expect(track.at(2.99)).toHaveLength(1);
   expect(track.at(3)).toEqual([]);
 });
