@@ -73,10 +73,12 @@ enum AX {
 
   /**
    * The value of an element's scroll bar, vertical or horizontal, from 0 at the start to 1 at the end; nil
-   * where it has none, as an element that does not scroll that way, or whose content fits, has none.
+   * where it has none, as an element that does not scroll that way, or whose content fits, has none, or it is disabled.
    */
   static func scrollBar(_ element: AXUIElement, vertical: Bool) -> Double? {
     guard let bar = self.element(element, vertical ? kAXVerticalScrollBarAttribute : kAXHorizontalScrollBarAttribute) else { return nil }
+    // A disabled bar scrolls nothing: TextEdit keeps one sideways, with no thumb, while it wraps to the window.
+    if (value(bar, kAXEnabledAttribute) as? Bool) == false { return nil }
     return (value(bar, kAXValueAttribute) as? NSNumber)?.doubleValue ?? 0
   }
 
