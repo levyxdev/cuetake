@@ -4,9 +4,10 @@ import CoreGraphics
 
 /**
  * What the Director asks of the Take's Apps (app-locators.js, app-director.js): Accessibility reads by
- * role and identifier, and real input, the pointer moved and pressed and keys posted as a person's
- * would be, and the elements a Mask follows, handed to the Observer; and for `prepare`, windows moved and
- * sized. Positions are Desktop points; elements are numbered refs the Node side passes back, whichever
+ * role and identifier, the containers that scroll an element and the one a wheel reaches, and real
+ * input, the pointer moved and pressed, the wheel turned and keys posted as a person's would be, and the
+ * elements a Mask follows, handed to the Observer; and for `prepare`, windows moved and sized. It reports
+ * facts and plans nothing. Positions are Desktop points; elements are numbered refs the Node side passes back, whichever
  * App they belong to; Apps are numbered in the Take's order.
  */
 @MainActor final class Controller {
@@ -60,7 +61,21 @@ import CoreGraphics
     if let bar = message["titleBar"] as? [String: Any] { return titleBar(try element(bar["ref"])) }
     if let find = message["find"] as? [String: Any] { return try self.find(find) }
     if let read = message["read"] as? [String: Any] { return try self.read(element(read["ref"])) }
-    if let text = message["fontSize"] as? [String: Any] { return ["size": AX.fontSize(try element(text["ref"])).map { $0 as Any } ?? NSNull()] }
+    if let text = message["fontSize"] as? [String: Any] { return ["size": AX.fontSize(try element(text["ref"]), at: text["location"] as? Int).map { $0 as Any } ?? NSNull()] }
+    if let text = message["textOf"] as? [String: Any] { return textOf(try element(text["ref"])) }
+    if let text = message["textBounds"] as? [String: Any] {
+      let element = try element(text["ref"])
+      return (text["ranges"] as? [[String: Any]] ?? []).map { bounds(element, location: $0["location"] as? Int ?? 0, length: $0["length"] as? Int ?? 0) }
+    }
+    if let one = message["container"] as? [String: Any] { return container(try element(one["ref"])) }
+    if let held = message["ancestors"] as? [String: Any] {
+      return AX.ancestors(of: try element(held["ref"])).map { ["ref": ref($0), "role": AX.role($0) ?? "", "frame": frame($0)] as [String: Any] }
+    }
+    if let held = message["containers"] as? [String: Any] {
+      if held["within"] != nil { return AX.containers(inside: try element(held["within"])).map { container($0) } }
+      return containers(try element(held["ref"]))
+    }
+    if let hit = message["hit"] as? [String: Any] { return hits(hit) }
     if message["focused"] != nil {
       guard let i = front(), let focused = AX.value(ax[i], kAXFocusedUIElementAttribute), CFGetTypeID(focused) == AXUIElementGetTypeID() else { return ["role": NSNull(), "subrole": NSNull()] }
       let element = focused as! AXUIElement
@@ -75,6 +90,7 @@ import CoreGraphics
       }
     }
     if let up = message["up"] as? [String: Any] { try pointer(up, type: .up); return [:] }
+    if let wheel = message["wheel"] as? [String: Any] { try self.wheel(wheel); return [:] }
     if let watch = message["watch"] as? [String: Any], let id = watch["id"] as? Int {
       observer.watch(id, try (watch["refs"] as? [Any] ?? []).map { try element($0) })
       return [:]
@@ -179,33 +195,103 @@ import CoreGraphics
     return ["y": Double(y - desktop.minY), "samples": samples]
   }
 
-  /** The descendants of `within` with one of `roles` and that `identifier`, depth first. */
+  /**
+   * The descendants of `within` with one of `roles` and that `identifier`, depth first; with `values`,
+   * each with its value and its parent's ref, for getByText to match text and keep the innermost.
+   */
   private func find(_ query: [String: Any]) throws -> [[String: Any]] {
     let root = try element(query["within"])
     let roles = (query["roles"] as? [[String: Any]])?.map { ($0["role"] as? String ?? "", $0["subrole"] as? String) }
-    let identifier = query["identifier"] as? String
+    let identifier = query["identifier"] as? String, values = query["values"] as? Bool ?? false
     var found: [[String: Any]] = []
-    AX.walk(root) { element, role, subrole in
+    AX.walk(root) { element, role, subrole, parent in
       if let roles, !roles.contains(where: { $0.0 == role && ($0.1 == nil || $0.1 == subrole) }) { return }
       if let identifier, AX.value(element, kAXIdentifierAttribute) as? String != identifier { return }
-      found.append(summary(element))
+      var summary = self.summary(element)
+      // The parent the walk found it in: some Apps expose an element with no AXParent of its own (AX.ancestors).
+      summary["parent"] = ref(parent)
+      if values { summary["value"] = json(AX.value(element, kAXValueAttribute)) }
+      found.append(summary)
     }
     return found
   }
 
+  /**
+   * A container: its ref, role and frame, and its scroll bars' values, `vertical` and `horizontal`, from 0
+   * at the start to 1 at the end, or null where it does not scroll that way.
+   */
+  private func container(_ container: AXUIElement) -> [String: Any] {
+    [
+      "ref": ref(container), "role": AX.role(container) ?? "", "frame": frame(container),
+      "vertical": AX.scrollBar(container, vertical: true).map { $0 as Any } ?? NSNull(),
+      "horizontal": AX.scrollBar(container, vertical: false).map { $0 as Any } ?? NSNull(),
+    ]
+  }
+
+  /**
+   * The containers that hold `element`, outermost first (container), each that numbers its rows with
+   * `rows`: the index of the row holding the element, and the first and last it shows (AX.rows).
+   */
+  private func containers(_ element: AXUIElement) -> [[String: Any]] {
+    AX.containers(of: element).reversed().map { held in
+      var answer = container(held)
+      if let rows = AX.rows(of: held, holding: element) { answer["rows"] = ["index": rows.index, "first": rows.first, "last": rows.last] }
+      return answer
+    }
+  }
+
+  /**
+   * For each of `points`, the innermost container a wheel there reaches along `axis` ('x' or 'y'): the
+   * element there, or the nearest of its ancestors, that scrolls that way, as { ref }, null where none
+   * does; or, as for a press, `covered` by another app's window, or `nothing` where no window lies.
+   */
+  private func hits(_ query: [String: Any]) -> [[String: Any]] {
+    let vertical = query["axis"] as? String != "x"
+    return (query["points"] as? [[String: Any]] ?? []).map { point in
+      switch owner(at: global(point)) {
+      case .other(let name): return ["ref": NSNull(), "covered": name]
+      case .nothing: return ["ref": NSNull(), "nothing": true]
+      case .app(let hit):
+        let container = hit.flatMap { hit in ([hit] + AX.containers(of: hit)).first { AX.scrollBar($0, vertical: vertical) != nil } }
+        return ["ref": container.map { ref($0) as Any } ?? NSNull()]
+      }
+    }
+  }
+
+  /** An Accessibility value as JSON takes it: a string or a number, else null. */
+  private func json(_ value: CFTypeRef?) -> Any { (value as? String) ?? (value as? NSNumber) ?? NSNull() }
+
   /** The element's value as JSON takes it, its text and its frame. */
   private func read(_ element: AXUIElement) throws -> [String: Any] {
     let value = AX.value(element, kAXValueAttribute)
-    let json: Any = (value as? String) ?? (value as? NSNumber) ?? NSNull()
     var text = value as? String ?? ""
     if text.isEmpty {
       var parts: [String] = []
-      AX.walk(element) { child, role, _ in
+      AX.walk(element) { child, role, _, _ in
         if ["AXStaticText", "AXTextField", "AXTextArea"].contains(role), let part = AX.value(child, kAXValueAttribute) as? String, !part.isEmpty { parts.append(part) }
       }
       text = parts.joined(separator: "\n")
     }
-    return ["value": json, "text": text, "frame": frame(element)]
+    return ["value": json(value), "text": text, "frame": frame(element)]
+  }
+
+  /**
+   * A text element's whole text and the range of it that shows, in UTF-16 code units as JavaScript counts
+   * them: { text, visible: { location, length } }, `visible` null where the App gives none.
+   */
+  private func textOf(_ element: AXUIElement) -> [String: Any] {
+    var range = CFRange()
+    let visible = AX.value(element, kAXVisibleCharacterRangeAttribute)
+    let shown: Any = visible.flatMap { CFGetTypeID($0) == AXValueGetTypeID() && AXValueGetValue($0 as! AXValue, .cfRange, &range) ? ["location": range.location, "length": range.length] : nil } ?? NSNull()
+    return ["text": AX.value(element, kAXValueAttribute) as? String ?? "", "visible": shown]
+  }
+
+  /** The box of a character range of a text element, in Desktop points, or null where the App has not laid it out and gives no box with a size. */
+  private func bounds(_ element: AXUIElement, location: Int, length: Int) -> Any {
+    var range = CFRange(location: location, length: length), bounds: CFTypeRef?, rect = CGRect.zero
+    guard length > 0, AXUIElementCopyParameterizedAttributeValue(element, kAXBoundsForRangeParameterizedAttribute as CFString, AXValueCreate(.cfRange, &range)!, &bounds) == .success,
+          let bounds, CFGetTypeID(bounds) == AXValueGetTypeID(), AXValueGetValue(bounds as! AXValue, .cgRect, &rect), rect.width > 0, rect.height > 0 else { return NSNull() }
+    return ["x": Double(rect.minX - desktop.minX), "y": Double(rect.minY - desktop.minY), "width": Double(rect.width), "height": Double(rect.height)]
   }
 
   // MARK: Input
@@ -214,9 +300,9 @@ import CoreGraphics
     CGPoint(x: desktop.minX + CGFloat(point["x"] as? Double ?? 0), y: desktop.minY + CGFloat(point["y"] as? Double ?? 0))
   }
 
-  private enum Owner { case app, other(String), nothing }
+  private enum Owner { case app(AXUIElement?), other(String), nothing }
 
-  /** Whose window lies over `point`: an App of the Take's, another app's, or nobody's. */
+  /** Whose window lies over `point`: an App of the Take's, with its element there where Accessibility gives one, another app's, or nobody's. */
   private func owner(at point: CGPoint) -> Owner {
     var hit: AXUIElement?, pid: pid_t = 0
     if AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit) == .success, let hit {
@@ -231,7 +317,7 @@ import CoreGraphics
       guard let owner = window?[kCGWindowOwnerPID as String] as? Int32 else { return .nothing }
       pid = owner
     }
-    if pids.contains(pid) { return .app }
+    if pids.contains(pid) { return .app(hit) }
     return .other(NSRunningApplication(processIdentifier: pid)?.localizedName ?? "process \(pid)")
   }
 
@@ -249,6 +335,19 @@ import CoreGraphics
     guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: at, mouseButton: press == nil ? (held ?? .left) : button) else { throw Refusal("input", "macOS refused to make a pointer event") }
     observer.pointerMoved(to: at)
     if press != nil { event.setIntegerValueField(.mouseEventClickState, value: 1) }
+    event.post(tap: .cghidEventTap)
+  }
+
+  /**
+   * Turns the wheel at the pointer, at x, y, by dx and dy points, down and right where positive: a
+   * continuous, pixel-unit event with no gesture phase, as a trackpad's scroll without momentum. A
+   * wheel's own values are positive toward the top and the left, so they are the Director's turned round.
+   */
+  private func wheel(_ message: [String: Any]) throws {
+    let dx = Int32((message["dx"] as? Double ?? 0).rounded()), dy = Int32((message["dy"] as? Double ?? 0).rounded())
+    guard let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: -dy, wheel2: -dx, wheel3: 0) else { throw Refusal("input", "macOS refused to make a scroll-wheel event") }
+    event.location = global(message)
+    event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
     event.post(tap: .cghidEventTap)
   }
 

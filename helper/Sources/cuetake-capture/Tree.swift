@@ -4,7 +4,8 @@ import ApplicationServices
 /**
  * `cuetake-capture tree <app>`: prints the Accessibility tree of a running App, found by bundle id, name
  * or .app path, as one JSON object: `{ app, bundle, windows, truncated }`, each element `{ role, subrole, title, description,
- * label, identifier, value, frame, children }`, frames in global points. It only reads, so it may look at
+ * label, identifier, value, frame, children }`, frames in global points, and a container (an element with a
+ * scroll bar) also `vertical` and `horizontal`, each scroll bar's value or null. It only reads, so it may look at
  * an App the user started; the agent uses it to find locators while writing a Scenario.
  */
 @MainActor func printTree(_ name: String) -> Never {
@@ -31,6 +32,11 @@ import ApplicationServices
     if let title = AX.value(element, kAXTitleUIElementAttribute), CFGetTypeID(title) == AXUIElementGetTypeID() {
       let labelling = title as! AXUIElement
       out["label"] = AX.value(labelling, kAXValueAttribute) as? String ?? AX.value(labelling, kAXTitleAttribute) as? String ?? ""
+    }
+    // A container, as the Director's containers request counts one, has a scroll bar either way: its value, or null the other way.
+    if AX.scrolls(element) {
+      out["vertical"] = AX.scrollBar(element, vertical: true).map { $0 as Any } ?? NSNull()
+      out["horizontal"] = AX.scrollBar(element, vertical: false).map { $0 as Any } ?? NSNull()
     }
     if let value = AX.value(element, kAXValueAttribute) as? String { out["value"] = String(value.prefix(80)) }
     else if let value = AX.value(element, kAXValueAttribute) as? NSNumber { out["value"] = value }
