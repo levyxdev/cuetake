@@ -3403,11 +3403,12 @@ test('an App\'s Mask on a passage getByText found follows its lines; with text, 
   expect(timeline.elements[0]).toEqual({ id: 0, tab: 0, name: 'd.page.getByText(/(stormy|occasional) \\w+/)', boxes: watched[0].boxes });
   const edit = createEdit(scenarioSchema.parse({ name: 'story', app: { path: 'com.apple.TextEdit' } }), timeline, []);
   const track = maskTrack(edit.masks, timeline.elements, timeMap([], 3)), start = notes.masks[0].t;
-  // Halfway through its sweep, each match is half swept; the cover hides the whole button.
-  expect(track.at(start + 0.7).map(m => m.rects)).toEqual([
-    [{ x: 170, y: 98, width: 50, height: 24 }, { x: 26, y: 138, width: 82, height: 24 }],
-    [{ x: 96, y: 6, width: 88, height: 32 }],
-  ]);
+  // Halfway through its sweep, each match is half swept; the cover hides the whole button. The cover,
+  // made before the first wait, starts at 0, so it may come first: compare by effect.
+  expect(Object.fromEntries(track.at(start + 0.7).map(m => [m.effect, m.rects]))).toEqual({
+    highlight: [{ x: 170, y: 98, width: 50, height: 24 }, { x: 26, y: 138, width: 82, height: 24 }],
+    cover: [{ x: 96, y: 6, width: 88, height: 32 }],
+  });
   expect(maskWarnings(edit.masks, timeline.elements)).toEqual([]);
 });
 
