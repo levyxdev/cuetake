@@ -2301,6 +2301,12 @@ test('the Timeline keeps the boxes of each element the Scenario masked, and the 
   expect(withDefaults({}).masks).toEqual([]);
   expect(lookFromEdit(edit)).not.toHaveProperty('masks');
   expect(applyLook(edit, lookFromEdit(withDefaults({}))).masks).toEqual(edit.masks);
+  // A mask on a passage records it beside its element's locator, a RegExp as its source and flags; the first Edit names the element as before.
+  const passages = { ...notes, elements: [{ id: 0, tab: 0, name: "locator('p')", text: '144 FPS' }, { id: 1, tab: 0, name: "locator('li')", text: { regexp: '\\S+@\\S+', flags: 'i' } }],
+    masks: [{ t: 1, end: null, element: 0, effect: 'highlight' }, { t: 0, end: null, element: 1, effect: 'blur' }] };
+  const grouped = [[0, [[10, 100, 50, 20], [0, 120, 30, 20]]]], withPassages = timelineOf({ url: 'https://app.test/', viewport: main, scale: 2 }, stopped, new Map([[0, { ...observed.get(0), watched: [{ id: 0, boxes: grouped }] }]]), passages, 50_000);
+  expect(withPassages.elements).toEqual([{ id: 0, tab: 0, name: "locator('p')", text: '144 FPS', boxes: grouped }, { id: 1, tab: 0, name: "locator('li')", text: { regexp: '\\S+@\\S+', flags: 'i' }, boxes: [] }]);
+  expect(createEdit(scenarioSchema.parse({ name: 'demo', url: 'https://app.test/' }), withPassages, []).masks).toEqual([{ effect: 'blur', element: 1, start: 0 }, { effect: 'highlight', element: 0, start: 1 }]);
   // A Timeline without masked elements stays as it was.
   expect(timelineOf({ url: 'https://app.test/', viewport: main, scale: 2 }, stopped, observed, { ...notes, elements: [], masks: [] }, 50_000)).not.toHaveProperty('elements');
 });
@@ -2327,6 +2333,21 @@ test('places the boxes of a masked element in top-level CSS pixels, moving them 
     { ms: 400, watch: 1, boxes: [] },
   ]);
   expect(placed.pointer).toEqual([]);
+});
+
+test('places each match of a masked passage with its line boxes in reading order, through the iframe holding it', () => {
+  const records = [
+    { kind: 'top', frame: 0 },
+    { kind: 'link', frame: 1, parent: 0, element: 0 },
+    { kind: 'frames', frame: 0, ms: 100, rects: [{ id: 0, x: 50, y: 200, sx: 0.5, sy: 0.5, turned: false }] },
+    // One match wraps onto a second line; the other sits on one line. Then none shows.
+    { kind: 'box', frame: 1, ms: 150, watch: 0, boxes: [[{ x: 20, y: 20, width: 40, height: 10 }, { x: 0, y: 40, width: 20, height: 10 }], [{ x: 60, y: 60, width: 8, height: 10 }]] },
+    { kind: 'box', frame: 1, ms: 200, watch: 0, boxes: [] },
+  ];
+  expect(placeRecords(records).boxes).toEqual([
+    { ms: 150, watch: 0, boxes: [[[60, 210, 20, 5], [50, 220, 10, 5]], [[80, 230, 4, 5]]] },
+    { ms: 200, watch: 0, boxes: [] },
+  ]);
 });
 
 test('boxes past what one pass draws are merged into one box around them, never dropped', () => {
@@ -3307,6 +3328,8 @@ test('an App\'s d.mask refuses, at the call, options Render could not draw, and 
   await expect(d.mask(bold, { effect: 'highlight', blend: 'overlay' })).rejects.toThrow("d.mask with effect 'highlight' has blend 'overlay'; use 'multiply' or 'screen'");
   await expect(d.mask(bold, { effect: 'highlight', color: '#ff0' })).rejects.toThrow("d.mask with effect 'highlight' has color '#ff0'; use '#rrggbb'");
   await expect(d.mask(bold, { effect: 'highlight', sweep: '1s' })).rejects.toThrow("d.mask with effect 'highlight' has sweep '1s'; use a number");
+  await expect(d.mask(bold, { effect: 'highlight', text: 'Bold' })).rejects.toThrow("d.mask with text: an App Mask follows whole elements for now; leave out text to mask the whole element");
+  await expect(d.mask(bold, { text: /B\w+/ })).rejects.toThrow("d.mask with text: an App Mask follows whole elements for now; leave out text to mask the whole element");
   expect(notes.masks).toEqual([]);
 });
 

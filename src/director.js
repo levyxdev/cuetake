@@ -2,7 +2,7 @@ import { ease, landing, pauseMs, random, reach, restSpot, scrollMs, typingDelays
 import { boxOnPage, onPage, placeOf } from './frames.js';
 import { textField } from './probe.js';
 import { carried, seenBy, windowMaps } from './tabs.js';
-import { EFFECT_NAMES, MASK_EFFECTS, hides, paramProblems, unknownParams } from './masks.js';
+import { EFFECT_NAMES, MASK_EFFECTS, hides, paramProblems, passageOf, unknownParams } from './masks.js';
 import { wordInLine } from './narration.js';
 import { isAppLocator } from './app-locators.js';
 import { DEFAULT_STYLE } from './edit.js';
@@ -14,27 +14,30 @@ import { timeMap } from './time-map.js';
 const REWATCH_MS = 100;
 
 /**
- * d.mask's options as { effect, params }, refused at the call when Render could not draw them: an
- * effect masks.js does not draw, a parameter the effect does not take, or a value it cannot use.
+ * d.mask's options as { effect, params, text }, refused at the call when Render could not draw them: an
+ * effect masks.js does not draw, a parameter the effect does not take, or a value it cannot use. `text`,
+ * the passage the mask follows inside its element, is a string or a RegExp, or undefined for the whole element.
  */
 export function maskOptions(opts = {}) {
   if (opts === null || typeof opts !== 'object') throw new Error(`d.mask needs its options as an object, such as { effect: 'cover' }, not ${typeof opts === 'string' ? `'${opts}'` : opts}`);
-  const { effect = 'blur', ...params } = opts;
+  const { effect = 'blur', text, ...params } = opts;
+  if (text !== undefined && !(text instanceof RegExp) && !(typeof text === 'string' && text.trim())) throw new Error(`d.mask needs text as a string or a RegExp, such as '144 FPS' or /\\S+@\\S+/, not ${typeof text === 'string' ? `'${text}'` : text}`);
   if (!Object.hasOwn(MASK_EFFECTS, effect)) throw new Error(`d.mask needs effect ${EFFECT_NAMES}, not '${effect}'`);
   const unknown = unknownParams(effect, Object.keys(params));
   if (unknown) throw new Error(`d.mask with effect '${effect}' ${unknown}`);
   const [problem] = paramProblems(effect, params);
   if (problem) throw new Error(`d.mask with effect '${effect}' ${problem}`);
-  return { effect, params };
+  return { effect, params, text };
 }
 
 /**
- * Notes a mask of the element `id` (in `notes.elements` and `notes.masks`) from `t`, and calls `watch`
- * every REWATCH_MS until `signal` aborts, unless `skip()`, so the element is followed when its page or
- * App replaces it. Returns the mask's handle, whose `end()` ends it at `time()`.
+ * Notes a mask of the element `id` (in `notes.elements`, with the passage `text` it follows in it,
+ * if any, and `notes.masks`) from `t`, and calls `watch` every REWATCH_MS until `signal` aborts, unless
+ * `skip()`, so the element is followed when its page or App replaces it. Returns the mask's handle,
+ * whose `end()` ends it at `time()`.
  */
-export function followMask({ id, tab, name, t, effect, params }, notes, { watch, skip = () => false, signal, time }) {
-  notes.elements.push({ id, tab, name });
+export function followMask({ id, tab, name, text, t, effect, params }, notes, { watch, skip = () => false, signal, time }) {
+  notes.elements.push({ id, tab, name, ...(text !== undefined && { text: passageOf(text) }) });
   const entry = { t, end: null, element: id, effect, ...params };
   notes.masks.push(entry);
   let busy = false;
@@ -589,21 +592,23 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
   }
   /**
    * Masks every element `locator` matches, in any Tab, from now until `end()` is called or the Take
-   * ends: `blur` and `cover` hide it, `spotlight` dims the page around it, `highlight` tints it. Capture records each
-   * element's box as it moves; a blur or cover made before the Director first waits or acts covers the
-   * Take from its first frame. Other options are the effect's parameters (masks.js).
+   * ends: `blur` and `cover` hide it, `spotlight` dims the page around it, `highlight` tints it. With
+   * `text`, it masks only the passage that matches inside each element, a box per line it covers.
+   * Capture records each element's box, or each match's line boxes, as it moves; a blur or cover made
+   * before the Director first waits or acts covers the Take from its first frame. Other options are
+   * the effect's parameters (masks.js).
    */
   async function mask(locator, opts) {
-    const { effect, params } = maskOptions(opts);
+    const { effect, params, text } = maskOptions(opts);
     const target = typeof locator === 'string' ? tabs.front.page.locator(locator) : locator, tab = tabs.of(target.page());
     if (!tab) throw new Error('d.mask target is on a page Capture does not follow; mask on d.page, or on a page the demo opened');
     const t = hides(effect) && !clock.state.waited ? 0 : time();
     await tabs.ready(tab.page);
     const id = elements.length;
-    const watch = () => target.evaluateAll((found, id) => window.__cuetakeProbe?.watch(id, found) ?? false, id);
+    const watch = () => target.evaluateAll((found, [id, text]) => window.__cuetakeProbe?.watch(id, found, text) ?? false, [id, passageOf(text)]);
     if (!await watch()) throw new Error(`d.mask could not follow ${target} in Tab ${tab.id}: Capture's probe is not running in its frame`);
     // The page may replace the element, or navigate; watching again follows what the locator matches now.
-    return followMask({ id, tab: tab.id, name: String(target), t, effect, params }, notes, { watch, skip: () => target.page().isClosed(), signal, time });
+    return followMask({ id, tab: tab.id, name: String(target), text, t, effect, params }, notes, { watch, skip: () => target.page().isClosed(), signal, time });
   }
   /**
    * The Director's plan to scroll to `target` (scrollPlan), with where the element's frame shows on the

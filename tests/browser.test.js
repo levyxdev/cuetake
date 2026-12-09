@@ -7,6 +7,7 @@ import { createServer } from 'node:http';
 import { spawnSync } from 'node:child_process';
 import { saveAuthState, resolveAuthProfile } from '../src/auth.js';
 import { installProbe, collectTimeline } from '../src/probe.js';
+import { maskWarnings } from '../src/masks.js';
 import { createDirector } from '../src/director.js';
 import { followTabs } from '../src/follow-tabs.js';
 import { timelineOf, recordScenario, renderTake, verifyTake } from '../src/pipeline.js';
@@ -1199,6 +1200,92 @@ test('the Director masks every element a locator matches, following it as the pa
     // The card is placed through its iframe, and moves up with it as the page scrolls.
     expect(ys(1)[0]).toBe('310 120 50 10');
     expect(ys(1).at(-1)).toBe('310 20 50 10');
+  } finally { await browser.close(); }
+}, 30_000);
+
+test('the Director masks a passage inside each element a locator matches: one box per line it covers, across inline elements, every match, followed and found again, none until it shows', async () => {
+  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  try {
+    const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
+    // A monospace font 20 characters wide: "Up to 144 FPS on" fills the first line, so the passage wraps after "on".
+    await page.setContent(`<style>body { margin: 0; font: 16px/20px monospace } p, li { margin: 0 }</style>
+      <div style="height:2000px">
+        <p id="fps" style="position:absolute;left:10px;top:10px;width:20ch">Up to <b>144</b>
+          FPS on every    display we tested</p>
+        <ul style="position:absolute;left:300px;top:10px;width:40ch;margin:0;padding:0;list-style:none">
+          <li>ada@example.com and bob@example.com</li><li>Signed in as cy@example.com</li><li>No email</li>
+        </ul>
+        <p id="late" style="position:absolute;left:10px;top:200px;width:40ch"></p>
+      </div>`);
+    const ch = await page.evaluate(() => { const probe = document.createElement('span'); probe.style.cssText = 'font: 16px monospace; width: 1ch; display: inline-block'; document.body.append(probe); const width = probe.getBoundingClientRect().width; probe.remove(); return width; });
+    const startedAtMs = Date.now();
+    await installProbe(page);
+    const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [] }, ran = new AbortController();
+    const d = createDirector(followTabs(page), { startedAt: startedAtMs, fps: 60, signal: ran.signal }, notes);
+    await expect(d.mask('#fps', { text: 5 })).rejects.toThrow("d.mask needs text as a string or a RegExp, such as '144 FPS' or /\\S+@\\S+/, not 5");
+    await expect(d.mask('#fps', { text: '' })).rejects.toThrow("d.mask needs text as a string or a RegExp, such as '144 FPS' or /\\S+@\\S+/, not ''");
+    await d.mask('#fps', { effect: 'highlight', text: '144 FPS on every display' });
+    await d.mask(d.page.locator('li'), { text: /\S+@\S+/ });
+    // A string matches in the same case only; a passage not on the page yet masks nothing until it shows.
+    await d.mask('#fps', { effect: 'cover', text: 'fps' });
+    await d.mask('#late', { effect: 'cover', text: 'Total: 42' });
+    await d.wait(200);
+    await page.evaluate(() => scrollTo(0, 100));
+    await d.wait(200);
+    await page.evaluate(() => { document.querySelector('#late').textContent = 'Total:\n 42 items'; });
+    await d.wait(200);
+    // The page replaces the paragraph with a new one, lower down; the mask finds the passage in the new one.
+    await page.evaluate(() => { const old = document.querySelector('#fps'), next = old.cloneNode(true); next.style.top = '400px'; old.replaceWith(next); });
+    await d.wait(500);
+    ran.abort();
+    expect(notes.elements).toEqual([
+      { id: 0, tab: 0, name: "locator('#fps')", text: '144 FPS on every display' },
+      { id: 1, tab: 0, name: "locator('li')", text: { regexp: '\\S+@\\S+', flags: '' } },
+      { id: 2, tab: 0, name: "locator('#fps')", text: 'fps' },
+      { id: 3, tab: 0, name: "locator('#late')", text: 'Total: 42' },
+    ]);
+    // The text option is the element's, not the mask's, so the Edit never carries it.
+    expect(notes.masks.map(mask => Object.keys(mask))).not.toContainEqual(expect.arrayContaining(['text']));
+    const { watched } = await collectTimeline(page, startedAtMs);
+    const samples = id => watched.find(w => w.id === id)?.boxes ?? [];
+    const near = (a, b) => Math.abs(a - b) < 1;
+    // A box as [x, which 20 px line it sits in from an element's `top`, width], its text's height inside that line.
+    const onLine = ([x, y, width, height], top) => {
+      const line = Math.floor((y - top) / 20);
+      expect(height).toBeGreaterThan(14);
+      expect(y - top - line * 20 + height).toBeLessThanOrEqual(20.5);
+      return [Math.round(x), line, Math.round(width)];
+    };
+    // The wrapped passage: "144 FPS on" on the first line after "Up to ", "every display" from the start of the second.
+    const [first] = samples(0), [[line1, line2]] = first.slice(1);
+    expect(first.slice(1)).toHaveLength(1);
+    expect(first[1]).toHaveLength(2);
+    const [x1, top1, width1] = onLine(line1, 10);
+    expect([x1, top1]).toEqual([Math.round(10 + 6 * ch), 0]);
+    // The space where the line wraps may count.
+    expect(width1).toBeGreaterThanOrEqual(Math.floor(10 * ch));
+    expect(width1).toBeLessThanOrEqual(Math.ceil(11 * ch));
+    expect(onLine(line2, 10)).toEqual([10, 1, Math.round(13 * ch)]);
+    // Scrolled 100 px up, then found again in the new paragraph at 400 px: 300 px down from where it was.
+    expect(samples(0).some(([, [[, y]]]) => near(y, line1[1] - 100))).toBe(true);
+    const [, [last1, last2]] = samples(0).at(-1);
+    expect([onLine(last1, 300), onLine(last2, 300)].map(([x, line]) => [x, line])).toEqual([[Math.round(10 + 6 * ch), 0], [10, 1]]);
+    // Every match in every element, in order: two in the first item, one in the second, none in the third.
+    const emails = samples(1)[0].slice(1);
+    expect(emails.map(match => match.length)).toEqual([1, 1, 1]);
+    expect(emails.map(([box]) => onLine(box, 10))).toEqual([
+      [300, 0, Math.round(15 * ch)], [Math.round(300 + 20 * ch), 0, Math.round(15 * ch)], [Math.round(300 + 13 * ch), 1, Math.round(14 * ch)],
+    ]);
+    // Never in another case.
+    expect(samples(2).every(sample => sample.length === 1)).toBe(true);
+    // None until the page wrote it, across a line break, then one line.
+    const late = samples(3);
+    expect(late[0]).toHaveLength(1);
+    expect(late.at(-1).slice(1)).toHaveLength(1);
+    expect(onLine(late.at(-1)[1][0], 100)).toEqual([10, 0, Math.round(9 * ch)]);
+    expect(maskWarnings(notes.masks.map(({ t, end, element, effect }) => ({ effect, element, start: t, ...(end != null && { end }) })), watched.map(w => ({ ...notes.elements[w.id], boxes: w.boxes })))).toEqual([
+      "Mask 2 (cover from 0.00 s) found no 'fps' in locator('#fps') on the page during its span, so it drew nothing; check the passage and the locator, or when the passage shows",
+    ]);
   } finally { await browser.close(); }
 }, 30_000);
 

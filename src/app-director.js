@@ -246,10 +246,12 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
    * Masks every element `locator` matches from now until `end()` is called or the Take ends, as on a
    * page: the helper reads their frames at the capture rate, and the locator is resolved again as a
    * page's is, so an element the App replaced is followed. A blur or cover made before the Director
-   * first waits or acts covers the Take from its first frame. A passage of text it refuses for now (#94).
+   * first waits or acts covers the Take from its first frame. A passage of text, as a locator's match or
+   * as `text`, it refuses for now: an App Mask follows whole elements.
    */
   async function mask(locator, opts) {
-    const { effect, params } = maskOptions(opts);
+    const { effect, params, text } = maskOptions(opts);
+    if (text !== undefined) throw new Error('d.mask with text: an App Mask follows whole elements for now; leave out text to mask the whole element');
     if (!isAppLocator(locator)) throw new Error("d.mask needs a locator of the App, such as d.page.getByRole('button', { name: 'Save' })");
     const t = hides(effect) && !clock.state.waited ? 0 : now(), id = elements.length;
     const watch = async () => {
