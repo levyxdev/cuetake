@@ -22,7 +22,7 @@
  */
 import * as MB from '/mediabunny.js';
 import { finalCamera } from '/final-camera.js';
-import { cursorGoneAt, cursorHiddenSpans, cursorTrack, drawnShape, presses, sparksAt } from '/cursor.js';
+import { cursorHiddenAt, cursorHiddenSpans, cursorTrack, drawnShape, presses, sparksAt } from '/cursor.js';
 import { layout, windowBox, pageBox, unitOf, textScale, outputSize, cameraView, onScreen as screenAt, cueOnTop, previewSheet, brandColor } from '/stage.js';
 import { burnsIn, cuesFor, lineProblems } from '/narration.js';
 import { keycapTrack } from '/shortcuts.js';
@@ -31,7 +31,7 @@ import { cropAt, exposure, moments, shutterOf } from '/shutter.js';
 import { hides, mergedPast, maskProblems, maskTrack } from '/masks.js';
 import { drawnWindows, windowsAt } from '/desktop.js';
 import { SOUND_FADE, SOUND_LAG, audioPowers, heardInFinal, soundProblems } from '/sound.js';
-import { clickPlays, clickSamples, clickSoundProblems } from '/click-sound.js';
+import { clickPlays, clickSamples, clickSoundProblems, UNDER_LINE } from '/click-sound.js';
 import { firstEncoder } from '/encoders.js';
 
 const VERTEX = `#version 300 es
@@ -707,9 +707,9 @@ async function decodeClickSound(clickSound) {
 
 /**
  * The Lines (`voice`, at `volume`), the Sound (`sound`: each Tab's from decodeSound, in the spans `heard`
- * in Final time, at `sound.volume`) and the click sounds (`clicks`: its `buffer` at each of `plays`, from
- * clickPlays) mixed into one mono track `seconds` long. Each span of Sound plays the Tabs from its Source
- * time `from`, fading in and out over SOUND_FADE.
+ * in Final time, at `sound.volume`) and the click sounds (`clicks`: its `buffer` at `volume`, UNDER_LINE of
+ * it where ducked, starting at each of `plays`, from clickPlays) mixed into one mono track `seconds` long.
+ * Each span of Sound plays the Tabs from its Source time `from`, fading in and out over SOUND_FADE.
  */
 function mixAudio({ voice, volume, sound, clicks }, seconds) {
   const context = new OfflineAudioContext(1, Math.max(1, Math.round(seconds * SAMPLE_RATE)), SAMPLE_RATE);
@@ -731,10 +731,10 @@ function mixAudio({ voice, volume, sound, clicks }, seconds) {
       source.start(start + delay, offset + delay, end - start - delay);
     }
   }
-  for (const play of clicks?.plays ?? []) {
+  for (const { at, ducked } of clicks?.plays ?? []) {
     const source = new AudioBufferSourceNode(context, { buffer: clicks.buffer });
-    source.connect(new GainNode(context, { gain: play.volume })).connect(context.destination);
-    source.start(play.start);
+    source.connect(new GainNode(context, { gain: clicks.volume * (ducked ? UNDER_LINE : 1) })).connect(context.destination);
+    source.start(at);
   }
   return context.startRendering();
 }
@@ -973,8 +973,6 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
     stage, compositor, keycapShows: keys.shows,
     /** The Tabs shown at Final time `t`, in drawing order. */
     shown: t => shownTabs.at(t),
-    /** How hidden the Cursor is at Final time `t`, 0 shown to 1 gone; always gone without a cursor. */
-    cursorGone: t => cursor ? cursorGoneAt(cursorHidden, masks.at(t), t) : 1,
     /** Fills a Tab's page with a frame of its Source. */
     upload,
     /** The camera's crop for every frame of the Final (final-camera.js). */
@@ -999,7 +997,7 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
       // The window's effects are drawn once, under the tab it shows first. Each window carries the masks on its Tab.
       const maskedNow = masks.at(t);
       // The Cursor fades out as a spotlight fades in, so nothing but the light draws the eye, and where it is hidden.
-      const gone = cursorGoneAt(cursorHidden, maskedNow, t);
+      const gone = Math.max(cursorHiddenAt(cursorHidden, t), ...maskedNow.filter(mask => mask.effect === 'spotlight').map(mask => mask.opacity));
       const cursorEnd = gone < 1 ? cursorAt(t, view) : null, cursorStart = span && cursorEnd && cursorAt(span.start, startView);
       const cursors = moments(t, cursorStart ? span : null, cursorStart ? apart(onScreen(cursorStart.tip, startView), onScreen(cursorEnd.tip, view)) : 0, spacing)
         .map(time => time === t ? cursorEnd : cursorAt(time, viewAt(time))).filter(Boolean).map(cursor => ({ ...cursor, opacity: 1 - gone }));
@@ -1095,15 +1093,11 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
   if (soundIssues.length) throw new Error(`The Sound cannot be heard: ${soundIssues.join('; ')}`);
   const tabSounds = await decodeSound(sources, edit.sound.heard, windows ? { lag: 0, missing: DESKTOP_HAS_NO_SOUND } : { lag: SOUND_LAG, missing: SOURCES_HAVE_NO_SOUND });
   const sound = tabSounds && { volume: edit.sound.volume, tabs: tabSounds, heard: heardInFinal(edit.sound.heard, take) };
+  // A click sound plays as each press goes down, lower while a Line speaks, never in a fast-forward.
   const clickIssues = clickSoundProblems(edit.clickSound);
   if (clickIssues.length) throw new Error(`The click sound cannot play: ${clickIssues.join('; ')}`);
-  const cues = voice?.cues ?? [], shownFrames = cues.map(() => null), raised = cues.map(() => false), keycapFrames = [], badgeFrames = [], maskFrames = [];
-  const sizes = new Map([...sources].map(([tab, source]) => [tab, source.size]));
-  const recorded = tabs.filter(tab => sources.has(tab.id)), uploaded = new Map();
-  const scene = await createScene(edit, viewport, { pointer, shapes, events, tabs: recorded, elements, windows }, sizes, sources.get(recorded[0].id).first, cues, map), { compositor } = scene;
-  // A click sound plays at each press as far as the Cursor shows there, and never in a fast-forward.
-  const plays = edit.clickSound ? clickPlays(events, { map, gone: scene.cursorGone, volume: edit.clickSound.volume }) : [];
-  const clicks = plays.length ? { buffer: await decodeClickSound(edit.clickSound), plays } : null;
+  const plays = edit.clickSound ? clickPlays(events, map, voice?.placed) : [];
+  const clicks = plays.length ? { buffer: await decodeClickSound(edit.clickSound), volume: edit.clickSound.volume, plays } : null;
   const output = new MB.Output({ format: new MB.Mp4OutputFormat({ fastStart: 'reserve' }), target: new MB.StreamTarget(uploadStream(finalUrl), { chunked: true }) });
   const packets = new MB.EncodedVideoPacketSource('avc');
   output.addVideoTrack(packets, { frameRate: fps, maximumPacketCount: frameCount });
@@ -1158,6 +1152,10 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
   });
   encoder.configure(config);
 
+  const cues = voice?.cues ?? [], shownFrames = cues.map(() => null), raised = cues.map(() => false), keycapFrames = [], badgeFrames = [], maskFrames = [];
+  const sizes = new Map([...sources].map(([tab, source]) => [tab, source.size]));
+  const recorded = tabs.filter(tab => sources.has(tab.id)), uploaded = new Map();
+  const scene = await createScene(edit, viewport, { pointer, shapes, events, tabs: recorded, elements, windows }, sizes, sources.get(recorded[0].id).first, cues, map), { compositor } = scene;
   const crops = scene.crops(), camera = time => cropAt(crops, fps, time), blurred = { camera: 0, cursor: 0 };
   try {
     for (let i = 0; i < frameCount; i++) {
@@ -1209,8 +1207,8 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
     ...(audio && { audio: { codec: audio.codec, sampleRate: SAMPLE_RATE, channels: 1, bitrate: AUDIO_BITRATE, encoderDelay: audio.delay } }),
     // Where the viewer hears the Sound, in Final seconds.
     ...(sound && { sound: { volume: sound.volume, heard: sound.heard.map(({ start, end }) => ({ start, end })) } }),
-    // Each click sound, in Final seconds, at the volume it played: lower where the Cursor was fading out.
-    ...(clicks && { clickSound: { ...(edit.clickSound.src && { src: edit.clickSound.src }), plays: clicks.plays.map(({ start, volume }) => ({ start, volume })) } }),
+    // Where a click sound plays, in Final seconds, and whether a Line lowered it.
+    ...(clicks && { clickSound: { volume: clicks.volume, ...(edit.clickSound.src && { src: edit.clickSound.src }), plays: clicks.plays } }),
     ...(voice && {
       lines: voice.placed.map(({ id, start, duration }) => ({ id, start, duration })),
       // Each cue with the first and last output frame it was drawn on (null when Subtitles are not burned in),
