@@ -1137,7 +1137,7 @@ test('the Director masks every element a locator matches, following it as the pa
     await installProbe(page);
     const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [] }, ran = new AbortController();
     const d = createDirector(followTabs(page), { startedAt: startedAtMs, fps: 60, signal: ran.signal }, notes);
-    await expect(d.mask(d.page.getByTestId('email'), { effect: 'pixelate' })).rejects.toThrow("d.mask needs effect blur, cover or spotlight, not 'pixelate'");
+    await expect(d.mask(d.page.getByTestId('email'), { effect: 'pixelate' })).rejects.toThrow("d.mask needs effect blur, cover, spotlight or highlight, not 'pixelate'");
     const email = await d.mask(d.page.getByTestId('email'));
     await d.mask(d.page.frameLocator('iframe').locator('#card'), { effect: 'cover', color: '#ff0000' });
     await d.wait(200);

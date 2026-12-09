@@ -2,7 +2,7 @@ import { ease, landing, pauseMs, random, reach, restSpot, scrollMs, typingDelays
 import { boxOnPage, onPage, placeOf } from './frames.js';
 import { textField } from './probe.js';
 import { carried, seenBy, windowMaps } from './tabs.js';
-import { EFFECT_NAMES, MASK_EFFECTS, paramProblems } from './masks.js';
+import { EFFECT_NAMES, MASK_EFFECTS, hides, paramProblems, unknownParams } from './masks.js';
 import { wordInLine } from './narration.js';
 import { isAppLocator } from './app-locators.js';
 import { DEFAULT_STYLE } from './edit.js';
@@ -20,9 +20,9 @@ const REWATCH_MS = 100;
 export function maskOptions(opts = {}) {
   if (opts === null || typeof opts !== 'object') throw new Error(`d.mask needs its options as an object, such as { effect: 'cover' }, not ${typeof opts === 'string' ? `'${opts}'` : opts}`);
   const { effect = 'blur', ...params } = opts;
-  if (!(effect in MASK_EFFECTS)) throw new Error(`d.mask needs effect ${EFFECT_NAMES}, not '${effect}'`);
-  const names = Object.keys(MASK_EFFECTS[effect]), unknown = Object.keys(params).filter(key => !names.includes(key));
-  if (unknown.length) throw new Error(`d.mask with effect '${effect}' takes ${names.join(', ').replace(/, (\w+)$/, ' or $1')}, not ${unknown.join(', ')}`);
+  if (!Object.hasOwn(MASK_EFFECTS, effect)) throw new Error(`d.mask needs effect ${EFFECT_NAMES}, not '${effect}'`);
+  const unknown = unknownParams(effect, Object.keys(params));
+  if (unknown) throw new Error(`d.mask with effect '${effect}' ${unknown}`);
   const [problem] = paramProblems(effect, params);
   if (problem) throw new Error(`d.mask with effect '${effect}' ${problem}`);
   return { effect, params };
@@ -589,7 +589,7 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
   }
   /**
    * Masks every element `locator` matches, in any Tab, from now until `end()` is called or the Take
-   * ends: `blur` and `cover` hide it, `spotlight` dims the page around it. Capture records each
+   * ends: `blur` and `cover` hide it, `spotlight` dims the page around it, `highlight` tints it. Capture records each
    * element's box as it moves; a blur or cover made before the Director first waits or acts covers the
    * Take from its first frame. Other options are the effect's parameters (masks.js).
    */
@@ -597,7 +597,7 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
     const { effect, params } = maskOptions(opts);
     const target = typeof locator === 'string' ? tabs.front.page.locator(locator) : locator, tab = tabs.of(target.page());
     if (!tab) throw new Error('d.mask target is on a page Capture does not follow; mask on d.page, or on a page the demo opened');
-    const t = effect !== 'spotlight' && !clock.state.waited ? 0 : time();
+    const t = hides(effect) && !clock.state.waited ? 0 : time();
     await tabs.ready(tab.page);
     const id = elements.length;
     const watch = () => target.evaluateAll((found, id) => window.__cuetakeProbe?.watch(id, found) ?? false, id);

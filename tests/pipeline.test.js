@@ -1020,6 +1020,11 @@ test('Dead time leaves out what the Scenario pointed at: a d.focus shot while th
   expect(spans).toEqual([[0, 1.4], [expect.closeTo(7.1, 0), 10], [12, 16]]);
 });
 
+test('Dead time leaves out where a highlight shows, as it does a spotlight', () => {
+  const spans = deadIn(stillTake(), { masks: [{ effect: 'highlight', box: small(20, 20), tab: 0, start: 4, end: 6 }] });
+  expect(spans).toEqual([[0, 4], [6, 12]]);
+});
+
 test('Dead time is never inside a fast-forward, and names each span in Final and Source seconds, to the hundredth', () => {
   const edit = withDefaults({ fastForward: [{ start: 2, end: 6, rate: 4 }] }), map = timeMap(edit.fastForward, 12);
   // The fast-forward plays 2 to 6 s of the Source from 2 to 3.225 s of the Final.
@@ -2166,8 +2171,9 @@ test('a mask on an element follows the boxes Capture recorded, and covers where 
   expect(at(cover, 1.72)).toEqual([]);
   expect(at(cover, 1.8)).toEqual([[1, [20]]]);
   expect(at(cover, 2.5)).toEqual([[1, [20]]]);
-  // A spotlight shows exactly where the element is.
+  // A spotlight or highlight shows exactly where the element is.
   expect(at([{ effect: 'spotlight', element: 0, padding: 0, ease: 0 }], 0.97)).toEqual([[1, [100]]]);
+  expect(at([{ effect: 'highlight', element: 0, padding: 0, sweep: 0 }], 0.97)).toEqual([[1, [100]]]);
 });
 
 test('a spotlight eases in and out over Final seconds, while a blur or cover shows fully from its first frame', () => {
@@ -2183,9 +2189,41 @@ test('a spotlight eases in and out over Final seconds, while a blur or cover sho
   expect(opacity([{ effect: 'spotlight', box, start: 1, ease: 0.4 }], timeMap([], 5), 4.8)).toEqual([0.5]);
 });
 
-test('masks Render cannot draw safely are named: unknown effects, missing boxes or elements, empty spans and blurs too weak to hide text', () => {
+test('a highlight sweeps in from left to right over Final seconds, with no fade-in, and fades out before its end', () => {
+  // A 100 px wide box, padded by 2 on each side, so its band is 104 px wide from x 8.
+  const box = { x: 10, y: 20, width: 100, height: 10 };
+  const bands = (masks, map, t) => maskTrack(masks, [], map).at(t).map(mask => [+mask.opacity.toFixed(3), mask.rects.map(r => [r.x, +r.width.toFixed(3)])]);
+  const highlight = { effect: 'highlight', box, start: 1, end: 3, sweep: 0.4, ease: 0.2 };
+  expect(bands([highlight], timeMap([], 5), 0.9)).toEqual([]);
+  expect(bands([highlight], timeMap([], 5), 1.1)).toEqual([[1, [[8, 26]]]]);
+  expect(bands([highlight], timeMap([], 5), 1.3)).toEqual([[1, [[8, 78]]]]);
+  expect(bands([highlight], timeMap([], 5), 2)).toEqual([[1, [[8, 104]]]]);
+  expect(bands([highlight], timeMap([], 5), 2.9)).toEqual([[0.5, [[8, 104]]]]);
+  expect(bands([highlight], timeMap([], 5), 3)).toEqual([]);
+  // The sweep keeps its pace in the Final, though the highlight starts in a fast-forward.
+  const map = timeMap([{ start: 0, end: 4, rate: 4 }], 8);
+  expect(bands([{ ...highlight, start: 2, end: 8 }], map, map.outputAt(2) + 0.2)).toEqual([[1, [[8, 52]]]]);
+  // Ending before its sweep finishes, it fades out from where the sweep reached: here half way, 0.2 s in.
+  const short = { ...highlight, end: 1.4 };
+  expect(bands([short], timeMap([], 5), 1.3)).toEqual([[0.5, [[8, 52]]]]);
+  // Several boxes, as of an element the locator matched twice, sweep together.
+  const elements = [{ id: 0, tab: 0, name: "getByRole('cell')", boxes: [[0, [10, 20, 100, 10], [10, 40, 50, 10]]] }];
+  expect(maskTrack([{ effect: 'highlight', element: 0, start: 1, end: 3, padding: 0 }], elements, timeMap([], 5)).at(1.2).map(mask => mask.rects.map(r => +r.width.toFixed(3)))).toEqual([[50, 25]]);
+});
+
+test('a highlight\'s color follows its blend unless it names one', () => {
+  const box = { x: 0, y: 0, width: 10, height: 10 };
+  const at = mask => maskTrack([{ effect: 'highlight', box, ...mask }], [], timeMap([], 5)).at(2)[0];
+  expect(at({})).toMatchObject({ blend: 'multiply', color: '#b3d7ff', sweep: 0.4, ease: 0.3, padding: 2, radius: 2 });
+  expect(at({ blend: 'screen' })).toMatchObject({ blend: 'screen', color: '#264f78' });
+  expect(at({ blend: 'screen', color: '#ffcc00' })).toMatchObject({ blend: 'screen', color: '#ffcc00' });
+  expect(at({})).not.toHaveProperty('dim');
+});
+
+test('masks Render cannot draw safely are named: unknown effects and parameters, missing boxes or elements, empty spans and blurs too weak to hide text', () => {
   const box = { x: 0, y: 0, width: 10, height: 10 }, elements = [{ id: 0, tab: 0, boxes: [] }];
   expect(maskProblems([{ effect: 'blur', element: 0 }, { effect: 'spotlight', box, start: 1, end: 2 }, { effect: 'cover', box, tab: 1, color: '#18181b' }], elements, [0, 1])).toEqual([]);
+  expect(maskProblems([{ effect: 'highlight', box, start: 1, end: 2, blend: 'screen', color: '#ffcc00', sweep: 0.6, ease: 0.2, padding: 0, radius: 4 }], elements, [0])).toEqual([]);
   expect(maskProblems([
     { effect: 'pixelate', box },
     { effect: 'cover' },
@@ -2198,8 +2236,12 @@ test('masks Render cannot draw safely are named: unknown effects, missing boxes 
     { effect: 'cover', box, color: '#f00' },
     { effect: 'cover', box, padding: 'wide' },
     { effect: 'spotlight', box, dim: 2 },
+    { effect: 'highlight', box, opacity: 0.5 },
+    { effect: 'highlight', box, blend: 'overlay' },
+    { effect: 'highlight', box, color: 'yellow', sweep: '1s' },
+    { effect: 'blur', box, color: '#000000', dim: 0.5 },
   ], elements, [0, 1])).toEqual([
-    "Mask 0 has effect 'pixelate'; use blur, cover or spotlight",
+    "Mask 0 has effect 'pixelate'; use blur, cover, spotlight or highlight",
     'Mask 1 (cover) needs a box { x, y, width, height } in CSS pixels, or the element a Scenario masked',
     'Mask 2 (cover) needs a box { x, y, width, height } in CSS pixels, or the element a Scenario masked',
     'Mask 3 (blur from 2.00 s) follows element 3, which the Timeline does not record',
@@ -2210,6 +2252,11 @@ test('masks Render cannot draw safely are named: unknown effects, missing boxes 
     "Mask 8 (cover) has color '#f00'; use '#rrggbb'",
     "Mask 9 (cover) has padding 'wide'; use a number",
     'Mask 10 (spotlight) has dim 2; use a share of the light from 0 to 1',
+    'Mask 11 (highlight) takes color, blend, sweep, ease, padding or radius, not opacity',
+    "Mask 12 (highlight) has blend 'overlay'; use 'multiply' or 'screen'",
+    "Mask 13 (highlight) has color 'yellow'; use '#rrggbb'",
+    "Mask 13 (highlight) has sweep '1s'; use a number",
+    'Mask 14 (blur) takes blur, padding or radius, not color, dim',
   ]);
   expect(maskProblems({ effect: 'blur' }, elements)).toEqual(['masks must be a list of masks']);
 });
@@ -2593,6 +2640,16 @@ test('a spotlight hides the Cursor as it eases in, and so silences the clicks un
   expect(cursorGoneAt(spans, masks.at(3), 3)).toBe(1);
   const click = t => ({ type: 'click', t, end: t + 0.1, x: 0, y: 0 });
   expect(clickPlays([click(1), click(3), click(6)], { map, gone: t => cursorGoneAt(spans, masks.at(t), t), volume: 0.25 }).map(play => play.t)).toEqual([1, 6]);
+});
+
+test('a highlight leaves the Cursor and the clicks under it alone', () => {
+  const map = timeMap([], 10);
+  const masks = maskTrack([{ effect: 'highlight', box: { x: 0, y: 0, width: 10, height: 10 }, start: 2, end: 5 }], [], map);
+  const spans = cursorHiddenSpans([], t => t, { duration: 10, endWide: 0 });
+  expect(masks.at(3)).toHaveLength(1);
+  expect(cursorGoneAt(spans, masks.at(3), 3)).toBe(0);
+  const click = t => ({ type: 'click', t, end: t + 0.1, x: 0, y: 0 });
+  expect(clickPlays([click(1), click(3)], { map, gone: t => cursorGoneAt(spans, masks.at(t), t), volume: 0.25 }).map(play => play.t)).toEqual([1, 3]);
 });
 
 test('CueTake\'s own click is short and the same every time, starts and ends on silence, and peaks at 0.8', () => {
@@ -3174,7 +3231,7 @@ test('an App\'s Mask follows every element its locator matches, as the helper re
   expect(notes.masks[1]).toMatchObject({ element: 1, effect: 'spotlight', dim: 0.5 });
   expect(notes.masks[1].t).toBeGreaterThan(0.6);
   expect(notes.masks[1].end).toBeGreaterThan(notes.masks[1].t);
-  await expect(d.mask(d.page.getByRole('button'), { effect: 'smudge' })).rejects.toThrow("d.mask needs effect blur, cover or spotlight, not 'smudge'");
+  await expect(d.mask(d.page.getByRole('button'), { effect: 'smudge' })).rejects.toThrow("d.mask needs effect blur, cover, spotlight or highlight, not 'smudge'");
   await expect(d.mask({ x: 1, y: 2 })).rejects.toThrow("d.mask needs a locator of the App, such as d.page.getByRole('button', { name: 'Save' })");
 
   // The helper's frames of each watched element join the Timeline as the boxes of its element, as a page's probe's do.
@@ -3187,6 +3244,23 @@ test('an App\'s Mask follows every element its locator matches, as the helper re
   expect(maskProblems(edit.masks, timeline.elements)).toEqual([]);
 });
 
+test('an App\'s highlight tints its element from the call, not from the Take\'s first frame as a blur does, and the first Edit keeps it', async () => {
+  const helper = fakeHelper(textEdit()), ran = new AbortController();
+  const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] };
+  const d = createAppDirector({ startedAt: Date.now() - 1000, fps: 120, helper, signal: ran.signal }, notes);
+  await d.mask(d.page.getByRole('button', { name: 'Bold' }), { effect: 'highlight', blend: 'screen', sweep: 0.6 });
+  ran.abort();
+  expect(helper.posted.filter(p => p.watch).map(p => p.watch)).toEqual([{ id: 0, refs: [expect.any(Number)] }]);
+  expect(notes.masks).toEqual([{ t: expect.closeTo(1, 0), end: null, element: 0, effect: 'highlight', blend: 'screen', sweep: 0.6 }]);
+  const boxes = [[0.02, [100, 10, 80, 24]]];
+  const timeline = desktopTimelineOf({ apps: [{ path: 'com.apple.TextEdit', args: [] }], viewport: desktopViewport, scale: 2 },
+    { duration: 3, windows: sidecarWindows, watched: [{ id: 0, boxes }] }, notes);
+  const edit = createEdit(scenarioSchema.parse({ name: 'notes', app: { path: 'com.apple.TextEdit' } }), timeline, []);
+  expect(edit.masks).toEqual([{ effect: 'highlight', element: 0, start: notes.masks[0].t, blend: 'screen', sweep: 0.6 }]);
+  expect(maskProblems(edit.masks, timeline.elements)).toEqual([]);
+  expect(maskTrack(edit.masks, timeline.elements, timeMap([], 3)).at(2)).toMatchObject([{ effect: 'highlight', color: '#264f78', rects: [{ x: 98, y: 8, width: 84, height: 28 }] }]);
+});
+
 test('an App\'s d.mask refuses, at the call, options Render could not draw, and masks nothing', async () => {
   const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] };
   const d = createAppDirector({ startedAt: Date.now(), helper: fakeHelper(textEdit()) }, notes);
@@ -3195,6 +3269,10 @@ test('an App\'s d.mask refuses, at the call, options Render could not draw, and 
   await expect(d.mask(bold, { blur: 4 })).rejects.toThrow("d.mask with effect 'blur' blurs 4 CSS px, too little to hide text; use at least 8");
   await expect(d.mask(bold, { effect: 'blur', color: '#18181b' })).rejects.toThrow("d.mask with effect 'blur' takes blur, padding or radius, not color");
   await expect(d.mask(bold, 'cover')).rejects.toThrow("d.mask needs its options as an object, such as { effect: 'cover' }, not 'cover'");
+  await expect(d.mask(bold, { effect: 'highlight', opacity: 0.5 })).rejects.toThrow("d.mask with effect 'highlight' takes color, blend, sweep, ease, padding or radius, not opacity");
+  await expect(d.mask(bold, { effect: 'highlight', blend: 'overlay' })).rejects.toThrow("d.mask with effect 'highlight' has blend 'overlay'; use 'multiply' or 'screen'");
+  await expect(d.mask(bold, { effect: 'highlight', color: '#ff0' })).rejects.toThrow("d.mask with effect 'highlight' has color '#ff0'; use '#rrggbb'");
+  await expect(d.mask(bold, { effect: 'highlight', sweep: '1s' })).rejects.toThrow("d.mask with effect 'highlight' has sweep '1s'; use a number");
   expect(notes.masks).toEqual([]);
 });
 

@@ -1,4 +1,5 @@
 import { ALIGNS, APPS, CORRECTION_PX, clockOf, followMask, maskOptions, options } from './director.js';
+import { hides } from './masks.js';
 import { appLocators, containersOf, elementRef, isAppLocator, isPassage, isAppWindow, resolveAll, resolveNow, resolveOne, resolveWindow, windowOf } from './app-locators.js';
 import { SEARCH_STEP, atEnd, passagePlace, placeOf, restSpots, rowsAway, scrollSteps, scrollsAlong, shownIn } from './app-scroll.js';
 import { titleBarSpot } from './desktop.js';
@@ -244,12 +245,13 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
   /**
    * Masks every element `locator` matches from now until `end()` is called or the Take ends, as on a
    * page: the helper reads their frames at the capture rate, and the locator is resolved again as a
-   * page's is, so an element the App replaced is followed. A passage of text it refuses for now (#94).
+   * page's is, so an element the App replaced is followed. A blur or cover made before the Director
+   * first waits or acts covers the Take from its first frame. A passage of text it refuses for now (#94).
    */
   async function mask(locator, opts) {
     const { effect, params } = maskOptions(opts);
     if (!isAppLocator(locator)) throw new Error("d.mask needs a locator of the App, such as d.page.getByRole('button', { name: 'Save' })");
-    const t = effect !== 'spotlight' && !clock.state.waited ? 0 : now(), id = elements.length;
+    const t = hides(effect) && !clock.state.waited ? 0 : now(), id = elements.length;
     const watch = async () => {
       const found = await resolveAll(locator);
       if (found.some(isPassage)) throw new Error(`d.mask(${locator}) matches a passage inside a text element, which a Mask cannot follow yet (https://github.com/levyxdev/cuetake/issues/94); mask the element around it, such as d.page.getByRole('textbox')`);
