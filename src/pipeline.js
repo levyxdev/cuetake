@@ -21,8 +21,7 @@ import { ensureHome } from './home.js';
 import { absolute, BUILTINS, bundle, forRender } from './styles.js';
 import { burnsIn, cuesFor, isCjk, lineProblems, phraseProblem, toSrt, toVtt, withRows } from './narration.js';
 import { linesInFinal, timeMap } from './time-map.js';
-import { maskTrack, maskWarnings } from './masks.js';
-import { cursorGoneAt, cursorHiddenSpans } from './cursor.js';
+import { maskWarnings } from './masks.js';
 import { clickPlays, clickSoundProblems } from './click-sound.js';
 import { heardInFinal, soundProblems, soundWarnings } from './sound.js';
 import { deadTime } from './dead-time.js';
@@ -637,14 +636,6 @@ export function timelineWarnings(timeline) {
   ].filter(Boolean);
 }
 
-/** Where the Final plays a click sound, as Render places them (click-sound.js); none when the Edit's clickSound is off or cannot play. */
-function clickSoundsOf(edit, timeline, map) {
-  if (!edit.clickSound || clickSoundProblems(edit.clickSound).length) return [];
-  const hidden = cursorHiddenSpans(edit.cursorHidden, t => map.outputAt(t), { duration: map.duration, endWide: edit.camera.endWide });
-  const masks = maskTrack(edit.masks, timeline.elements ?? [], map);
-  return clickPlays(timeline.events ?? [], { map, gone: t => edit.cursor ? cursorGoneAt(hidden, masks.at(t), t) : 1, volume: edit.clickSound.volume });
-}
-
 export async function verifyTake(directory) {
   const dir = resolve(directory);
   const { project, config, timeline, edit, narration } = await loadTake(dir);
@@ -659,7 +650,7 @@ export async function verifyTake(directory) {
   let audio = [];
   if (spoken) audio = await narrationProblems(dir, edit, spoken, media, map, expected.frames / fps);
   else if (edit.sound.heard.length) audio = audioProblems(media, 'hears Sound');
-  else if (clickSoundsOf(edit, timeline, map).length) audio = audioProblems(media, 'plays click sounds');
+  else if (edit.clickSound && clickPlays(timeline.events ?? [], map).length) audio = audioProblems(media, 'plays click sounds');
   const take = { map, duration: project.duration };
   const problems = [
     media.width !== expected.width || media.height !== expected.height ? `size ${media.width}×${media.height}, expected ${expected.width}×${expected.height}` : null,

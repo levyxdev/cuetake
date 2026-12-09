@@ -21,19 +21,14 @@ export function clickSoundProblems(clickSound) {
 }
 
 /**
- * Where the Final plays a click sound: once per press the Timeline recorded (`events`), as its button goes
- * down, a drag at its start. `map` is the Take's time map and `gone(t)` how hidden the Cursor is at Final
- * time `t`, 0 shown to 1 gone (cursorGoneAt): a press plays at `volume` as far as the Cursor shows, so none
- * where it is hidden or a spotlight shows, and none inside a fast-forward. Each is `{ t, start, volume }`,
- * `t` in Source seconds and `start` in Final seconds, in order.
+ * The Final seconds where a click sound plays, in order: once per press the Timeline recorded (`events`),
+ * as its button goes down, a drag at its start, placed by the Take's time map `map`. A press inside a
+ * fast-forward plays none, as Lines and Sound never play sped up.
  */
-export function clickPlays(events, { map, gone, volume }) {
-  return events.filter(event => event.type === 'click' || event.type === 'drag').map(event => ({ t: event.t, start: map.outputAt(event.t) }))
-    .filter(({ start }) => !map.spans.some(span => start >= span.start && start < span.end))
-    .map(play => ({ ...play, volume: volume * (1 - gone(play.start)) }))
-    // A press the Cursor all but hides plays none, rather than one far below hearing.
-    .filter(play => play.volume > volume * 1e-3)
-    .sort((a, b) => a.start - b.start);
+export function clickPlays(events, map) {
+  return events.filter(event => event.type === 'click' || event.type === 'drag').map(event => map.outputAt(event.t))
+    .filter(start => !map.spans.some(span => start >= span.start && start < span.end))
+    .sort((a, b) => a - b);
 }
 
 /** Seconds CueTake's own click lasts. */

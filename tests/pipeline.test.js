@@ -8,7 +8,7 @@ import { captureSeconds } from '../src/tab-capture.js';
 import { drawsWithGpu } from '../src/environment.js';
 import { fitZoom, cropAround, zoomSegments, cameraTrack } from '../src/camera.js';
 import { cameraTargets, createEdit, DEFAULT_STYLE, withDefaults, addressBar, addressOf, merge } from '../src/edit.js';
-import { pointerAt, presses, sparksAt, heldSpans, pressScale, shapeAt, drawnShape, cursorTrack, cursorHiddenSpans, cursorHiddenAt, cursorGoneAt } from '../src/cursor.js';
+import { pointerAt, presses, sparksAt, heldSpans, pressScale, shapeAt, drawnShape, cursorTrack, cursorHiddenSpans, cursorHiddenAt } from '../src/cursor.js';
 import { random, reachMs, reach, landing, pauseMs, typingDelays, scrollMs } from '../src/motion.js';
 import { atShortSide, layout, windowBox, cameraView, onScreen, cueOnTop, brandHue, brandColor, previewSheet } from '../src/stage.js';
 import { draw as drawSubtitles } from '../src/styles/subtitles.js';
@@ -2558,41 +2558,17 @@ test('a click sound is refused when it is neither false nor an object, with a ba
   for (const src of ['tick', 3, '']) expect(clickSoundProblems({ volume: 1, src })).toEqual([`clickSound.src is ${JSON.stringify(src)}; name a sound file with its extension, relative to the Look or Take`]);
 });
 
-test('a click sound plays once per press as it goes down, a drag at its start, in Final time', () => {
-  const map = timeMap([], 10);
+test('a click sound plays once per press as it goes down, a drag at its start, in Final time, and none inside a fast-forward', () => {
   const events = [
     { type: 'click', t: 1, end: 1.1, x: 5, y: 6 }, { type: 'type', t: 2, end: 3 },
     { type: 'drag', t: 4, end: 5, from: { x: 1, y: 2 }, to: { x: 3, y: 4 } }, { type: 'shortcut', t: 6, keys: 'Meta+S' }, { type: 'click', t: 0.5, end: 0.6, x: 1, y: 1 },
   ];
-  expect(clickPlays(events, { map, gone: () => 0, volume: 0.25 })).toEqual([{ t: 0.5, start: 0.5, volume: 0.25 }, { t: 1, start: 1, volume: 0.25 }, { t: 4, start: 4, volume: 0.25 }]);
-  // After a fast-forward, presses play where the Final shows them.
-  const later = timeMap([{ start: 2, end: 3.5, rate: 4 }], 10);
-  expect(clickPlays(events, { map: later, gone: () => 0, volume: 0.25 }).at(-1).start).toBeCloseTo(later.outputAt(4), 9);
-});
-
-test('no click sound plays for a press inside a fast-forward, nor where the Cursor is hidden, and one plays quieter as the Cursor fades', () => {
-  const map = timeMap([{ start: 3, end: 6, rate: 4 }], 10);
+  expect(clickPlays(events, timeMap([], 10))).toEqual([0.5, 1, 4]);
+  // After a fast-forward, a press plays where the Final shows it; inside one, its ramps included, none plays.
+  const map = timeMap([{ start: 2, end: 3.5, rate: 4 }], 10);
+  expect(clickPlays(events, map)).toEqual([0.5, 1, map.outputAt(4)]);
   const click = t => ({ type: 'click', t, end: t + 0.1, x: 0, y: 0 });
-  // Inside the span, its ramps included, no press plays.
-  expect(clickPlays([click(3.01), click(4), click(5.99)], { map, gone: () => 0, volume: 1 })).toEqual([]);
-  expect(clickPlays([click(2.99), click(6.01)], { map, gone: () => 0, volume: 1 })).toHaveLength(2);
-  // `gone` is the Cursor's hidden share in Final time: hidden from 1 to 2 s with a 0.3 s fade.
-  const spans = cursorHiddenSpans([{ start: 1, end: 2 }], t => t, { duration: 10, endWide: 1.5 });
-  const plays = clickPlays([click(0.5), click(1.15), click(1.5), click(9)], { map: timeMap([], 10), gone: t => cursorGoneAt(spans, [], t), volume: 0.2 });
-  expect(plays.map(play => play.t)).toEqual([0.5, 1.15]);
-  expect(plays[0].volume).toBe(0.2);
-  expect(plays[1].volume).toBeCloseTo(0.1, 9);
-});
-
-test('a spotlight hides the Cursor as it eases in, and so silences the clicks under it', () => {
-  const map = timeMap([], 10);
-  const masks = maskTrack([{ effect: 'spotlight', box: { x: 0, y: 0, width: 10, height: 10 }, start: 2, end: 5 }], [], map);
-  const spans = cursorHiddenSpans([], t => t, { duration: 10, endWide: 0 });
-  expect(cursorGoneAt(spans, masks.at(1), 1)).toBe(0);
-  expect(cursorGoneAt(spans, masks.at(2.15), 2.15)).toBeCloseTo(0.5, 9);
-  expect(cursorGoneAt(spans, masks.at(3), 3)).toBe(1);
-  const click = t => ({ type: 'click', t, end: t + 0.1, x: 0, y: 0 });
-  expect(clickPlays([click(1), click(3), click(6)], { map, gone: t => cursorGoneAt(spans, masks.at(t), t), volume: 0.25 }).map(play => play.t)).toEqual([1, 6]);
+  expect(clickPlays([click(2.01), click(3), click(3.49)], map)).toEqual([]);
 });
 
 test('CueTake\'s own click is short and the same every time, starts and ends on silence, and peaks at 0.8', () => {
