@@ -3,7 +3,7 @@
  * render page. Pure functions, no imports.
  *
  * The Edit's `clickSound` is `false`, or `{ volume, src? }`: CueTake's own click, or the sound file `src`
- * names (relative to the Look or Take, ADR 0005), at `volume`. It plays over Lines and Sound, unducked.
+ * names (relative to the Look or Take, ADR 0005), at `volume`, lowered to UNDER_LINE of it while a Line speaks.
  */
 
 /**
@@ -20,15 +20,20 @@ export function clickSoundProblems(clickSound) {
   ].filter(Boolean);
 }
 
+/** How loud a click sound plays while a Line speaks, as a share of its volume: 6 dB lower, so it never covers the voice. */
+export const UNDER_LINE = 0.5;
+
 /**
- * The Final seconds where a click sound plays, in order: once per press the Timeline recorded (`events`),
- * as its button goes down, a drag at its start, placed by the Take's time map `map`. A press inside a
- * fast-forward plays none, as Lines and Sound never play sped up.
+ * Where a click sound plays, in order: `{ at, ducked }` once per press the Timeline recorded (`events`), `at`
+ * the Final second its button goes down, a drag at its start, placed by the Take's time map `map`.
+ * `ducked` marks a press while one of the placed `lines` ([{ start, duration }] in Final seconds) speaks.
+ * A press inside a fast-forward plays none, as Lines and Sound never play sped up.
  */
-export function clickPlays(events, map) {
+export function clickPlays(events, map, lines = []) {
   return events.filter(event => event.type === 'click' || event.type === 'drag').map(event => map.outputAt(event.t))
-    .filter(start => !map.spans.some(span => start >= span.start && start < span.end))
-    .sort((a, b) => a - b);
+    .filter(at => !map.spans.some(span => at >= span.start && at < span.end))
+    .sort((a, b) => a - b)
+    .map(at => ({ at, ducked: lines.some(line => at >= line.start && at < line.start + line.duration) }));
 }
 
 /** Seconds CueTake's own click lasts. */

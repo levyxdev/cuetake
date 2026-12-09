@@ -1954,7 +1954,7 @@ export async function run(d) {
     const clicking = { ...edit, sound: { volume: 1, heard: [] }, clickSound: { volume: 0.25 } };
     await fs.writeFile(join(take, 'edit.json'), JSON.stringify(clicking));
     await renderTake(take);
-    expect((await read('render.json')).clickSound).toEqual({ volume: 0.25, plays: [first, second] });
+    expect((await read('render.json')).clickSound).toEqual({ volume: 0.25, plays: [{ at: first, ducked: false }, { at: second, ducked: false }] });
     expect((await verifyTake(take)).media.audio).toMatchObject({ channels: 1, sampleRate: 48000 });
     const clicked = await audioOnsets(browser, final, [first - 0.15, second - 0.15]);
     for (const [i, onset] of clicked.entries()) expect(Math.abs(onset - clicks[i].t)).toBeLessThan(0.005);
@@ -1966,7 +1966,7 @@ export async function run(d) {
   } finally { await browser.close(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 120_000);
 
-test('Render plays a click sound as each press goes down, none in a fast-forward, and a file of the Edit\'s own', async () => {
+test('Render plays a click sound as each press goes down, lower under a Line, none in a fast-forward, and a file of the Edit\'s own', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-click-sound-'));
   const browser = await chromium.launch({ headless: true, channel: 'chromium' });
   try {
@@ -1979,9 +1979,10 @@ test('Render plays a click sound as each press goes down, none in a fast-forward
       { type: 'click', t: 2.2, end: 2.3, x: 200, y: 60 },
     ];
     const timeline = { viewport: { width: 320, height: 240 }, duration: 3, pointer: [[0, 60, 60], [1, 60, 60], [1.3, 200, 60], [3, 200, 60]], events };
-    const render = over => renderFinal({ sources: [sourcePath], finalPath, timeline, ...forRender(bare({ fastForward: [{ start: 2, end: 2.5, rate: 2 }], ...over }), dir) });
+    const render = (over, narration) => renderFinal({ sources: [sourcePath], finalPath, timeline, ...forRender(bare({ fastForward: [{ start: 2, end: 2.5, rate: 2 }], ...over }), dir), narration });
+    const plays = [{ at: 0.4, ducked: false }, { at: 1, ducked: false }];
     const rendered = await render({});
-    expect(rendered.clickSound).toEqual({ volume: 0.25, plays: [0.4, 1] });
+    expect(rendered.clickSound).toEqual({ volume: 0.25, plays });
     const [clickStarts, dragStarts] = await audioOnsets(browser, finalPath, [0.3, 0.9]);
     expect(Math.abs(clickStarts - 0.4)).toBeLessThan(0.005);
     expect(Math.abs(dragStarts - 1)).toBeLessThan(0.005);
@@ -1992,8 +1993,16 @@ test('Render plays a click sound as each press goes down, none in a fast-forward
     expect(click).toBeLessThan(0.1);
     expect(after).toBeLessThan(0.001);
     expect(fast).toBeLessThan(0.001);
+    // While a Line speaks, here a silent one, the drag's click plays at half the click's level.
+    const silent = toneWav(0.4).fill(0, 44);
+    await fs.writeFile(join(dir, 'silent.wav'), silent);
+    const ducked = await render({}, { lines: withRows([{ id: 'quiet', start: 0.8, text: 'Hush.', path: join(dir, 'silent.wav') }], 'en') });
+    expect(ducked.clickSound.plays).toEqual([{ at: 0.4, ducked: false }, { at: 1, ducked: true }]);
+    const [loud, quiet] = await audioLevels(browser, finalPath, [[0.4, 0.43], [1, 1.03]]);
+    expect(quiet / loud).toBeGreaterThan(0.4);
+    expect(quiet / loud).toBeLessThan(0.6);
     // A sound file of the Edit's own plays in its place, at its volume.
-    expect((await render({ clickSound: { volume: 0.5, src: 'tick.wav' } })).clickSound).toEqual({ volume: 0.5, src: 'tick.wav', plays: [0.4, 1] });
+    expect((await render({ clickSound: { volume: 0.5, src: 'tick.wav' } })).clickSound).toEqual({ volume: 0.5, src: 'tick.wav', plays });
     const [tick] = await audioLevels(browser, finalPath, [[0.41, 0.44]]);
     expect(tick).toBeGreaterThan(0.12);
     expect(tick).toBeLessThan(0.2);

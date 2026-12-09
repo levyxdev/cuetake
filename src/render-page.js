@@ -31,7 +31,7 @@ import { cropAt, exposure, moments, shutterOf } from '/shutter.js';
 import { mergedPast, maskProblems, maskTrack } from '/masks.js';
 import { drawnWindows, windowsAt } from '/desktop.js';
 import { SOUND_FADE, SOUND_LAG, audioPowers, heardInFinal, soundProblems } from '/sound.js';
-import { clickPlays, clickSamples, clickSoundProblems } from '/click-sound.js';
+import { clickPlays, clickSamples, clickSoundProblems, UNDER_LINE } from '/click-sound.js';
 import { firstEncoder } from '/encoders.js';
 
 const VERTEX = `#version 300 es
@@ -701,9 +701,9 @@ async function decodeClickSound(clickSound) {
 
 /**
  * The Lines (`voice`, at `volume`), the Sound (`sound`: each Tab's from decodeSound, in the spans `heard`
- * in Final time, at `sound.volume`) and the click sounds (`clicks`: its `buffer` at `volume`, starting at
- * each of `plays`, from clickPlays) mixed into one mono track `seconds` long. Each span of Sound plays the
- * Tabs from its Source time `from`, fading in and out over SOUND_FADE.
+ * in Final time, at `sound.volume`) and the click sounds (`clicks`: its `buffer` at `volume`, UNDER_LINE of
+ * it where ducked, starting at each of `plays`, from clickPlays) mixed into one mono track `seconds` long.
+ * Each span of Sound plays the Tabs from its Source time `from`, fading in and out over SOUND_FADE.
  */
 function mixAudio({ voice, volume, sound, clicks }, seconds) {
   const context = new OfflineAudioContext(1, Math.max(1, Math.round(seconds * SAMPLE_RATE)), SAMPLE_RATE);
@@ -725,14 +725,10 @@ function mixAudio({ voice, volume, sound, clicks }, seconds) {
       source.start(start + delay, offset + delay, end - start - delay);
     }
   }
-  if (clicks) {
-    const gain = new GainNode(context, { gain: clicks.volume });
-    gain.connect(context.destination);
-    for (const start of clicks.plays) {
-      const source = new AudioBufferSourceNode(context, { buffer: clicks.buffer });
-      source.connect(gain);
-      source.start(start);
-    }
+  for (const { at, ducked } of clicks?.plays ?? []) {
+    const source = new AudioBufferSourceNode(context, { buffer: clicks.buffer });
+    source.connect(new GainNode(context, { gain: clicks.volume * (ducked ? UNDER_LINE : 1) })).connect(context.destination);
+    source.start(at);
   }
   return context.startRendering();
 }
@@ -1087,10 +1083,10 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
   if (soundIssues.length) throw new Error(`The Sound cannot be heard: ${soundIssues.join('; ')}`);
   const tabSounds = await decodeSound(sources, edit.sound.heard, windows ? { lag: 0, missing: DESKTOP_HAS_NO_SOUND } : { lag: SOUND_LAG, missing: SOURCES_HAVE_NO_SOUND });
   const sound = tabSounds && { volume: edit.sound.volume, tabs: tabSounds, heard: heardInFinal(edit.sound.heard, take) };
-  // A click sound plays as each press goes down, never in a fast-forward.
+  // A click sound plays as each press goes down, lower while a Line speaks, never in a fast-forward.
   const clickIssues = clickSoundProblems(edit.clickSound);
   if (clickIssues.length) throw new Error(`The click sound cannot play: ${clickIssues.join('; ')}`);
-  const plays = edit.clickSound ? clickPlays(events, map) : [];
+  const plays = edit.clickSound ? clickPlays(events, map, voice?.placed) : [];
   const clicks = plays.length ? { buffer: await decodeClickSound(edit.clickSound), volume: edit.clickSound.volume, plays } : null;
   const output = new MB.Output({ format: new MB.Mp4OutputFormat({ fastStart: 'reserve' }), target: new MB.StreamTarget(uploadStream(finalUrl), { chunked: true }) });
   const packets = new MB.EncodedVideoPacketSource('avc');
@@ -1201,7 +1197,7 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
     ...(audio && { audio: { codec: audio.codec, sampleRate: SAMPLE_RATE, channels: 1, bitrate: AUDIO_BITRATE, encoderDelay: audio.delay } }),
     // Where the viewer hears the Sound, in Final seconds.
     ...(sound && { sound: { volume: sound.volume, heard: sound.heard.map(({ start, end }) => ({ start, end })) } }),
-    // Where a click sound plays, in Final seconds.
+    // Where a click sound plays, in Final seconds, and whether a Line lowered it.
     ...(clicks && { clickSound: { volume: clicks.volume, ...(edit.clickSound.src && { src: edit.clickSound.src }), plays: clicks.plays } }),
     ...(voice && {
       lines: voice.placed.map(({ id, start, duration }) => ({ id, start, duration })),

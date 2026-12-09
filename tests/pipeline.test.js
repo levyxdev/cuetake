@@ -25,7 +25,7 @@ import { timeMap, fastForwardProblems, retimed, linesInFinal, badgeAt } from '..
 import { windowMaps, tabTrack, inWindow, carried, seenBy } from '../src/tabs.js';
 import { maskTrack, maskProblems, maskWarnings, mergedPast } from '../src/masks.js';
 import { soundProblems, heardInFinal, audioPowers, soundWarnings } from '../src/sound.js';
-import { clickPlays, clickSamples, clickSoundProblems, CLICK_LENGTH } from '../src/click-sound.js';
+import { clickPlays, clickSamples, clickSoundProblems, CLICK_LENGTH, UNDER_LINE } from '../src/click-sound.js';
 import { deadTime } from '../src/dead-time.js';
 import { finalCamera } from '../src/final-camera.js';
 import { windowsAt, drawnWindows, desktopWarnings, titleBarSpot, desktopFor } from '../src/desktop.js';
@@ -2563,12 +2563,20 @@ test('a click sound plays once per press as it goes down, a drag at its start, i
     { type: 'click', t: 1, end: 1.1, x: 5, y: 6 }, { type: 'type', t: 2, end: 3 },
     { type: 'drag', t: 4, end: 5, from: { x: 1, y: 2 }, to: { x: 3, y: 4 } }, { type: 'shortcut', t: 6, keys: 'Meta+S' }, { type: 'click', t: 0.5, end: 0.6, x: 1, y: 1 },
   ];
-  expect(clickPlays(events, timeMap([], 10))).toEqual([0.5, 1, 4]);
+  const at = (...times) => times.map(t => ({ at: t, ducked: false }));
+  expect(clickPlays(events, timeMap([], 10))).toEqual(at(0.5, 1, 4));
   // After a fast-forward, a press plays where the Final shows it; inside one, its ramps included, none plays.
   const map = timeMap([{ start: 2, end: 3.5, rate: 4 }], 10);
-  expect(clickPlays(events, map)).toEqual([0.5, 1, map.outputAt(4)]);
+  expect(clickPlays(events, map)).toEqual(at(0.5, 1, map.outputAt(4)));
   const click = t => ({ type: 'click', t, end: t + 0.1, x: 0, y: 0 });
   expect(clickPlays([click(2.01), click(3), click(3.49)], map)).toEqual([]);
+});
+
+test('a click sound is lowered while a Line speaks, and only then', () => {
+  const click = t => ({ type: 'click', t, end: t + 0.1, x: 0, y: 0 });
+  const lines = [{ start: 1, duration: 2 }];
+  expect(clickPlays([click(0.99), click(1), click(2.99), click(3)], timeMap([], 10), lines).map(play => play.ducked)).toEqual([false, true, true, false]);
+  expect(UNDER_LINE).toBe(0.5);
 });
 
 test('CueTake\'s own click is short and the same every time, starts and ends on silence, and peaks at 0.8', () => {
