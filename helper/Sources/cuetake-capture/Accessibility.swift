@@ -63,6 +63,53 @@ enum AX {
     return size
   }
 
+  private static func value(_ element: AXUIElement, _ attribute: String, for parameter: CFTypeRef) -> CFTypeRef? {
+    var value: CFTypeRef?
+    return AXUIElementCopyParameterizedAttributeValue(element, attribute as CFString, parameter, &value) == .success ? value : nil
+  }
+
+  private static func rangeValue(_ range: CFRange) -> AXValue { var range = range; return AXValueCreate(.cfRange, &range)! }
+
+  /** The box of a character range (UTF-16) of a text element, or nil where the App gives none with a size, as for text it has not laid out. */
+  static func bounds(_ element: AXUIElement, _ range: CFRange) -> CGRect? {
+    var rect = CGRect.zero
+    guard range.length > 0, let bounds = value(element, kAXBoundsForRangeParameterizedAttribute, for: rangeValue(range)),
+          CFGetTypeID(bounds) == AXValueGetTypeID(), AXValueGetValue(bounds as! AXValue, .cgRect, &rect), rect.width > 0, rect.height > 0 else { return nil }
+    return rect
+  }
+
+  /** Lines a passage's boxes are read for one by one; each costs a few Accessibility calls at the capture rate. */
+  private static let mostLines = 1000
+
+  /**
+   * The boxes of a character range (UTF-16) of a text element, one per line it covers, in reading order: on
+   * each line, the box of the range's part without the spaces and line breaks at either end. Where the App
+   * numbers no lines, or the range covers more than mostLines, the range's one box. Empty where the App
+   * has not laid the range out.
+   */
+  static func lineBoxes(_ element: AXUIElement, _ range: CFRange) -> [CGRect] {
+    let end = range.location + range.length
+    let lineOf = { (index: Int) in value(element, kAXLineForIndexParameterizedAttribute, for: index as CFNumber) as? Int }
+    guard range.length > 0, let first = lineOf(range.location), let last = lineOf(end - 1), last >= first, last - first < mostLines else {
+      return bounds(element, range).map { [$0] } ?? []
+    }
+    return (first...last).compactMap { line in
+      var own = CFRange()
+      guard let held = value(element, kAXRangeForLineParameterizedAttribute, for: line as CFNumber), CFGetTypeID(held) == AXValueGetTypeID(),
+            AXValueGetValue(held as! AXValue, .cfRange, &own) else { return nil }
+      var from = max(range.location, own.location), to = min(end, own.location + own.length)
+      guard to > from else { return nil }
+      if let part = value(element, kAXStringForRangeParameterizedAttribute, for: rangeValue(CFRange(location: from, length: to - from))) as? NSString {
+        let blank = { (i: Int) in Unicode.Scalar(part.character(at: i)).map { CharacterSet.whitespacesAndNewlines.contains($0) } ?? false }
+        var lead = 0, trail = 0
+        while lead < part.length, blank(lead) { lead += 1 }
+        while trail < part.length - lead, blank(part.length - 1 - trail) { trail += 1 }
+        from += lead; to -= trail
+      }
+      return to > from ? bounds(element, CFRange(location: from, length: to - from)) : nil
+    }
+  }
+
   static func windows(_ app: AXUIElement) -> [AXUIElement] { value(app, kAXWindowsAttribute) as? [AXUIElement] ?? [] }
 
   /** The element an attribute names, such as an element's parent; nil where it names none. */

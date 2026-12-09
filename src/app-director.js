@@ -1,4 +1,5 @@
 import { ALIGNS, APPS, CORRECTION_PX, clockOf, followMask, maskOptions, options } from './director.js';
+import { hides } from './masks.js';
 import { appLocators, containersOf, elementRef, isAppLocator, isPassage, isAppWindow, resolveAll, resolveNow, resolveOne, resolveWindow, windowOf } from './app-locators.js';
 import { SEARCH_STEP, atEnd, passagePlace, placeOf, restSpots, rowsAway, scrollSteps, scrollsAlong, shownIn } from './app-scroll.js';
 import { titleBarSpot } from './desktop.js';
@@ -47,8 +48,9 @@ const NO_SOUND = 'has nothing to hear: this Mac records no Sound of Apps, since 
  *   { focused: {} }                          the focused element's { role, subrole }
  *   { fontSize: { ref, location } }          the point size of the element's text, at its `location` character when
  *                                            given (UTF-16), or of its first static text: { size }, null where neither gives one
- *   { watch: { id, refs } }                  reads the frames of these elements at the capture rate, as the boxes of
- *                                            the masked element `id`, until watched again
+ *   { watch: { id, refs, passages } }        reads the frames of these elements, and the line boxes of these passages
+ *                                            ({ ref, location, length }, a character range of a text element), at the
+ *                                            capture rate, as the boxes of the masked element `id`, until watched again
  *   { titleBar: { ref } }                    samples the window's title bar along its middle, every 4 points of it on
  *                                            the Desktop: { y, samples: [[x, empty]] }, `empty` where nothing lies, no
  *                                            control, no title and no window over it; null when it has none
@@ -242,21 +244,24 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     });
   }
   /**
-   * Masks every element `locator` matches from now until `end()` is called or the Take ends, as on a
-   * page: the helper reads their frames at the capture rate, and the locator is resolved again as a
-   * page's is, so an element the App replaced is followed. A passage of text it refuses for now (#94).
+   * Masks every element or passage `locator` matches from now until `end()` is called or the Take ends,
+   * as on a page: the helper reads each element's frame, and each passage's line boxes, at the capture
+   * rate, and the locator is resolved again as a page's is, so an element the App replaced, or a passage
+   * that moved in its text, is followed. With `text`, it masks what `locator.getByText(text)` finds: in a
+   * text element, each passage where `text` matches, else each element whose name or value holds it. A
+   * blur or cover made before the Director first waits or acts covers the Take from its first frame.
    */
   async function mask(locator, opts) {
-    const { effect, params } = maskOptions(opts);
+    const { effect, params, text } = maskOptions(opts);
     if (!isAppLocator(locator)) throw new Error("d.mask needs a locator of the App, such as d.page.getByRole('button', { name: 'Save' })");
-    const t = effect !== 'spotlight' && !clock.state.waited ? 0 : now(), id = elements.length;
+    const t = hides(effect) && !clock.state.waited ? 0 : now(), id = elements.length, target = text === undefined ? locator : locator.getByText(text);
     const watch = async () => {
-      const found = await resolveAll(locator);
-      if (found.some(isPassage)) throw new Error(`d.mask(${locator}) matches a passage inside a text element, which a Mask cannot follow yet (https://github.com/levyxdev/cuetake/issues/94); mask the element around it, such as d.page.getByRole('textbox')`);
-      return helper.request({ watch: { id, refs: found.map(element => element.ref) } });
+      const found = await resolveAll(target);
+      const passages = found.filter(isPassage).map(({ element, range }) => ({ ref: element.ref, ...range }));
+      return helper.request({ watch: { id, refs: found.filter(element => !isPassage(element)).map(element => element.ref), passages } });
     };
     await watch();
-    return followMask({ id, tab: 0, name: String(locator), t, effect, params }, notes, { watch, signal, time: now });
+    return followMask({ id, tab: 0, name: String(locator), text, t, effect, params }, notes, { watch, signal, time: now });
   }
   /** Turns the wheel where the pointer rests by `delta` points over `duration` ms, a little each frame, starting fast and settling long. */
   async function wheel(delta, duration) {

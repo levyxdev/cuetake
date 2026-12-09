@@ -1020,6 +1020,11 @@ test('Dead time leaves out what the Scenario pointed at: a d.focus shot while th
   expect(spans).toEqual([[0, 1.4], [expect.closeTo(7.1, 0), 10], [12, 16]]);
 });
 
+test('Dead time leaves out where a highlight shows, as it does a spotlight', () => {
+  const spans = deadIn(stillTake(), { masks: [{ effect: 'highlight', box: small(20, 20), tab: 0, start: 4, end: 6 }] });
+  expect(spans).toEqual([[0, 4], [6, 12]]);
+});
+
 test('Dead time is never inside a fast-forward, and names each span in Final and Source seconds, to the hundredth', () => {
   const edit = withDefaults({ fastForward: [{ start: 2, end: 6, rate: 4 }] }), map = timeMap(edit.fastForward, 12);
   // The fast-forward plays 2 to 6 s of the Source from 2 to 3.225 s of the Final.
@@ -2143,7 +2148,7 @@ test('a fixed mask covers its box, padded, only during its span', () => {
   const masks = [{ effect: 'cover', box: { x: 100, y: 50, width: 200, height: 40 }, start: 1, end: 3 }];
   const track = maskTrack(masks, [], timeMap([], 5));
   expect(track.at(0.5)).toEqual([]);
-  expect(track.at(1)).toEqual([{ index: 0, tab: 0, effect: 'cover', opacity: 1, rects: [{ x: 96, y: 46, width: 208, height: 48 }], color: '#000000', padding: 4, radius: 6 }]);
+  expect(track.at(1)).toEqual([{ index: 0, tab: 0, effect: 'cover', drawn: 'hide', opacity: 1, rects: [{ x: 96, y: 46, width: 208, height: 48 }], color: '#000000', padding: 4, radius: 6 }]);
   expect(track.at(2.99)).toHaveLength(1);
   expect(track.at(3)).toEqual([]);
 });
@@ -2166,8 +2171,9 @@ test('a mask on an element follows the boxes Capture recorded, and covers where 
   expect(at(cover, 1.72)).toEqual([]);
   expect(at(cover, 1.8)).toEqual([[1, [20]]]);
   expect(at(cover, 2.5)).toEqual([[1, [20]]]);
-  // A spotlight shows exactly where the element is.
+  // A spotlight or highlight shows exactly where the element is.
   expect(at([{ effect: 'spotlight', element: 0, padding: 0, ease: 0 }], 0.97)).toEqual([[1, [100]]]);
+  expect(at([{ effect: 'highlight', element: 0, padding: 0, sweep: 0 }], 0.97)).toEqual([[1, [100]]]);
 });
 
 test('a spotlight eases in and out over Final seconds, while a blur or cover shows fully from its first frame', () => {
@@ -2183,9 +2189,66 @@ test('a spotlight eases in and out over Final seconds, while a blur or cover sho
   expect(opacity([{ effect: 'spotlight', box, start: 1, ease: 0.4 }], timeMap([], 5), 4.8)).toEqual([0.5]);
 });
 
-test('masks Render cannot draw safely are named: unknown effects, missing boxes or elements, empty spans and blurs too weak to hide text', () => {
+test('a highlight sweeps in from left to right over Final seconds, with no fade-in, and fades out before its end', () => {
+  // A 100 px wide box, padded by 2 on each side, so its band is 104 px wide from x 8.
+  const box = { x: 10, y: 20, width: 100, height: 10 };
+  const bands = (masks, map, t) => maskTrack(masks, [], map).at(t).map(mask => [+mask.opacity.toFixed(3), mask.rects.map(r => [r.x, +r.width.toFixed(3)])]);
+  const highlight = { effect: 'highlight', box, start: 1, end: 3, sweep: 0.4, ease: 0.2 };
+  expect(bands([highlight], timeMap([], 5), 0.9)).toEqual([]);
+  expect(bands([highlight], timeMap([], 5), 1.1)).toEqual([[1, [[8, 26]]]]);
+  expect(bands([highlight], timeMap([], 5), 1.3)).toEqual([[1, [[8, 78]]]]);
+  expect(bands([highlight], timeMap([], 5), 2)).toEqual([[1, [[8, 104]]]]);
+  expect(bands([highlight], timeMap([], 5), 2.9)).toEqual([[0.5, [[8, 104]]]]);
+  expect(bands([highlight], timeMap([], 5), 3)).toEqual([]);
+  // The sweep keeps its pace in the Final, though the highlight starts in a fast-forward.
+  const map = timeMap([{ start: 0, end: 4, rate: 4 }], 8);
+  expect(bands([{ ...highlight, start: 2, end: 8 }], map, map.outputAt(2) + 0.2)).toEqual([[1, [[8, 52]]]]);
+  // Ending before its sweep finishes, it fades out from where the sweep reached: here half way, 0.2 s in.
+  const short = { ...highlight, end: 1.4 };
+  expect(bands([short], timeMap([], 5), 1.3)).toEqual([[0.5, [[8, 52]]]]);
+  // Shorter than its ease, it still shows: its fade-out takes half its span, here from 0.1 s in, a quarter of the way across.
+  const brief = { ...highlight, end: 1.2, ease: 0.3 };
+  expect(bands([brief], timeMap([], 5), 1.05)).toEqual([[1, [[8, 13]]]]);
+  expect(bands([brief], timeMap([], 5), 1.15)).toEqual([[0.5, [[8, 26]]]]);
+  // Several boxes, as of an element the locator matched twice, sweep together.
+  const elements = [{ id: 0, tab: 0, name: "getByRole('cell')", boxes: [[0, [10, 20, 100, 10], [10, 40, 50, 10]]] }];
+  expect(maskTrack([{ effect: 'highlight', element: 0, start: 1, end: 3, padding: 0 }], elements, timeMap([], 5)).at(1.2).map(mask => mask.rects.map(r => +r.width.toFixed(3)))).toEqual([[50, 25]]);
+});
+
+test('a highlight on a passage sweeps its lines one after another in reading order, each by its width, while separate matches sweep together', () => {
+  // Two matches of the passage: one wraps, a 300 px line and a 100 px line below it; the other is 40 px on one line.
+  const elements = [{ id: 0, tab: 0, name: "getByRole('article')", text: '144 FPS', boxes: [[0, [[10, 20, 300, 10], [10, 32, 100, 10]], [[200, 60, 40, 10]]]] }];
+  const bands = (t, padding = 0) => maskTrack([{ effect: 'highlight', element: 0, start: 1, end: 3, sweep: 0.4, padding }], elements, timeMap([], 5)).at(t).map(mask => mask.rects.map(r => [r.y, +r.width.toFixed(3)]));
+  // A quarter through the sweep the wrapped match has crossed 100 of its 400 px, all on its first line; the other match, a quarter of its own width.
+  expect(bands(1.1)).toEqual([[[20, 100], [60, 10]]]);
+  expect(bands(1.35)).toEqual([[[20, 300], [32, 50], [60, 35]]]);
+  expect(bands(2)).toEqual([[[20, 300], [32, 100], [60, 40]]]);
+  // Padded, each line takes its padded width's share: 304 of 408 px.
+  expect(bands(1.2, 2)).toEqual([[[18, 204], [58, 22]]]);
+});
+
+test('a blur, cover or spotlight on a passage marks each line it covers, a blur or cover where the lines just were or are about to be', () => {
+  // The passage wraps on two lines, and scrolls up 40 px at 1 s.
+  const elements = [{ id: 0, tab: 0, name: "getByRole('article')", text: { regexp: '\\d+ FPS', flags: '' }, boxes: [[0, [[10, 100, 300, 10], [10, 112, 100, 10]]], [1, [[10, 60, 300, 10], [10, 72, 100, 10]]]] }];
+  const at = (mask, t) => maskTrack([{ element: 0, padding: 0, ...mask }], elements, timeMap([], 3)).at(t).map(m => m.rects.map(r => r.y));
+  expect(at({ effect: 'blur' }, 0.5)).toEqual([[100, 112]]);
+  expect(at({ effect: 'cover' }, 1.1)).toEqual([[100, 112, 60, 72]]);
+  expect(at({ effect: 'spotlight', ease: 0 }, 1.1)).toEqual([[60, 72]]);
+});
+
+test('a highlight\'s color follows its blend unless it names one', () => {
+  const box = { x: 0, y: 0, width: 10, height: 10 };
+  const at = mask => maskTrack([{ effect: 'highlight', box, ...mask }], [], timeMap([], 5)).at(2)[0];
+  expect(at({})).toMatchObject({ blend: 'multiply', color: '#b3d7ff', sweep: 0.4, ease: 0.3, padding: 2, radius: 2 });
+  expect(at({ blend: 'screen' })).toMatchObject({ blend: 'screen', color: '#264f78' });
+  expect(at({ blend: 'screen', color: '#ffcc00' })).toMatchObject({ blend: 'screen', color: '#ffcc00' });
+  expect(at({})).not.toHaveProperty('dim');
+});
+
+test('masks Render cannot draw safely are named: unknown effects and parameters, missing boxes or elements, empty spans and blurs too weak to hide text', () => {
   const box = { x: 0, y: 0, width: 10, height: 10 }, elements = [{ id: 0, tab: 0, boxes: [] }];
   expect(maskProblems([{ effect: 'blur', element: 0 }, { effect: 'spotlight', box, start: 1, end: 2 }, { effect: 'cover', box, tab: 1, color: '#18181b' }], elements, [0, 1])).toEqual([]);
+  expect(maskProblems([{ effect: 'highlight', box, start: 1, end: 2, blend: 'screen', color: '#ffcc00', sweep: 0.6, ease: 0.2, padding: 0, radius: 4 }], elements, [0])).toEqual([]);
   expect(maskProblems([
     { effect: 'pixelate', box },
     { effect: 'cover' },
@@ -2198,8 +2261,12 @@ test('masks Render cannot draw safely are named: unknown effects, missing boxes 
     { effect: 'cover', box, color: '#f00' },
     { effect: 'cover', box, padding: 'wide' },
     { effect: 'spotlight', box, dim: 2 },
+    { effect: 'highlight', box, opacity: 0.5 },
+    { effect: 'highlight', box, blend: 'overlay' },
+    { effect: 'highlight', box, color: 'yellow', sweep: '1s' },
+    { effect: 'blur', box, color: '#000000', dim: 0.5 },
   ], elements, [0, 1])).toEqual([
-    "Mask 0 has effect 'pixelate'; use blur, cover or spotlight",
+    "Mask 0 has effect 'pixelate'; use blur, cover, spotlight or highlight",
     'Mask 1 (cover) needs a box { x, y, width, height } in CSS pixels, or the element a Scenario masked',
     'Mask 2 (cover) needs a box { x, y, width, height } in CSS pixels, or the element a Scenario masked',
     'Mask 3 (blur from 2.00 s) follows element 3, which the Timeline does not record',
@@ -2210,6 +2277,11 @@ test('masks Render cannot draw safely are named: unknown effects, missing boxes 
     "Mask 8 (cover) has color '#f00'; use '#rrggbb'",
     "Mask 9 (cover) has padding 'wide'; use a number",
     'Mask 10 (spotlight) has dim 2; use a share of the light from 0 to 1',
+    'Mask 11 (highlight) takes color, blend, sweep, ease, padding or radius, not opacity',
+    "Mask 12 (highlight) has blend 'overlay'; use 'multiply' or 'screen'",
+    "Mask 13 (highlight) has color 'yellow'; use '#rrggbb'",
+    "Mask 13 (highlight) has sweep '1s'; use a number",
+    'Mask 14 (blur) takes blur, padding or radius, not color, dim',
   ]);
   expect(maskProblems({ effect: 'blur' }, elements)).toEqual(['masks must be a list of masks']);
 });
@@ -2233,6 +2305,12 @@ test('the Timeline keeps the boxes of each element the Scenario masked, and the 
   expect(withDefaults({}).masks).toEqual([]);
   expect(lookFromEdit(edit)).not.toHaveProperty('masks');
   expect(applyLook(edit, lookFromEdit(withDefaults({}))).masks).toEqual(edit.masks);
+  // A mask on a passage records it beside its element's locator, a RegExp as its source and flags; the first Edit names the element as before.
+  const passages = { ...notes, elements: [{ id: 0, tab: 0, name: "locator('p')", text: '144 FPS' }, { id: 1, tab: 0, name: "locator('li')", text: { regexp: '\\S+@\\S+', flags: 'i' } }],
+    masks: [{ t: 1, end: null, element: 0, effect: 'highlight' }, { t: 0, end: null, element: 1, effect: 'blur' }] };
+  const grouped = [[0, [[10, 100, 50, 20], [0, 120, 30, 20]]]], withPassages = timelineOf({ url: 'https://app.test/', viewport: main, scale: 2 }, stopped, new Map([[0, { ...observed.get(0), watched: [{ id: 0, boxes: grouped }] }]]), passages, 50_000);
+  expect(withPassages.elements).toEqual([{ id: 0, tab: 0, name: "locator('p')", text: '144 FPS', boxes: grouped }, { id: 1, tab: 0, name: "locator('li')", text: { regexp: '\\S+@\\S+', flags: 'i' }, boxes: [] }]);
+  expect(createEdit(scenarioSchema.parse({ name: 'demo', url: 'https://app.test/' }), withPassages, []).masks).toEqual([{ effect: 'blur', element: 1, start: 0 }, { effect: 'highlight', element: 0, start: 1 }]);
   // A Timeline without masked elements stays as it was.
   expect(timelineOf({ url: 'https://app.test/', viewport: main, scale: 2 }, stopped, observed, { ...notes, elements: [], masks: [] }, 50_000)).not.toHaveProperty('elements');
 });
@@ -2261,6 +2339,21 @@ test('places the boxes of a masked element in top-level CSS pixels, moving them 
   expect(placed.pointer).toEqual([]);
 });
 
+test('places each match of a masked passage with its line boxes in reading order, through the iframe holding it', () => {
+  const records = [
+    { kind: 'top', frame: 0 },
+    { kind: 'link', frame: 1, parent: 0, element: 0 },
+    { kind: 'frames', frame: 0, ms: 100, rects: [{ id: 0, x: 50, y: 200, sx: 0.5, sy: 0.5, turned: false }] },
+    // One match wraps onto a second line; the other sits on one line. Then none shows.
+    { kind: 'box', frame: 1, ms: 150, watch: 0, boxes: [[{ x: 20, y: 20, width: 40, height: 10 }, { x: 0, y: 40, width: 20, height: 10 }], [{ x: 60, y: 60, width: 8, height: 10 }]] },
+    { kind: 'box', frame: 1, ms: 200, watch: 0, boxes: [] },
+  ];
+  expect(placeRecords(records).boxes).toEqual([
+    { ms: 150, watch: 0, boxes: [[[60, 210, 20, 5], [50, 220, 10, 5]], [[80, 230, 4, 5]]] },
+    { ms: 200, watch: 0, boxes: [] },
+  ]);
+});
+
 test('boxes past what one pass draws are merged into one box around them, never dropped', () => {
   const box = (x, y) => ({ rect: { x, y, width: 10, height: 10 }, effect: 'cover' });
   const boxes = [box(0, 0), box(100, 0), box(50, 200), box(300, 40)];
@@ -2277,6 +2370,19 @@ test('verification warns about a mask whose element never showed during its span
   expect(maskWarnings([{ effect: 'blur', element: 0, start: 2.5, end: 3.5 }, { effect: 'spotlight', element: 1 }], elements)).toEqual([
     "Mask 0 (blur from 2.50 s) found no getByTestId('email') on the page during its span, so it drew nothing; check the locator, or when the element shows",
     "Mask 1 (spotlight) found no getByText('Total') on the page during its span, so it drew nothing; check the locator, or when the element shows",
+  ]);
+});
+
+test('verification warns about a mask whose passage never showed during its span, naming the passage', () => {
+  // The paragraph shows throughout; its passage matches only from 4 s.
+  const elements = [
+    { id: 0, tab: 0, name: "getByRole('paragraph')", text: '144 FPS', boxes: [[0], [4, [[10, 10, 50, 20]]]] },
+    { id: 1, tab: 0, name: "locator('p')", text: { regexp: '\\S+@\\S+', flags: 'i' }, boxes: [[0]] },
+  ];
+  expect(maskWarnings([{ effect: 'highlight', element: 0, start: 3, end: 5 }], elements)).toEqual([]);
+  expect(maskWarnings([{ effect: 'highlight', element: 0, start: 1, end: 3 }, { effect: 'blur', element: 1 }], elements)).toEqual([
+    "Mask 0 (highlight from 1.00 s) found no '144 FPS' in getByRole('paragraph') on the page during its span, so it drew nothing; check the passage and the locator, or when the passage shows",
+    "Mask 1 (blur) found no /\\S+@\\S+/i in locator('p') on the page during its span, so it drew nothing; check the passage and the locator, or when the passage shows",
   ]);
 });
 
@@ -2824,7 +2930,10 @@ test('a key or combination names the macOS key code to post, the modifiers to ho
  * default, those lines with `laidOut: 'view'`), and `fontSize` may be a function of a character. An element with
  * `placedInView` reports a frame of no size outside the window until it meets its container's view, as the buttons in
  * System Settings' sidebar rows below the fold do, while the rows report theirs, and meanwhile has no Accessibility
- * parent: its `ancestors` and `containers` are none, and only a walk of the tree finds it in its row.
+ * parent: its `ancestors` and `containers` are none, and only a walk of the tree finds it in its row. As the helper
+ * does, it reads what each `watch` names whenever `sample(t)` is called: each element's frame, and each passage's
+ * line boxes, the part of each of its lines without the spaces at either end, in reading order; `watched()` gives
+ * them as the helper's answer at the end of a Take, a sample noted at each change.
  */
 function fakeHelper(windows, { covered = () => null, focused = { role: 'AXTextArea' }, titleBar = () => null, clicked = () => {}, sound = true, lag = 0 } = {}) {
   const refs = [], posted = [];
@@ -2881,8 +2990,32 @@ function fakeHelper(windows, { covered = () => null, focused = { role: 'AXTextAr
     }, 0);
     return box;
   };
+  // The line boxes of a passage, as [x, y, width, height], or none where the App has not laid it out.
+  const lineBoxes = (e, { location, length }) => {
+    if (!bounds(e, { location, length })) return [];
+    const frame = frameOf(e), lines = [];
+    e.value.split('\n').reduce((start, line, i) => {
+      const part = line.slice(Math.max(location, start) - start, Math.max(0, Math.min(location + length, start + line.length) - start));
+      const lead = part.length - part.trimStart().length, from = Math.max(location, start) - start + lead, width = part.trim().length;
+      if (width) lines.push([frame.x + from * 8, frame.y + i * 20, width * 8, 20]);
+      return start + line.length + 1;
+    }, 0);
+    return lines;
+  };
+  const watching = new Map(), boxLog = new Map();
   return {
     posted, windows, ready: { sound },
+    /** Reads every watched element's frame and passage's lines at `t` seconds, noting a sample where they changed. */
+    sample(t) {
+      for (const [id, { refs: elements, passages }] of watching) {
+        const boxes = [
+          ...elements.map(r => frameNow(refs[r])).filter(f => f.width > 0 && f.height > 0).map(f => [f.x, f.y, f.width, f.height]),
+          ...passages.map(p => lineBoxes(refs[p.ref], p)).filter(lines => lines.length),
+        ], log = boxLog.get(id) ?? [];
+        if (JSON.stringify(log.at(-1)?.slice(1)) !== JSON.stringify(boxes)) boxLog.set(id, [...log, [t, ...boxes]]);
+      }
+    },
+    watched: () => [...boxLog].map(([id, boxes]) => ({ id, boxes })),
     async request(message) {
       const [[kind, body]] = Object.entries(message);
       if (kind === 'windows') return windows.map(w => ({ ...summary(w), app: w.app ?? 0, focused: !!w.focused, main: !!(w.main ?? w.focused) }));
@@ -2907,6 +3040,7 @@ function fakeHelper(windows, { covered = () => null, focused = { role: 'AXTextAr
       if (kind === 'fontSize') { const { fontSize } = refs[body.ref]; return { size: (typeof fontSize === 'function' ? fontSize(body.location ?? 0) : fontSize) ?? null }; }
       if (kind === 'textOf') { const e = refs[body.ref]; return { text: e.value ?? '', visible: e.visible ?? (e.laidOut === 'view' ? shownText(e) : { location: 0, length: (e.value ?? '').length }) }; }
       if (kind === 'textBounds') return body.ranges.map(range => bounds(refs[body.ref], range));
+      if (kind === 'watch') { watching.set(body.id, body); if (!boxLog.has(body.id)) boxLog.set(body.id, []); }
       // `covered` gives the covering app's name, or true where nothing at all lies under the point.
       if (kind === 'down' && covered(body)) return covered(body) === true ? { nothing: true } : { covered: covered(body) };
       posted.push({ [kind]: body });
@@ -3061,7 +3195,7 @@ test('an App\'s getByText matches a passage in the same case with exact, not the
   await expect(d.page.getByText('stormy night').getByRole('button').isVisible()).rejects.toThrow("d.page.getByText('stormy night') matches a passage of text, which holds no elements; look inside the element around it instead");
 });
 
-test('an App\'s passage that the App has not laid out has no box until it does, and d.mask refuses a passage, pointing at #94', async () => {
+test('an App\'s passage that the App has not laid out has no box until it does', async () => {
   const windows = story({ laidOut: 40 }), notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] }, d = appDirector(fakeHelper(windows), notes);
   const rain = d.page.getByText('the rain fell');
   expect(await rain.isVisible()).toBe(false);
@@ -3071,8 +3205,6 @@ test('an App\'s passage that the App has not laid out has no box until it does, 
   setTimeout(() => { windows[0].children[1].children[0].laidOut = undefined; }, 150);
   await rain.waitFor({ timeout: 2000 });
   expect(await rain.isVisible()).toBe(true);
-  await expect(d.mask(d.page.getByText('stormy night'))).rejects.toThrow("d.mask(d.page.getByText('stormy night')) matches a passage inside a text element, which a Mask cannot follow yet (https://github.com/levyxdev/cuetake/issues/94); mask the element around it, such as d.page.getByRole('textbox')");
-  expect(notes.masks).toEqual([]);
 });
 
 test('the App Director glides the real pointer at the capture rate, presses where it landed and notes it all in Desktop points', async () => {
@@ -3142,7 +3274,7 @@ test('an App\'s Mask follows every element its locator matches, as the helper re
   // A blur made before the Director first waits covers the Take from its first frame; several matches are all masked.
   const masked = await d.mask(d.page.getByRole('button'));
   const watched = () => helper.posted.filter(p => p.watch).map(p => p.watch);
-  expect(watched()).toEqual([{ id: 0, refs: [expect.any(Number), expect.any(Number)] }]);
+  expect(watched()).toEqual([{ id: 0, refs: [expect.any(Number), expect.any(Number)], passages: [] }]);
   expect(notes.elements).toEqual([{ id: 0, tab: 0, name: "d.page.getByRole('button')" }]);
   expect(notes.masks).toEqual([{ t: 0, end: null, element: 0, effect: 'blur' }]);
   // The App may replace the element: the Director resolves the locator again and the helper reads what it matches now.
@@ -3158,7 +3290,7 @@ test('an App\'s Mask follows every element its locator matches, as the helper re
   expect(notes.masks[1]).toMatchObject({ element: 1, effect: 'spotlight', dim: 0.5 });
   expect(notes.masks[1].t).toBeGreaterThan(0.6);
   expect(notes.masks[1].end).toBeGreaterThan(notes.masks[1].t);
-  await expect(d.mask(d.page.getByRole('button'), { effect: 'smudge' })).rejects.toThrow("d.mask needs effect blur, cover or spotlight, not 'smudge'");
+  await expect(d.mask(d.page.getByRole('button'), { effect: 'smudge' })).rejects.toThrow("d.mask needs effect blur, cover, spotlight or highlight, not 'smudge'");
   await expect(d.mask({ x: 1, y: 2 })).rejects.toThrow("d.mask needs a locator of the App, such as d.page.getByRole('button', { name: 'Save' })");
 
   // The helper's frames of each watched element join the Timeline as the boxes of its element, as a page's probe's do.
@@ -3171,6 +3303,23 @@ test('an App\'s Mask follows every element its locator matches, as the helper re
   expect(maskProblems(edit.masks, timeline.elements)).toEqual([]);
 });
 
+test('an App\'s highlight tints its element from the call, not from the Take\'s first frame as a blur does, and the first Edit keeps it', async () => {
+  const helper = fakeHelper(textEdit()), ran = new AbortController();
+  const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] };
+  const d = createAppDirector({ startedAt: Date.now() - 1000, fps: 120, helper, signal: ran.signal }, notes);
+  await d.mask(d.page.getByRole('button', { name: 'Bold' }), { effect: 'highlight', blend: 'screen', sweep: 0.6 });
+  ran.abort();
+  expect(helper.posted.filter(p => p.watch).map(p => p.watch)).toEqual([{ id: 0, refs: [expect.any(Number)], passages: [] }]);
+  expect(notes.masks).toEqual([{ t: expect.closeTo(1, 0), end: null, element: 0, effect: 'highlight', blend: 'screen', sweep: 0.6 }]);
+  const boxes = [[0.02, [100, 10, 80, 24]]];
+  const timeline = desktopTimelineOf({ apps: [{ path: 'com.apple.TextEdit', args: [] }], viewport: desktopViewport, scale: 2 },
+    { duration: 3, windows: sidecarWindows, watched: [{ id: 0, boxes }] }, notes);
+  const edit = createEdit(scenarioSchema.parse({ name: 'notes', app: { path: 'com.apple.TextEdit' } }), timeline, []);
+  expect(edit.masks).toEqual([{ effect: 'highlight', element: 0, start: notes.masks[0].t, blend: 'screen', sweep: 0.6 }]);
+  expect(maskProblems(edit.masks, timeline.elements)).toEqual([]);
+  expect(maskTrack(edit.masks, timeline.elements, timeMap([], 3)).at(2)).toMatchObject([{ effect: 'highlight', color: '#264f78', rects: [{ x: 98, y: 8, width: 84, height: 28 }] }]);
+});
+
 test('an App\'s d.mask refuses, at the call, options Render could not draw, and masks nothing', async () => {
   const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] };
   const d = createAppDirector({ startedAt: Date.now(), helper: fakeHelper(textEdit()) }, notes);
@@ -3179,7 +3328,88 @@ test('an App\'s d.mask refuses, at the call, options Render could not draw, and 
   await expect(d.mask(bold, { blur: 4 })).rejects.toThrow("d.mask with effect 'blur' blurs 4 CSS px, too little to hide text; use at least 8");
   await expect(d.mask(bold, { effect: 'blur', color: '#18181b' })).rejects.toThrow("d.mask with effect 'blur' takes blur, padding or radius, not color");
   await expect(d.mask(bold, 'cover')).rejects.toThrow("d.mask needs its options as an object, such as { effect: 'cover' }, not 'cover'");
+  await expect(d.mask(bold, { effect: 'highlight', opacity: 0.5 })).rejects.toThrow("d.mask with effect 'highlight' takes color, blend, sweep, ease, padding or radius, not opacity");
+  await expect(d.mask(bold, { effect: 'highlight', blend: 'overlay' })).rejects.toThrow("d.mask with effect 'highlight' has blend 'overlay'; use 'multiply' or 'screen'");
+  await expect(d.mask(bold, { effect: 'highlight', color: '#ff0' })).rejects.toThrow("d.mask with effect 'highlight' has color '#ff0'; use '#rrggbb'");
+  await expect(d.mask(bold, { effect: 'highlight', sweep: '1s' })).rejects.toThrow("d.mask with effect 'highlight' has sweep '1s'; use a number");
+  await expect(d.mask(bold, { text: '  ' })).rejects.toThrow("d.mask needs text as a string or a RegExp, such as '144 FPS' or /\\S+@\\S+/, not '  '");
+  // A passage holds no elements, so no passage inside it.
+  await expect(d.mask(d.page.getByText('Hello'), { text: 'ell' })).rejects.toThrow("d.page.getByText('Hello') matches a passage of text, which holds no elements; look inside the element around it instead");
   expect(notes.masks).toEqual([]);
+});
+
+test('an App\'s Mask with text follows each match inside its element as getByText finds it, a box per line in reading order, as it moves', async () => {
+  const windows = story(), helper = fakeHelper(windows), ran = new AbortController();
+  const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] };
+  const d = createAppDirector({ startedAt: Date.now(), fps: 120, helper, signal: ran.signal }, notes);
+  // As getByText matches, a string in any case, with runs of spaces as one; the passage wraps onto a second line.
+  await d.mask(d.page.getByTestId('body'), { effect: 'highlight', text: 'THE RAIN FELL  IN TORRENTS' });
+  expect(helper.posted.filter(p => p.watch).at(-1).watch).toEqual({ id: 0, refs: [], passages: [{ ref: expect.any(Number), location: 47, length: 25 }] });
+  expect(notes.elements).toEqual([{ id: 0, tab: 0, name: "d.page.getByTestId('body')", text: 'THE RAIN FELL  IN TORRENTS' }]);
+  helper.sample(0.5);
+  // The App moves the text down and adds a line before it: the helper reads the lines where they are, and the
+  // Director finds the passage again at its new place in the text.
+  const body = windows[0].children[1].children[0];
+  body.frame = { ...body.frame, y: 100 };
+  helper.sample(1);
+  body.value = `Prologue\n${STORY}`;
+  await d.wait(300);
+  helper.sample(1.3);
+  ran.abort();
+  expect(helper.posted.filter(p => p.watch).at(-1).watch.passages).toEqual([{ ref: expect.any(Number), location: 56, length: 25 }]);
+  const [{ boxes }] = helper.watched();
+  expect(boxes).toEqual([
+    [0.5, [[308, 100, 104, 20], [20, 120, 88, 20]]],
+    [1, [[308, 140, 104, 20], [20, 160, 88, 20]]],
+    [1.3, [[308, 160, 104, 20], [20, 180, 88, 20]]],
+  ]);
+  const timeline = desktopTimelineOf({ apps: [{ path: 'com.apple.TextEdit', args: [] }], viewport: desktopViewport, scale: 2 },
+    { duration: 3, windows: sidecarWindows, watched: helper.watched() }, notes);
+  const edit = createEdit(scenarioSchema.parse({ name: 'story', app: { path: 'com.apple.TextEdit' } }), timeline, []);
+  expect(edit.masks).toEqual([{ effect: 'highlight', element: 0, start: notes.masks[0].t }]);
+  // The highlight sweeps the first line, then the second, each padded by 2 points: halfway, the first line is
+  // swept almost whole, and the second not yet.
+  const track = maskTrack(edit.masks, timeline.elements, timeMap([], 3)), start = notes.masks[0].t;
+  expect(track.at(start + 0.2)[0].rects).toEqual([{ x: 306, y: 98, width: 100, height: 24 }]);
+  expect(track.at(start + 0.5)[0].rects).toEqual([{ x: 306, y: 98, width: 108, height: 24 }, { x: 18, y: 118, width: 92, height: 24 }]);
+  expect(track.at(1.1)[0].rects.map(r => r.y)).toEqual([138, 158]);
+});
+
+test('an App\'s Mask on a passage getByText found follows its lines; with text, a matching element that is not a text element is masked whole', async () => {
+  const windows = story({ laidOut: 50 }), helper = fakeHelper(windows), ran = new AbortController();
+  const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] };
+  const d = createAppDirector({ startedAt: Date.now(), fps: 120, helper, signal: ran.signal }, notes);
+  // A RegExp matches as written; each match is its own passage, and they sweep together.
+  await d.mask(d.page.getByText(/(stormy|occasional) \w+/), { effect: 'highlight', sweep: 1.4 });
+  expect(helper.posted.filter(p => p.watch).at(-1).watch).toEqual({ id: 0, refs: [], passages: [
+    { ref: expect.any(Number), location: 30, length: 12 }, { ref: expect.any(Number), location: 85, length: 20 },
+  ] });
+  // A passage the App has not laid out masks nothing until it does.
+  helper.sample(0);
+  windows[0].children[1].children[0].laidOut = undefined;
+  helper.sample(0.5);
+  // With text, the toolbar's Bold button matches by its name, as getByText finds it, so it is masked whole.
+  await d.mask(d.page.getByRole('toolbar'), { effect: 'cover', text: 'bold' });
+  helper.sample(0.6);
+  ran.abort();
+  expect(helper.posted.filter(p => p.watch).at(-1).watch).toEqual({ id: 1, refs: [expect.any(Number)], passages: [] });
+  const watched = helper.watched();
+  expect(watched).toEqual([
+    { id: 0, boxes: [[0, [[172, 100, 96, 20]]], [0.5, [[172, 100, 96, 20]], [[28, 140, 160, 20]]]] },
+    { id: 1, boxes: [[0.6, [100, 10, 80, 24]]] },
+  ]);
+  const timeline = desktopTimelineOf({ apps: [{ path: 'com.apple.TextEdit', args: [] }], viewport: desktopViewport, scale: 2 },
+    { duration: 3, windows: sidecarWindows, watched }, notes);
+  expect(timeline.elements[0]).toEqual({ id: 0, tab: 0, name: 'd.page.getByText(/(stormy|occasional) \\w+/)', boxes: watched[0].boxes });
+  const edit = createEdit(scenarioSchema.parse({ name: 'story', app: { path: 'com.apple.TextEdit' } }), timeline, []);
+  const track = maskTrack(edit.masks, timeline.elements, timeMap([], 3)), start = notes.masks[0].t;
+  // Halfway through its sweep, each match is half swept; the cover hides the whole button. The cover,
+  // made before the first wait, starts at 0, so it may come first: compare by effect.
+  expect(Object.fromEntries(track.at(start + 0.7).map(m => [m.effect, m.rects]))).toEqual({
+    highlight: [{ x: 170, y: 98, width: 50, height: 24 }, { x: 26, y: 138, width: 82, height: 24 }],
+    cover: [{ x: 96, y: 6, width: 88, height: 32 }],
+  });
+  expect(maskWarnings(edit.masks, timeline.elements)).toEqual([]);
 });
 
 test('a press over another app\'s window fails the Take, naming that app, and presses nothing', async () => {
