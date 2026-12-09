@@ -2749,7 +2749,9 @@ test('a key or combination names the macOS key code to post, the modifiers to ho
  * which row holds an element and which rows it shows (`rows`). A text area lays its `value` out in lines of 20 points, 8 points
  * to each UTF-16 code unit, from its top-left corner, as far as its `laidOut` character (all by default), or with
  * `laidOut: 'view'` only the lines that meet its container's view; `visible` is the range of it that shows (all by
- * default, those lines with `laidOut: 'view'`), and `fontSize` may be a function of a character.
+ * default, those lines with `laidOut: 'view'`), and `fontSize` may be a function of a character. An element with
+ * `placedInView` reports a frame of no size outside the window until it meets its container's view, as the buttons in
+ * System Settings' sidebar rows below the fold do, while the rows report theirs.
  */
 function fakeHelper(windows, { covered = () => null, focused = { role: 'AXTextArea' }, titleBar = () => null, clicked = () => {}, sound = true, lag = 0 } = {}) {
   const refs = [], posted = [];
@@ -2770,7 +2772,8 @@ function fakeHelper(windows, { covered = () => null, focused = { role: 'AXTextAr
   const meets = (child, c) => { const f = frameOf(child), v = frameOf(c); return f.y + f.height > v.y && f.y < v.y + v.height; };
   const exposed = e => ancestors(e).every((a, i, all) => a.content?.exposes !== 'view' || meets(all[i + 1] ?? e, a));
   const placed = e => { const up = parents.get(e); return up?.content?.exposes !== 'indexed' || meets(e, up); };
-  const frameNow = e => placed(e) ? frameOf(e) : { ...frameOf(e), width: 0, height: 0 };
+  const frameNow = e => e.placedInView && !meets(e, ancestors(e).findLast(a => a.content)) ? { x: -901, y: 893, width: 0, height: 0 }
+    : placed(e) ? frameOf(e) : { ...frameOf(e), width: 0, height: 0 };
   // The rows a container with indexed children shows, and the one holding `element`.
   const rowsOf = (c, element) => {
     if (c.content.exposes !== 'indexed') return {};
@@ -2816,6 +2819,7 @@ function fakeHelper(windows, { covered = () => null, focused = { role: 'AXTextAr
       }
       if (kind === 'read') { const e = refs[body.ref]; return { value: e.value ?? null, text: e.text ?? '', frame: frameNow(e) }; }
       if (kind === 'container') return container(refs[body.ref]);
+      if (kind === 'ancestors') return ancestors(refs[body.ref]).slice(1).reverse().map(a => ({ ref: ref(a), role: a.role, frame: frameNow(a) }));
       if (kind === 'containers' && body.within !== undefined) return descendants(refs[body.within]).filter(e => e.content).map(c => container(c));
       if (kind === 'containers') return ancestors(refs[body.ref]).filter(a => a.content).map(c => container(c, refs[body.ref]));
       if (kind === 'hit') return body.points.map(point => covered(point) === true ? { ref: null, nothing: true } : covered(point) ? { ref: null, covered: covered(point) } : { ref: containerAt(point, body.axis) && ref(containerAt(point, body.axis)) });
@@ -3356,6 +3360,29 @@ test('d.scroll in an App notes its scroll from when the call starts, before the 
   expect(t).toBeGreaterThanOrEqual(Math.floor(called * 1000) / 1000);
   // The pointer glided from the Desktop's corner onto the container after the call started, within its scroll.
   expect(t).toBeLessThanOrEqual(notes.pointer[0][0]);
+});
+
+// System Settings' sidebar: 80 rows of 30 points in a scroll area 700 high, each holding a button that reports a frame
+// of no size outside the window until its row meets the view.
+const settingsSidebar = () => {
+  const panes = Array.from({ length: 80 }, (_, i) => i === 40 ? 'printerAndScanner' : `pane${i}`);
+  return [{ role: 'AXWindow', subrole: 'AXStandardWindow', title: 'System Settings', focused: true, frame: { x: 0, y: 0, width: 1200, height: 760 }, children: [
+    { role: 'AXScrollArea', frame: { x: 0, y: 52, width: 200, height: 700 }, content: { width: 200, height: 2500 }, children: [
+      { role: 'AXOutline', description: 'Sidebar', frame: { x: 0, y: 52, width: 200, height: 2500 }, children: panes.map((pane, i) => (
+        { role: 'AXRow', subrole: 'AXOutlineRow', frame: { x: 0, y: 52 + i * 30, width: 200, height: 28 }, children: [
+          { role: 'AXButton', identifier: `com.apple.settings.${pane}`, placedInView: true, frame: { x: 10, y: 56 + i * 30, width: 180, height: 20 } }] })) }] }] }];
+};
+
+test('d.scroll in an App scrolls straight to an element that has no frame yet by the innermost element holding it that has one', async () => {
+  const helper = fakeHelper(settingsSidebar()), notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] }, d = appDirector(helper, notes), turns = turnsOf(helper);
+  const printers = d.page.getByTestId('com.apple.settings.printerAndScanner');
+  // A click would still wait for it: it has no size until it shows.
+  expect(await printers.isVisible()).toBe(false);
+  // Its row lies at 1252, 1130 points below where the view starts a tenth down; once there, the button 4 points into the row is close enough.
+  expect(await d.scroll(printers)).toEqual({ x: 10, y: 126, width: 180, height: 20 });
+  expect(turns).toEqual([1130]);
+  expect(notes.searches).toEqual([]);
+  expect(await printers.isVisible()).toBe(true);
 });
 
 test('d.scroll in an App scrolls toward a row its list numbers, as its index shows, without searching', async () => {

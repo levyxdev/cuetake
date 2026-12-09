@@ -95,7 +95,10 @@ function passagesIn(element, text, exact) {
     range: { location: at[match.index], length: at[match.index + match.length - 1] + 1 - at[match.index] },
   }));
 }
-const isPassage = found => found.ref === null;
+/** Whether what a locator found is a passage of text inside a text element, which has no ref of its own. */
+export const isPassage = found => found.ref === null;
+/** The ref of the element a locator found, or of the text element around a passage it found. */
+export const elementRef = found => isPassage(found) ? found.element.ref : found.ref;
 
 /** An element's accessible name: its title, else description, else label, else a static text's value. */
 const nameOf = e => e.title || e.description || e.label || (e.role === 'AXStaticText' && typeof e.value === 'string' ? e.value : '');
@@ -117,7 +120,7 @@ function innermost(found, text, exact) {
     hits.push(...(match ? [{ ...element, match }] : passages));
     for (let up = element.parent; parents.has(up) && !outer.has(up); up = parents.get(up)) outer.add(up);
   }
-  return hits.filter(e => !outer.has(isPassage(e) ? e.element.ref : e.ref));
+  return hits.filter(e => !outer.has(elementRef(e)));
 }
 
 /** The text around a match, about 20 characters either side, in whole words unless a word runs on. */

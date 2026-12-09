@@ -80,22 +80,30 @@ enum AX {
     return (value(bar, kAXValueAttribute) as? NSNumber)?.doubleValue ?? 0
   }
 
-  /** The containers that hold `element`, those of its ancestors that scroll either way, innermost first, up to its window. */
-  static func containers(of element: AXUIElement) -> [AXUIElement] {
+  /** Whether an element is a container: it has a scroll bar either way. */
+  static func scrolls(_ element: AXUIElement) -> Bool {
+    scrollBar(element, vertical: true) != nil || scrollBar(element, vertical: false) != nil
+  }
+
+  /** The elements that hold `element`, innermost first, up to its window, which is left out. */
+  static func ancestors(of element: AXUIElement) -> [AXUIElement] {
     var found: [AXUIElement] = [], node = element
     for _ in 0..<64 {
       guard let parent = self.element(node, kAXParentAttribute), !["AXWindow", "AXApplication"].contains(role(parent) ?? "") else { break }
-      if scrollBar(parent, vertical: true) != nil || scrollBar(parent, vertical: false) != nil { found.append(parent) }
+      found.append(parent)
       node = parent
     }
     return found
   }
 
+  /** The containers that hold `element`, those of its ancestors that scroll either way, innermost first, up to its window. */
+  static func containers(of element: AXUIElement) -> [AXUIElement] { ancestors(of: element).filter(scrolls) }
+
   /** The containers inside `root`, such as a window, those of its descendants that scroll either way, depth first. */
   static func containers(inside root: AXUIElement) -> [AXUIElement] {
     var found: [AXUIElement] = []
     walk(root) { element, _, _, _ in
-      if scrollBar(element, vertical: true) != nil || scrollBar(element, vertical: false) != nil { found.append(element) }
+      if scrolls(element) { found.append(element) }
     }
     return found
   }

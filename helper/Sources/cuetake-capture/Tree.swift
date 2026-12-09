@@ -34,10 +34,9 @@ import ApplicationServices
       out["label"] = AX.value(labelling, kAXValueAttribute) as? String ?? AX.value(labelling, kAXTitleAttribute) as? String ?? ""
     }
     // A container, as the Director's containers request counts one, has a scroll bar either way: its value, or null the other way.
-    let vertical = AX.scrollBar(element, vertical: true), horizontal = AX.scrollBar(element, vertical: false)
-    if vertical != nil || horizontal != nil {
-      out["vertical"] = vertical.map { $0 as Any } ?? NSNull()
-      out["horizontal"] = horizontal.map { $0 as Any } ?? NSNull()
+    if AX.scrolls(element) {
+      out["vertical"] = AX.scrollBar(element, vertical: true).map { $0 as Any } ?? NSNull()
+      out["horizontal"] = AX.scrollBar(element, vertical: false).map { $0 as Any } ?? NSNull()
     }
     if let value = AX.value(element, kAXValueAttribute) as? String { out["value"] = String(value.prefix(80)) }
     else if let value = AX.value(element, kAXValueAttribute) as? NSNumber { out["value"] = value }

@@ -68,6 +68,9 @@ import CoreGraphics
       return (text["ranges"] as? [[String: Any]] ?? []).map { bounds(element, location: $0["location"] as? Int ?? 0, length: $0["length"] as? Int ?? 0) }
     }
     if let one = message["container"] as? [String: Any] { return container(try element(one["ref"])) }
+    if let held = message["ancestors"] as? [String: Any] {
+      return AX.ancestors(of: try element(held["ref"])).map { ["ref": ref($0), "role": AX.role($0) ?? "", "frame": frame($0)] as [String: Any] }
+    }
     if let held = message["containers"] as? [String: Any] {
       if held["within"] != nil { return AX.containers(inside: try element(held["within"])).map { container($0) } }
       return containers(try element(held["ref"]))

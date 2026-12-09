@@ -1,5 +1,5 @@
 import { ALIGNS, APPS, CORRECTION_PX, clockOf, followMask, maskOptions, options } from './director.js';
-import { appLocators, containersOf, isAppLocator, isAppWindow, resolveAll, resolveNow, resolveOne, resolveWindow, windowOf } from './app-locators.js';
+import { appLocators, containersOf, elementRef, isAppLocator, isPassage, isAppWindow, resolveAll, resolveNow, resolveOne, resolveWindow, windowOf } from './app-locators.js';
 import { SEARCH_STEP, atEnd, passagePlace, placeOf, restSpots, rowsAway, scrollSteps, scrollsAlong, shownIn } from './app-scroll.js';
 import { titleBarSpot } from './desktop.js';
 import { ease, landing, pauseMs, random, reach, scrollMs, typingDelays } from './motion.js';
@@ -22,6 +22,8 @@ const where = ({ x, y, width, height }) => `${Math.round(x)}, ${Math.round(y)}, 
 // often until two reads in a row agree on something new, or for at most this long, when a turn that changed nothing fails.
 const SETTLE_READ_MS = 50, SETTLE_MS = 1000;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// Whether an element or passage shows: it has a frame with a size.
+const shows = found => found?.frame?.width > 0 && found.frame.height > 0;
 // How a value a Scenario passed reads in a message: a locator as written, a string quoted.
 const written = value => typeof value === 'string' ? `'${value}'` : String(value);
 // Process taps, which record an App's Sound, came with macOS 14.2 (ADR 0015).
@@ -55,6 +57,7 @@ const NO_SOUND = 'has nothing to hear: this Mac records no Sound of Apps, since 
  *                                            row that holds the element, and of the first and last rows it shows
  *   { containers: { within } }               the containers inside an element, such as a window, depth first, the same way
  *   { container: { ref } }                   one container, the same way, without `rows`: a search reads it alone as it settles
+ *   { ancestors: { ref } }                   the elements that hold the element, innermost first, up to its window: { ref, role, frame }
  *   { hit: { points, axis } }                for each point, the innermost container that scrolls along `axis` ('x' or
  *                                            'y') a wheel there reaches: { ref }, null where none does, with `covered` or
  *                                            `nothing` as `down` answers them
@@ -107,7 +110,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
   async function boxOf(target, action) {
     if (isAppLocator(target)) {
       // A passage's text is its own characters' in the text element around it.
-      const found = await resolveOne(target), of = found.ref === null ? { ref: found.element.ref, location: found.range.location } : { ref: found.ref };
+      const found = await resolveOne(target), of = { ref: elementRef(found), ...(isPassage(found) && { location: found.range.location }) };
       const { size } = await helper.request({ fontSize: of }) ?? {};
       return { box: found.frame, text: size > 0 ? { fontSize: size } : {} };
     }
@@ -247,7 +250,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     const t = effect !== 'spotlight' && !clock.state.waited ? 0 : now(), id = elements.length;
     const watch = async () => {
       const found = await resolveAll(locator);
-      if (found.some(element => element.ref === null)) throw new Error(`d.mask(${locator}) matches a passage inside a text element, which a Mask cannot follow yet (https://github.com/levyxdev/cuetake/issues/94); mask the element around it, such as d.page.getByRole('textbox')`);
+      if (found.some(isPassage)) throw new Error(`d.mask(${locator}) matches a passage inside a text element, which a Mask cannot follow yet (https://github.com/levyxdev/cuetake/issues/94); mask the element around it, such as d.page.getByRole('textbox')`);
       return helper.request({ watch: { id, refs: found.map(element => element.ref) } });
     };
     await watch();
@@ -325,6 +328,23 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     }
   }
   /**
+   * Where `found`, an element or passage resolved now, lies, as `bring` reads it: its `box` and the
+   * `containers` that hold it, a passage's those of the text element around it. An element the App exposes
+   * without placing it, as System Settings exposes the buttons in its sidebar's rows below the fold with
+   * a frame of no size outside the window while the rows have theirs, lies where the innermost element
+   * holding it inside its innermost container that has a frame lies. `box` is null where nothing shows,
+   * as for a passage the App no longer lays out.
+   */
+  async function reading(found) {
+    const ref = found && elementRef(found), containers = ref == null ? [] : await helper.request({ containers: { ref } });
+    if (!found || shows(found) || isPassage(found)) return { box: found?.frame ?? null, containers };
+    for (const up of await helper.request({ ancestors: { ref } })) {
+      if (up.ref === containers.at(-1)?.ref) break;
+      if (shows(up)) return { box: up.frame, containers };
+    }
+    return { box: null, containers };
+  }
+  /**
    * How far the container of a passage the App has not laid out must scroll vertically to put it where
    * `block` says, from its place in its element's whole text against the part that shows (passagePlace):
    * { container, dy }, or null where the App shows no part of the text to measure against.
@@ -345,7 +365,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
   async function containerOf(within, all, { fail }) {
     let found;
     try { found = await resolveOne(within); } catch (error) { throw fail(`cannot search within ${within}: ${error.message}`); }
-    const ref = found.ref ?? found.element.ref;
+    const ref = elementRef(found);
     const container = all.find(c => c.ref === ref) ?? (await helper.request({ containers: { ref } })).at(-1);
     if (!container) throw fail(`cannot search within ${within}: no container holds it`);
     if (!scrollsAlong(container, 'y')) throw fail(`cannot search within ${within}: the ${container.role} at ${where(container.frame)} that holds it does not scroll vertically`);
@@ -353,7 +373,8 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
   }
   /**
    * Brings an element the App has not exposed to Accessibility yet, or not placed, into view, as a person
-   * would find it, for `bring` to scroll straight to: toward its row where its list numbers its rows,
+   * would find it, for `bring` to scroll straight to; one that lies where an element holding it lies
+   * (reading) needs nothing. It turns toward its row where its list numbers its rows,
    * toward a passage of text as far as its place in the text shows (passageAway), else by searching the
    * container `within` names, or its window's only container that scrolls vertically, SEARCH_STEP of its
    * view at a time, down to its end, then up to its start. Each turn is one of `turn`'s, pausing after it
@@ -361,9 +382,10 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
    */
   async function seek(locator, { block, within }, call) {
     const { fail } = call;
-    const shows = found => found?.frame?.width > 0 && found.frame.height > 0;
-    let element = await resolveNow(locator);
-    if (shows(element)) return false;
+    let element;
+    // Whether the element, resolved again, now lies where `bring` can scroll straight to it (reading).
+    const placed = async () => (await reading(element = await resolveNow(locator))).box !== null;
+    if (await placed()) return false;
     // Turns `container` by `dy` points, up or down, with the wheel over what of it shows inside the containers
     // around it, reading it alone until it settles, then pauses to look: the container as it reads then.
     const turnBy = async (container, dy) => {
@@ -379,8 +401,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     while (listed && rowsAway(listed.rows, listed.frame)) {
       const list = listed;
       await turnBy(list, rowsAway(list.rows, list.frame));
-      element = await resolveNow(locator);
-      if (shows(element)) return false;
+      if (await placed()) return false;
       const next = element?.ref != null && await listOf(element, list);
       listed = next?.vertical !== list.vertical ? next : null;
     }
@@ -389,8 +410,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
       const away = await passageAway(element, block);
       if (!away) break;
       await turnBy(away.container, away.dy);
-      element = await resolveNow(locator);
-      if (shows(element)) return false;
+      if (await placed()) return false;
     }
     const window = await windowOf(within ?? locator), all = window ? await helper.request({ containers: { within: window.ref } }) : [];
     const it = 'found nothing to scroll to';
@@ -409,7 +429,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     for (const way of [1, -1]) {
       while (!atEnd(container.vertical, way)) {
         const next = await turnBy(container, way * Math.round(SEARCH_STEP * container.frame.height));
-        if (shows(await resolveNow(locator))) return true;
+        if (await placed()) return true;
         if (next.vertical === container.vertical) break;
         container = next;
         farthest = Math.max(farthest, container.vertical);
@@ -435,12 +455,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
       // A scroll may move the pointer onto a container, so it needs the Cursor shown, whether or not it does.
       clock.assertCursorShown();
       const call = { fail, duration, turned: false }, searched = await seek(locator, { block, within }, call);
-      // A passage scrolls in the containers of the text element around it. One the App no longer lays out has no box.
-      const look = async () => {
-        const found = await resolveNow(locator), ref = found?.ref ?? found?.element?.ref;
-        return { box: found?.frame ?? null, containers: ref == null ? [] : await helper.request({ containers: { ref } }) };
-      };
-      await bring(look, { block, inline }, call);
+      await bring(async () => reading(await resolveNow(locator)), { block, inline }, call);
       if (call.turned) {
         // The camera goes wide before the App scrolls and stays wide until it stops (camera.js).
         const end = now();
