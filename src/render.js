@@ -30,6 +30,7 @@ const pageFiles = {
   '/desktop.js': { path: fileURLToPath(new URL('./desktop.js', import.meta.url)), type: 'text/javascript' },
   '/sound.js': { path: fileURLToPath(new URL('./sound.js', import.meta.url)), type: 'text/javascript' },
   '/click-sound.js': { path: fileURLToPath(new URL('./click-sound.js', import.meta.url)), type: 'text/javascript' },
+  '/end-card.js': { path: fileURLToPath(new URL('./end-card.js', import.meta.url)), type: 'text/javascript' },
   '/encoders.js': { path: fileURLToPath(new URL('./encoders.js', import.meta.url)), type: 'text/javascript' },
   '/mediabunny.js': { path: mediabunnyBundle, type: 'text/javascript' },
 };
@@ -87,8 +88,8 @@ async function withRenderPage({ files = {}, writable = {}, what }, task) {
     page.on('pageerror', error => errors.push(error.message));
     page.on('crash', () => { crashed = true; });
     await page.route('**/*', serve());
-    await page.exposeFunction('cuetakeTitle', async (item, size) => {
-      const png = await rasterizeTitle(browser, serve, item, size);
+    await page.exposeFunction('cuetakeStylesheet', async (item, size, what) => {
+      const png = await rasterizeSheet(browser, serve, item, size, what);
       if (blocked.length) throw offline(null, blocked);
       return png.toString('base64');
     });
@@ -104,30 +105,40 @@ async function withRenderPage({ files = {}, writable = {}, what }, task) {
 }
 
 const FONT = /\.(woff2?|ttf|otf)$/i;
-// Keys of a Title item CueTake reads itself; every other key is a custom property for its stylesheet.
-// The render page's OWN_KEYS (render-page.js) lists the same for every item; neither module can import the other.
-const TITLE_KEYS = new Set(['css', 'html', 'files', 'ref', 'kind', 'url']);
+// Each stylesheet's keys CueTake reads itself, and what it lays out: the Title's words in `.title`; the End
+// card's logo in `img.logo` over its words in `.words`, inside `.end-card`. Every other key is a custom property
+// for its stylesheet. The render page's OWN_KEYS (render-page.js) lists the keys every item shares; neither
+// module can import the other.
+const ITEM_KEYS = ['css', 'html', 'files', 'ref', 'kind', 'url'];
+const SHEETS = {
+  title: { keys: new Set(ITEM_KEYS), markup: item => `<div class="title">${item.html}</div>` },
+  endCard: {
+    keys: new Set([...ITEM_KEYS, 'logo', 'seconds', 'transition', 'background']),
+    markup: item => `<div class="end-card">${item.logo ? `<img class="logo" src="${item.logo}">` : ''}${item.html !== undefined ? `<div class="words">${item.html}</div>` : ''}</div>`,
+  },
+};
 
 /**
- * The Title (a `{ css, html, files, ... }` item as forRender serves it) as a transparent PNG of the band
- * above the window, `size` { width, height, scale }: the band in 1080p pixels and output pixels per one.
- * A page of its own in the render page's browser lays the words out in `.title` inside the band's body,
- * styled by the stylesheet, with each font in `files` a font family named by its key, each other file a
- * custom property holding its url(), and each parameter a custom property, all served like the render page.
+ * The Title or End card (`what`; a `{ css, html, logo?, files, ... }` item as forRender serves it) as a
+ * transparent PNG of `size` { width, height, scale }: its box in 1080p pixels, the band above the window or
+ * the whole Final, and output pixels per one. A page of its own in the render page's browser lays it out
+ * (SHEETS) in the box's body, styled by the stylesheet, with each font in `files` a font family named by its
+ * key, each other file a custom property holding its url(), and each parameter a custom property, all served
+ * like the render page.
  */
-async function rasterizeTitle(browser, serve, item, { width, height, scale }) {
+async function rasterizeSheet(browser, serve, item, { width, height, scale }, what) {
   const page = await browser.newPage({ viewport: { width: Math.max(1, Math.round(width)), height: Math.max(1, Math.round(height)) }, deviceScaleFactor: scale });
   try {
     const files = Object.entries(item.files ?? {});
     const fonts = files.filter(([, url]) => FONT.test(url)).map(([name, url]) => `@font-face { font-family: ${JSON.stringify(name)}; src: url(${url}); }`);
     const properties = [
       ...files.filter(([, url]) => !FONT.test(url)).map(([name, url]) => `--${name}: url(${url});`),
-      ...Object.entries(item).filter(([key]) => !TITLE_KEYS.has(key)).map(([key, value]) => `--${key}: ${value};`),
+      ...Object.entries(item).filter(([key]) => !SHEETS[what].keys.has(key)).map(([key, value]) => `--${key}: ${value};`),
     ];
-    const body = `<!doctype html><meta charset="utf-8"><style>${fonts.join('\n')}\n:root { ${properties.join(' ')} }</style><link rel="stylesheet" href="${item.url}"><body><div class="title">${item.html}</div></body>`;
-    await page.route('**/*', serve({ '/title.html': { body, type: 'text/html' } }));
-    await page.goto(`${ORIGIN}/title.html`);
-    await page.evaluate(() => document.fonts.ready);
+    const body = `<!doctype html><meta charset="utf-8"><style>${fonts.join('\n')}\n:root { ${properties.join(' ')} }</style><link rel="stylesheet" href="${item.url}"><body>${SHEETS[what].markup(item)}</body>`;
+    await page.route('**/*', serve({ '/sheet.html': { body, type: 'text/html' } }));
+    await page.goto(`${ORIGIN}/sheet.html`);
+    await page.evaluate(() => Promise.all([document.fonts.ready, ...[...document.images].map(image => image.decode().catch(() => { throw new Error(`${image.src.split('/').pop()} is not an image the browser can open; use an SVG, PNG, JPEG or WebP file`); }))]));
     return await page.screenshot({ omitBackground: true, type: 'png' });
   } finally { await page.context().close(); }
 }

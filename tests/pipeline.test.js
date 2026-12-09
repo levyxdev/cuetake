@@ -2,7 +2,7 @@ import { test, expect } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import pkg from '../package.json' with { type: 'json' };
-import { scenarioSchema, summarizeFrames, captureWarnings, timelineWarnings, captureScale, narrationSchema, timelineOf, desktopTimelineOf, appReport, recordScenario, atScenario, scenarioOverLook, scenarioLook, saveLookFromTake, applyLookToTake } from '../src/pipeline.js';
+import { scenarioSchema, summarizeFrames, captureWarnings, timelineWarnings, captureScale, narrationSchema, timelineOf, desktopTimelineOf, appReport, recordScenario, atScenario, scenarioOverLook, scenarioLook, saveLookFromTake, applyLookToTake, placeLines } from '../src/pipeline.js';
 import { placeRecords } from '../src/probe.js';
 import { captureSeconds } from '../src/tab-capture.js';
 import { drawsWithGpu } from '../src/environment.js';
@@ -27,6 +27,7 @@ import { maskTrack, maskProblems, maskWarnings, mergedPast } from '../src/masks.
 import { soundProblems, heardInFinal, audioPowers, soundWarnings } from '../src/sound.js';
 import { clickPlays, clickSamples, clickSoundProblems, CLICK_LENGTH, RELEASE, UNDER_LINE } from '../src/click-sound.js';
 import { deadTime } from '../src/dead-time.js';
+import { finalTiming, finalCues, endCardAt, endCardProblems, END_CARD_BEAT } from '../src/end-card.js';
 import { finalCamera } from '../src/final-camera.js';
 import { windowsAt, drawnWindows, desktopWarnings, titleBarSpot, desktopFor } from '../src/desktop.js';
 import { createAppDirector } from '../src/app-director.js';
@@ -912,6 +913,85 @@ test('Lines move to Final time, and one spoken while the Final fast-forwards is 
   expect(linesInFinal([{ id: 'inside', start: 4, duration: 0.1 }], map).problems).toHaveLength(1);
 });
 
+const card = { css: 'end-card', html: 'Try it free at <b>example.com</b>' };
+
+test('without an End card the Final ends with the Take, and a Line running past it is named', () => {
+  const timing = finalTiming({ map: timeMap([], 10), fps: 30, endCard: false, lines: [{ id: 'a', start: 9.5, duration: 1 }] });
+  expect(timing).toMatchObject({ take: { frames: 300, end: 10 }, card: null, frames: 300, seconds: 10 });
+  expect(timing.problems).toEqual(["Line 'a' runs 0.50 s past the end of the Final"]);
+  // Words without a stylesheet, or a stylesheet without words or a logo, show none.
+  expect(finalTiming({ map: timeMap([], 10), fps: 30, endCard: { html: 'Words' } }).card).toBeNull();
+  expect(finalTiming({ map: timeMap([], 10), fps: 30, endCard: { css: 'end-card' } }).card).toBeNull();
+});
+
+test('an End card follows the Take for its own seconds, fading in over the Background by default', () => {
+  const map = timeMap([{ start: 2, end: 6, rate: 4 }], 10), takeFrames = Math.round(map.duration * 30);
+  const timing = finalTiming({ map, fps: 30, endCard: card });
+  expect(timing.problems).toEqual([]);
+  expect(timing.take).toEqual({ frames: takeFrames, end: takeFrames / 30 });
+  expect(timing.card).toEqual({ start: takeFrames / 30, end: (takeFrames + 90) / 30, frames: 90, in: { kind: 'fade', seconds: 0.6 }, background: true });
+  expect(timing.frames).toBe(takeFrames + 90);
+  expect(finalTiming({ map, fps: 30, endCard: { ...card, logo: 'logo.svg', html: undefined, seconds: 2, transition: 'cut', background: false } }).card)
+    .toMatchObject({ frames: 60, in: { kind: 'cut', seconds: 0 }, background: false });
+  // A logo alone shows one; a transition longer than the End card takes all of it.
+  expect(finalTiming({ map, fps: 30, endCard: { css: 'end-card', logo: 'logo.svg', seconds: 1, transition: { shrink: 2 } } }).card.in).toEqual({ kind: 'shrink', seconds: 1 });
+});
+
+test('an End card with Lines of its own holds until the last ends, plus a beat, and the Take\'s Lines must end with the Take', () => {
+  const map = timeMap([], 10);
+  const lines = [{ id: 'intro', start: 1, duration: 2 }, { id: 'outro', endCard: 0.5, duration: 2 }, { id: 'thanks', endCard: 3, duration: 1.2 }];
+  const timing = finalTiming({ map, fps: 30, endCard: { ...card, seconds: 1 }, lines });
+  expect(timing.problems).toEqual([]);
+  expect(timing.lines).toEqual([{ id: 'intro', start: 1, duration: 2 }, { id: 'outro', endCard: 0.5, start: 10.5, duration: 2 }, { id: 'thanks', endCard: 3, start: 13, duration: 1.2 }]);
+  expect(timing.card.end).toBeCloseTo(14.2 + END_CARD_BEAT, 9);
+  expect(timing.frames).toBe(300 + Math.ceil((4.2 + END_CARD_BEAT) * 30 - 1e-6));
+  expect(finalTiming({ map, fps: 30, endCard: card, lines: [{ id: 'long', start: 9, duration: 1.5 }, { id: 'outro', endCard: 0, duration: 1 }] }).problems)
+    .toEqual(["Line 'long' runs 0.50 s past the end of the Take"]);
+  expect(finalTiming({ map, fps: 30, endCard: card, lines: [{ id: 'a', endCard: 0, duration: 2 }, { id: 'b', endCard: 1, duration: 1 }] }).problems).toEqual(["Line 'a' overlaps 'b' by 1.00 s"]);
+});
+
+test('a short last cue of the Take stays at least its minimum only up to the end of the Take, never over the End card, and the End card\'s run on over it', () => {
+  const lines = [{ id: 'last', start: 9.6, duration: 0.3, text: 'Done.' }, { id: 'outro', endCard: 0.2, duration: 0.3, text: 'Try it.' }];
+  const timing = finalTiming({ map: timeMap([], 10), fps: 30, endCard: card, lines });
+  const cues = finalCues(withRows(timing.lines, 'en'), {}, timing);
+  expect(cues.map(({ id, start, end }) => ({ id, start, end }))).toEqual([
+    { id: 'last', start: 9.6, end: 10 },
+    { id: 'outro', start: expect.closeTo(10.2, 9), end: expect.closeTo(11.2, 9) },
+  ]);
+});
+
+test('an End card Line without an End card, or with a start in the Take too, and an End card CueTake cannot read are named', () => {
+  const map = timeMap([], 10);
+  expect(finalTiming({ map, fps: 30, endCard: false, lines: [{ id: 'outro', endCard: 0.5, duration: 1 }] }).problems)
+    .toEqual(["Line 'outro' is placed on the End card, but the Edit shows none: give endCard a stylesheet and words, or place the Line in the Take"]);
+  expect(finalTiming({ map, fps: 30, endCard: card, lines: [{ id: 'both', start: 2, endCard: 0.5, duration: 1 }, { id: 'early', endCard: -1, duration: 1 }] }).problems).toEqual([
+    "Line 'both' has a start in the Take and one on the End card; keep one",
+    "Line 'early' has endCard -1; use the seconds after the End card appears that it starts, 0 or more",
+  ]);
+  expect(endCardProblems({ ...card, seconds: 0, transition: 'wipe', background: '#000000' })).toEqual([
+    'endCard.seconds is 0; use the seconds of the Final it holds, more than 0',
+    'endCard.transition is "wipe"; use "cut", { "fade": 0.6 } or { "shrink": 0.8 }, in seconds of the Final',
+    'endCard.background is "#000000"; use true to keep the Final\'s Background behind the End card or false to cover it, and give the End card its own color in its stylesheet',
+  ]);
+  expect(endCardProblems({ seconds: 0 })).toEqual([]);
+  const timing = finalTiming({ map, fps: 30, endCard: { ...card, transition: { fade: -1 } } });
+  expect(timing.card).toBeNull();
+  expect(timing.problems).toHaveLength(1);
+});
+
+test('an End card comes in over its transition: a fade crossfades over the Background, a shrink takes the window away, a cut shows it at once', () => {
+  const at = (endCard, t) => endCardAt(finalTiming({ map: timeMap([], 10), fps: 30, endCard }).card, t);
+  const near = ({ opacity, behind, scale }) => ({ opacity: expect.closeTo(opacity, 9), behind: expect.closeTo(behind, 9), scale: expect.closeTo(scale, 9) });
+  expect(at(card, 9.9)).toBeNull();
+  expect(at(card, 10)).toEqual({ opacity: 0, behind: 1, scale: 1 });
+  expect(at(card, 10.3)).toEqual(near({ opacity: 0.5, behind: 0.5, scale: 1 }));
+  expect(at(card, 11)).toEqual({ opacity: 1, behind: 0, scale: 1 });
+  // Over its own color the End card covers the Take, which stays under it.
+  expect(at({ ...card, background: false }, 10.3)).toEqual(near({ opacity: 0.5, behind: 1, scale: 1 }));
+  expect(at({ ...card, transition: { shrink: 1 } }, 10.5)).toEqual(near({ opacity: 0.5, behind: 0.5, scale: 0.8 }));
+  expect(at({ ...card, transition: 'cut' }, 10)).toEqual({ opacity: 1, behind: 0, scale: 1 });
+});
+
 test('a fast-forward badge shows only while the Final fast-forwards, fading in and out with its span', () => {
   const map = timeMap([{ start: 2, end: 18, rate: 4 }], 20), [span] = map.spans;
   expect(badgeAt(map, 1.9)).toBeNull();
@@ -1566,6 +1646,14 @@ test('a Scenario\'s Title reaches the Edit kept apart from the Look\'s Title sty
   expect(editOf(page, { title: { css: 'brand.css', html: 'Other words' } }).title).toEqual({ css: 'brand.css' });
 });
 
+test('a Look\'s End card styling reaches a new Take without its words or logo, which the Edit holds, and the default styling shows none', () => {
+  const page = { name: 'demo', url: 'https://example.com', capture: { fps: 30 } };
+  const editOf = (config, look) => createEdit(scenarioSchema.parse(scenarioOverLook(config, look)), { events: [] }, []);
+  expect(editOf(page, null).endCard).toBe(false);
+  expect(editOf(page, { endCard: { css: 'end-card', seconds: 4, html: 'Other words', logo: 'other.svg' } }).endCard).toEqual({ css: 'end-card', seconds: 4 });
+  expect(editOf(page, { endCard: { html: 'Other words' } }).endCard).toBe(false);
+});
+
 test('a Look names the viewport a page is captured at, or an App\'s Desktop, unless the Scenario names its own', () => {
   const page = { name: 'demo', url: 'https://example.com' }, portrait = { viewport: { width: 1280, height: 960 }, output: { width: 2160, height: 3840 } };
   const config = scenarioSchema.parse(scenarioOverLook(page, portrait));
@@ -1655,6 +1743,24 @@ test('the Title\'s stylesheet and the files it names are copied into the Take an
     expect(served(builtin.url)).toBe(join(BUILTIN_DIR, 'title.css'));
     // Words with nothing to draw them are no item.
     expect(forRender(withDefaults({ title: { html: 'Words' } }), to).edit.title).toEqual({ html: 'Words' });
+  } finally { await fs.rm(from, { recursive: true, force: true }); await fs.rm(to, { recursive: true, force: true }); }
+});
+
+test('the End card\'s stylesheet, files and logo are copied into the Take and served to Render, the built-in with its parameters', async () => {
+  const from = await tmp('cuetake-from-'), to = await tmp('cuetake-to-');
+  try {
+    await fs.writeFile(join(from, 'card.css'), '.end-card { color: white; }');
+    await fs.writeFile(join(from, 'paper.png'), 'png');
+    await fs.writeFile(join(from, 'logo.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+    const copied = await bundle({ endCard: { css: 'card.css', files: { paper: 'paper.png' }, html: 'Words', logo: 'logo.svg' } }, from, join(to, 'styles'), 'styles/');
+    expect(copied.endCard).toEqual({ css: 'styles/card.css', files: { paper: 'styles/paper.png' }, html: 'Words', logo: 'styles/logo.svg' });
+    const files = {}, { edit } = forRender(withDefaults(copied), to, files), served = url => files[url.slice('/files/'.length)];
+    expect(edit.endCard).toMatchObject({ kind: 'css', html: 'Words' });
+    expect(served(edit.endCard.url)).toBe(join(to, 'styles', 'card.css'));
+    expect(served(edit.endCard.logo)).toBe(join(to, 'styles', 'logo.svg'));
+    const builtin = forRender(withDefaults({ endCard: { css: 'end-card', color: '#ffcc00', html: 'Words' } }), to, files).edit.endCard;
+    expect(builtin).toMatchObject({ kind: 'css', color: '#ffcc00', fontSize: BUILTINS['end-card'].params.fontSize });
+    expect(served(builtin.url)).toBe(join(BUILTIN_DIR, 'end-card.css'));
   } finally { await fs.rm(from, { recursive: true, force: true }); await fs.rm(to, { recursive: true, force: true }); }
 });
 
@@ -1762,6 +1868,32 @@ test('look save and look apply carry the Title\'s styling and leave its words wi
       await applyLookToTake('plain', other);
       expect(JSON.parse(await fs.readFile(join(other, 'edit.json'), 'utf8')).title).toEqual({ html: 'Ship <i>faster</i>' });
       expect(lookFromEdit(withDefaults({ title: { html: 'Words' } })).title).toBe(false);
+    });
+  } finally { for (const dir of [project, user, styled, other]) await fs.rm(dir, { recursive: true, force: true }); }
+});
+
+test('look save and look apply carry the End card\'s styling and leave its words and logo with each Take', async () => {
+  const project = await tmp('cuetake-project-'), user = await tmp('cuetake-user-'), styled = await tmp('cuetake-take-'), other = await tmp('cuetake-take-');
+  const writeTake = async (dir, endCard) => {
+    await fs.writeFile(join(dir, 'project.json'), JSON.stringify({ schemaVersion: 7, config: { name: 'demo', url: 'https://example.com' } }));
+    await fs.writeFile(join(dir, 'timeline.json'), JSON.stringify({ schemaVersion: 7, viewport: { width: 1280, height: 960 }, scale: 2, duration: 3, events: [] }));
+    await fs.writeFile(join(dir, 'edit.json'), JSON.stringify({ ...takeEdit(), endCard }));
+  };
+  try {
+    await withEnv({ CUETAKE_HOME: join(project, '.cuetake'), HOME: user }, async () => {
+      await fs.mkdir(join(other, 'styles'));
+      await fs.writeFile(join(other, 'styles', 'logo.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+      await writeTake(styled, { css: 'end-card', color: '#ffcc00', seconds: 4, transition: 'cut', html: 'Try it free at <b>example.com</b>', logo: 'styles/logo.svg' });
+      await writeTake(other, { html: 'Ship <i>faster</i>', logo: 'styles/logo.svg' });
+      await saveLookFromTake('closing', styled);
+      expect((await loadLook('closing')).look.endCard).toEqual({ css: 'end-card', color: '#ffcc00', seconds: 4, transition: 'cut' });
+      await applyLookToTake('closing', other);
+      expect(JSON.parse(await fs.readFile(join(other, 'edit.json'), 'utf8')).endCard).toEqual({ css: 'end-card', color: '#ffcc00', seconds: 4, transition: 'cut', html: 'Ship <i>faster</i>', logo: 'styles/logo.svg' });
+      // A Look without an End card hides it and keeps the words and logo for the next Look that shows one.
+      await saveLook('plain', { endCard: false });
+      await applyLookToTake('plain', other);
+      expect(JSON.parse(await fs.readFile(join(other, 'edit.json'), 'utf8')).endCard).toEqual({ html: 'Ship <i>faster</i>', logo: 'styles/logo.svg' });
+      expect(lookFromEdit(withDefaults({ endCard: { logo: 'logo.svg' } })).endCard).toBe(false);
     });
   } finally { for (const dir of [project, user, styled, other]) await fs.rm(dir, { recursive: true, force: true }); }
 });
@@ -2122,6 +2254,17 @@ test('a Narration file needs unique Line ids, text and audio, and its stated dur
   expect(narrationSchema.safeParse({ language: 'en', lines: [line, line] }).success).toBe(false);
   expect(narrationSchema.safeParse({ language: 'en', lines: [{ ...line, id: '../x' }] }).success).toBe(false);
   expect(narrationSchema.safeParse({ language: 'en', lines: [{ ...line, audio: '' }] }).success).toBe(false);
+});
+
+test('a Narration Line starts in the Take or on the End card, never both, and import places each where the file says', () => {
+  const line = { id: 'outro', text: 'Try it free.', audio: 'outro.wav' };
+  expect(narrationSchema.parse({ language: 'en', lines: [{ ...line, endCard: 0.5 }] }).lines[0]).toEqual({ ...line, endCard: 0.5 });
+  expect(narrationSchema.safeParse({ language: 'en', lines: [{ ...line, endCard: -1 }] }).success).toBe(false);
+  const both = narrationSchema.safeParse({ language: 'en', lines: [{ ...line, start: 2, endCard: 0.5 }] });
+  expect(both.error.issues.map(issue => issue.message)).toEqual(['A Line starts in the Take (start) or on the End card (endCard), not both']);
+  const edit = withDefaults({ narration: { lines: [{ id: 'said', start: 4 }] } });
+  const narration = { lines: [{ id: 'said' }, { id: 'outro', endCard: 0.5 }, { id: 'early', start: 1 }, { id: 'loose' }] };
+  expect(placeLines(edit, narration)).toEqual({ edit: { ...edit, narration: { ...edit.narration, lines: [{ id: 'early', start: 1 }, { id: 'said', start: 4 }, { id: 'outro', endCard: 0.5 }] } }, unplaced: ['loose'] });
 });
 
 test('a Narration keeps the Phrases of a Line and refuses Phrases that do not join to its text', () => {

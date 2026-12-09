@@ -27,6 +27,7 @@ Then write `narration.json` beside the audio:
 - `words` (optional): word timings from the speech tool or an aligner, in seconds from the start of the Line's audio. With them Subtitles change exactly as each word is spoken; without them, time is spread across the Line by character count.
 - `phrases` (optional): the text cut into the runs a Subtitle row must not split, such as words and short phrases. Joined, they must be exactly `text`, spaces and punctuation included; `record` and `narrate import` refuse a Line whose `phrases` do not join to its text. Write them for every Chinese or Japanese Line, since those languages have no spaces to break at.
 - `start` (optional): seconds from the start of the Take, for a Line the Scenario does not say.
+- `endCard` (optional): seconds after the End card appears ([styling.md](styling.md)), for a Line spoken over it, such as the call to action. Give a Line `start` or `endCard`, not both.
 
 Write `phrases` with the text, before voicing: the speech tool only adds `audio` and `words`. When you change a Line's text, write its `phrases` again.
 
@@ -63,14 +64,14 @@ A focus marked on the word is framed as the word is spoken, since the camera sta
 
 Without `--narration`, `d.say(id, text)` only marks where a Line starts and does not wait, and `word` resolves at once, still failing on text the Line does not say. Use it for a first draft, then import audio for the same ids.
 
-`record` reports the Lines that were never said and have no `start`; Render leaves them out.
+`record` reports the Lines that were never said and have neither `start` nor `endCard`; Render leaves them out.
 
 ## 3. Change Lines after recording
 
-- **New audio or text**: voice again, then `narrate import <take> narration.json`. It replaces the Take's Narration. Lines keep their start in `edit.json`, and a new Line takes the `start` the file gives it. The command reports each Line's start and duration, and any Line that overlaps the next one or runs past the end.
-- **Timing and volume**: `edit.json` holds `narration: { volume, lines: [{ id, start, volume }] }`. Change `start` (seconds) or `volume` (1 is as recorded), then `render`. You only need to record again when the picture must change to make room. Moving a Line leaves the actions that waited for its words where Capture recorded them, so keep the start of a Line the Scenario waited on with `word`.
+- **New audio or text**: voice again, then `narrate import <take> narration.json`. It replaces the Take's Narration. Lines keep their start in `edit.json`, and a new Line takes the `start` or `endCard` the file gives it. The command reports each Line's start and duration, and any Line that overlaps the next one or runs past the end.
+- **Timing and volume**: `edit.json` holds `narration: { volume, lines: [{ id, start, volume }] }`. Change `start` (seconds) or `volume` (1 is as recorded), then `render`. A Line on the End card has `endCard` in place of `start`: seconds from when the End card appears, since it comes after the Take and has no Source time; change one into the other to move a Line between them. You only need to record again when the picture must change to make room. Moving a Line leaves the actions that waited for its words where Capture recorded them, so keep the start of a Line the Scenario waited on with `word`.
 
-A Line that overlaps the next one, runs past the end of the Final or is spoken while the Final fast-forwards ([scenarios.md](scenarios.md)) stops `render` and `verify`, with an error naming the Line and the seconds involved, and so does one where Sound is heard ([Sound](scenarios.md#sound)). Move or shorten the Line; CueTake never moves Lines or stretches the picture.
+A Line that overlaps the next one, runs past the end of the Take, onto the End card or past the end of the Final, or is spoken while the Final fast-forwards ([scenarios.md](scenarios.md)) stops `render` and `verify`, with an error naming the Line and the seconds involved, and so does one where Sound is heard ([Sound](scenarios.md#sound)). Move or shorten the Line, or place it on the End card; CueTake never moves Lines or stretches the picture. The End card is the one place the picture waits for the voice after the Take: it holds until its last Line ends, plus a second.
 
 ## Subtitles
 

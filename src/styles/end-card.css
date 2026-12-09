@@ -1,0 +1,22 @@
+/*
+ * The End card: the Take's logo, in `img.logo`, over its words, in `.words`, centered over the whole Final;
+ * by default bold and white with a soft shadow, over the Background. The page is the Final in 1080p pixels;
+ * each parameter of the item is a custom property on :root, such as var(--fontSize). Fonts in `files` are
+ * font families named by their key; images are custom properties holding url(), such as var(--texture).
+ * Parameters: fontSize, weight, color, shadow (a text-shadow), logoHeight, gap (between the logo and the words).
+ */
+html, body { margin: 0; height: 100%; }
+body {
+  box-sizing: border-box;
+  display: flex; align-items: center; justify-content: center;
+  padding: 54px;
+}
+.end-card {
+  display: flex; flex-direction: column; align-items: center; gap: calc(var(--gap) * 1px);
+  font: var(--weight) calc(var(--fontSize) * 1px) / 1.25 -apple-system, "PingFang SC", "Helvetica Neue", system-ui, sans-serif;
+  color: var(--color);
+  text-align: center;
+  text-shadow: var(--shadow);
+}
+.logo { max-height: calc(var(--logoHeight) * 1px); max-width: 100%; }
+.words p { margin: 0; }

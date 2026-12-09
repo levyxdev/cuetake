@@ -54,6 +54,11 @@ export const DEFAULT_STYLE = {
   // Final, outside the camera, by `{ css }`, a stylesheet or the built-in `title` (styles.js). Without
   // `css` no Title shows, even when the Take has words; a Look holds only the styling, or `false`.
   title: false,
+  // The End card (end-card.js): the Take's words (`html`) and `logo` (an image file), which only the Edit
+  // holds, laid out over the whole Final after the Take by `{ css }`, a stylesheet or the built-in
+  // `end-card`, for `seconds` (3) or until its own Lines end, coming in by `transition` ({ fade: 0.6 }), over
+  // the Background unless `background` is false. Without `css` none shows; a Look holds only the styling, or `false`.
+  endCard: false,
   // Drawn over the Final, outside the camera, while a span that lasts at least `minSeconds` (3) of the Final
   // fast-forwards, or one with `badge: true`, never in one with `badge: false`; `false` shows none.
   fastForwardBadge: { draw: 'fast-forward' },
@@ -76,16 +81,23 @@ export function merge(base, over) {
   return merged;
 }
 
+// What an item shows of the Take, as opposed to how it is styled: the Title's and End card's words, and the End card's logo.
+const CONTENT = ['html', 'logo'];
+
 /**
- * The Title with the Take's `words` around the styling `title` names, kept apart from it as the address
- * bar's url is from the frame's styling: words in `title` are dropped, and without words the Title is
- * its styling, or `false` when nothing draws it.
+ * The Title or End card with the Take's `content` (`{ html, logo }`) around the styling `item` names, kept
+ * apart from it as the address bar's url is from the frame's styling: content in `item` is dropped, and
+ * without content the item is its styling, or `false` when nothing draws it.
  */
-export function titleWith(title, words) {
-  const { html, ...styling } = isObject(title) ? title : {};
-  if (words !== undefined) return { ...('css' in styling ? styling : {}), html: words };
+export function withContent(item, content = {}) {
+  const styling = Object.fromEntries(Object.entries(isObject(item) ? item : {}).filter(([key]) => !CONTENT.includes(key)));
+  const own = Object.fromEntries(Object.entries(content).filter(([key, value]) => CONTENT.includes(key) && value !== undefined));
+  if (Object.keys(own).length) return { ...('css' in styling ? styling : {}), ...own };
   return 'css' in styling ? styling : false;
 }
+
+/** What the Title or End card `item` shows of the Take: its `html` and `logo`. */
+export const contentOf = item => Object.fromEntries(Object.entries(isObject(item) ? item : {}).filter(([key]) => CONTENT.includes(key)));
 
 /** The Timeline's events of `type`, each lasting from `t` to `end` or to the end of the Take, as the Edit's spans `{ start, end? }`. */
 const spansOf = (timeline, type) => timeline.events.filter(event => event.type === type).map(({ t, end }) => ({ start: t, ...(end !== undefined && { end }) }));
@@ -180,6 +192,6 @@ export function createEdit(config, timeline, focus, wide = []) {
     sound: { heard: spansOf(timeline, 'soundHeard') },
     masks: timeline.events.filter(event => event.type === 'mask').map(({ type, t, end, effect, element, ...params }) => ({ effect, element, start: t, ...(end !== null && end !== undefined && { end }), ...params })),
     narration: { lines: timeline.events.filter(event => event.type === 'say').map(event => ({ id: event.id, start: event.t })) },
-    title: config.title,
+    title: config.title, endCard: withContent(config.endCard),
   });
 }

@@ -23,15 +23,16 @@ export const BUILTINS = {
   subtitles: { file: 'subtitles.js', params: { fontSize: 56, weight: 600, color: '#ffffff', stroke: '#000000', strokeWidth: 4, shadow: '#00000066', shadowBlur: 8, shadowOffset: 2, band: '', padding: 14, bottom: 40, below: null } },
   'fast-forward': { file: 'fast-forward.js', params: { fontSize: 30, color: '#ffffff', background: ['#7c5cff', '#ff5c9a'], inset: 24 } },
   title: { file: 'title.css', params: { fontSize: 56, weight: 700, color: '#ffffff', shadow: '0 4px 16px #00000099', top: 240 } },
+  'end-card': { file: 'end-card.css', params: { fontSize: 64, weight: 700, color: '#ffffff', shadow: '0 4px 16px #00000099', logoHeight: 160, gap: 48 } },
 };
-// A Title is styled by a stylesheet (`css`), which runs no code.
+// A Title and an End card are styled by a stylesheet (`css`), which runs no code.
 export const KINDS = ['shader', 'draw', 'image', 'css'];
 export const isFile = ref => typeof ref === 'string' && extname(ref) !== '';
 
 /** Every drawn item an Edit or (partial) Look holds. */
 function items(style) {
-  const { frame, cursor, clickEffect, keycaps, subtitles, fastForwardBadge, title } = style ?? {};
-  return [...(Array.isArray(frame?.background) ? frame.background : []), ...(Array.isArray(frame?.effects) ? frame.effects : []), frame?.chrome, cursor, clickEffect, keycaps, subtitles, fastForwardBadge, title]
+  const { frame, cursor, clickEffect, keycaps, subtitles, fastForwardBadge, title, endCard } = style ?? {};
+  return [...(Array.isArray(frame?.background) ? frame.background : []), ...(Array.isArray(frame?.effects) ? frame.effects : []), frame?.chrome, cursor, clickEffect, keycaps, subtitles, fastForwardBadge, title, endCard]
     .filter(item => item && typeof item === 'object');
 }
 
@@ -42,8 +43,9 @@ export function mapFiles(style, map) {
     for (const key of KINDS) if (isFile(item[key])) item[key] = map(item[key]);
     if (item.files) item.files = Object.fromEntries(Object.entries(item.files).map(([name, ref]) => [name, isFile(ref) ? map(ref) : ref]));
   }
-  // A click sound names its file as `src`.
+  // A click sound names its file as `src`, and an End card its logo as `logo`.
   if (isFile(copy?.clickSound?.src)) copy.clickSound.src = map(copy.clickSound.src);
+  if (isFile(copy?.endCard?.logo)) copy.endCard.logo = map(copy.endCard.logo);
   return copy;
 }
 
@@ -91,7 +93,8 @@ export const contentType = path => PAGE_TYPES[extname(path).toLowerCase()] ?? 'a
 
 /**
  * The Edit as the render page reads it: each drawing becomes a URL under `/files/` (with its built-in
- * parameters underneath the item's own), and so does a click sound's file, as its `url`. Refs resolve
+ * parameters underneath the item's own), and so do a click sound's file, as its `url`, and an End card's
+ * logo, in its place. Refs resolve
  * against `dir`; `files` collects the served names and paths, and may be shared by several Edits.
  */
 export function forRender(edit, dir, files = {}) {
@@ -110,5 +113,6 @@ export function forRender(edit, dir, files = {}) {
     if (item.files) item.files = Object.fromEntries(Object.entries(item.files).map(([name, file]) => [name, serve(resolve(dir, file))]));
   }
   if (isFile(copy.clickSound?.src)) copy.clickSound.url = serve(resolve(dir, copy.clickSound.src));
+  if (isFile(copy.endCard?.logo)) copy.endCard.logo = serve(resolve(dir, copy.endCard.logo));
   return { edit: copy, files };
 }

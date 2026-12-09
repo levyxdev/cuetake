@@ -1973,6 +1973,95 @@ test('Render mixes each Line in at its start, as long as the video, and burns in
   } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 60_000);
 
+/** A Take a second long whose Edit closes on an End card over a white Background: a green logo laid out by `card.css` in the middle of the Final. */
+async function endCardTake(dir, browser) {
+  const sourcePath = join(dir, 'source.webm');
+  await fs.writeFile(sourcePath, await syntheticSource(browser, 0.6));
+  await fs.writeFile(join(dir, 'paper.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="9"><rect width="16" height="9" fill="#ffffff"/></svg>');
+  await fs.writeFile(join(dir, 'logo.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="#00ff00"/></svg>');
+  await fs.writeFile(join(dir, 'card.css'), 'html, body { margin: 0; height: 100%; } body { display: flex; align-items: center; justify-content: center; } .logo { height: calc(var(--size) * 1px); } .words { display: none; }');
+  const timeline = { viewport: { width: 320, height: 240 }, duration: 1 };
+  const closing = card => bare({ frame: { background: [{ image: 'paper.svg' }] }, endCard: { css: 'card.css', size: 600, html: 'Try it free', logo: 'logo.svg', seconds: 1, ...card } });
+  return { sourcePath, timeline, closing };
+}
+
+test('Render closes the Final on the End card after the Take, fading it in over the Background, or over its own color, or as the window shrinks away', async () => {
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-end-card-'));
+  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  try {
+    const { sourcePath, timeline, closing } = await endCardTake(dir, browser), outputPath = join(dir, 'final.mp4');
+    const render = card => renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline, ...forRender(closing(card), dir) });
+    // The middle of the Final, where the logo sits; a corner, where the page sits during the Take and the Background shows after; the red square.
+    const at = async t => pixelsAt(browser, await extractFrame(outputPath, t), [[160, 120], [6, 6], [250, 110]]);
+    const faded = await render({});
+    expect(faded).toMatchObject({ frames: 60, endCard: { start: 1, end: 2, frames: [30, 59] } });
+    expect((await inspectFinal(outputPath)).decodedFrames).toBe(60);
+    const [take, first, half, full] = [await at(0.5), await at(1), await at(1.3), await at(1.8)];
+    expect(Math.max(...take[0], ...take[1])).toBeLessThan(40); expect(take[2][0]).toBeGreaterThan(200);
+    // As the End card appears it has not come in yet; halfway, the logo is half over a page half gone to the white Background.
+    expect(Math.max(...first[0], ...first[1])).toBeLessThan(40);
+    expect(half[0][0]).toBeGreaterThan(40); expect(half[0][0]).toBeLessThan(100);
+    expect(half[0][1]).toBeGreaterThan(160); expect(half[0][1]).toBeLessThan(220);
+    expect(half[1][0]).toBeGreaterThan(80); expect(half[1][0]).toBeLessThan(180);
+    expect(full[0][1]).toBeGreaterThan(220); expect(full[0][0]).toBeLessThan(40);
+    // The page has left: the Background shows where the red square was.
+    expect(Math.min(...full[1], ...full[2])).toBeGreaterThan(220);
+    // Over its own color the End card cuts in and covers the Take and the Background.
+    await render({ background: false, transition: 'cut' });
+    const [covered] = [await at(1)];
+    expect(covered[0][1]).toBeGreaterThan(220);
+    expect(Math.max(...covered[1], ...covered[2])).toBeLessThan(40);
+    // Shrinking away, the window leaves the corner to the Background at once.
+    await render({ transition: { shrink: 0.6 } });
+    const [shrinking] = [await at(1.3)];
+    expect(Math.min(...shrinking[1])).toBeGreaterThan(220);
+    expect(shrinking[0][0]).toBeGreaterThan(40); expect(shrinking[0][0]).toBeLessThan(100);
+    await expect(render({ transition: 'wipe' })).rejects.toThrow('The End card cannot be shown: endCard.transition is "wipe"');
+  } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 120_000);
+
+test('an End card holds until its own Lines end, spoken and subtitled over it, while a Line of the Take must end with the Take', async () => {
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-end-card-lines-'));
+  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  try {
+    const { sourcePath, timeline, closing } = await endCardTake(dir, browser), outputPath = join(dir, 'final.mp4');
+    await fs.writeFile(join(dir, 'a.wav'), toneWav(0.5));
+    await fs.writeFile(join(dir, 'outro.wav'), toneWav(0.4));
+    const lines = take => withRows([
+      { id: 'a', start: take, text: 'Open the editor.', path: join(dir, 'a.wav') },
+      { id: 'outro', endCard: 0.3, text: 'Try it free.', path: join(dir, 'outro.wav') },
+    ], 'en');
+    const render = await renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline, ...forRender(closing({ background: false }), dir), narration: { volume: 1, lines: lines(0.2) } });
+    // 0.3 s into the End card, 0.4 s long, and a second's beat: 1.7 s after the Take's 30 frames.
+    expect(render.frames).toBe(81);
+    expect(render.endCard).toEqual({ start: 1, end: 2.7, frames: [30, 80] });
+    expect(render.lines).toEqual([{ id: 'a', start: 0.2, duration: 0.5 }, { id: 'outro', endCard: 0.3, start: 1.3, duration: 0.4 }]);
+    const outro = render.subtitles.find(cue => cue.id === 'outro');
+    expect(outro).toMatchObject({ start: 1.3, rows: ['Try it free.'] });
+    expect(outro.frames[0]).toBe(39);
+    const [onset] = await audioOnsets(browser, outputPath, [1]);
+    expect(Math.abs(onset - 1.3)).toBeLessThan(0.005);
+    expect((await inspectFinal(outputPath)).audio.duration).toBeGreaterThanOrEqual(2.7);
+    await expect(renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline, ...forRender(closing({}), dir), narration: { volume: 1, lines: lines(0.8) } }))
+      .rejects.toThrow("The Narration does not fit: Line 'a' runs 0.30 s past the end of the Take");
+  } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 120_000);
+
+test('a Preview shows the End card at a moment of the Final after the Take, and refuses one past its end', async () => {
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-end-card-preview-'));
+  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  try {
+    const { sourcePath, timeline, closing } = await endCardTake(dir, browser);
+    const preview = (at, card = {}) => composePreview({ sources: [sourcePath], timeline, at, ...previewOf(dir, [['current', closing(card)]]) });
+    const [card] = await pixelsAt(browser, await preview(1.8), [[160, 120]]);
+    expect(card[1]).toBeGreaterThan(220);
+    // Without --at the Preview shows the Take's last moment, never the End card.
+    const [last] = await pixelsAt(browser, await preview(null, { transition: 'cut' }), [[160, 120]]);
+    expect(Math.max(...last)).toBeLessThan(40);
+    await expect(preview(2.5)).rejects.toThrow('--at must be between 0 and 2 seconds of the Final');
+  } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 60_000);
+
 test('verify reads a Final larger than one Playwright message, as a long 4K Final is, without taking the render browser down', async () => {
   // A plain request for a Final over about 75 MB used to be answered in one message, and the browser closed.
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-large-final-'));
@@ -2164,6 +2253,23 @@ export async function run(d) {
     expect((await inspectFinal(final)).audio).toBeNull();
     await fs.writeFile(join(take, 'edit.json'), JSON.stringify(clicking));
     await expect(verifyTake(take)).rejects.toThrow('no audio track, though the Edit plays click sounds');
+
+    // An End card, the built-in laying out words written into the Edit, runs the Final on past the Take, a second
+    // here; verify counts its frames, and refuses a Final rendered without it.
+    const plain = { ...edit, sound: { volume: 1, heard: [] } }, closing = { ...plain, endCard: { css: 'end-card', html: 'Try it free at <b>example.com</b>', seconds: 1 } };
+    await fs.writeFile(join(take, 'edit.json'), JSON.stringify(plain));
+    await renderTake(take);
+    const without = (await verifyTake(take)).media.packets;
+    await fs.writeFile(join(take, 'edit.json'), JSON.stringify(closing));
+    await renderTake(take);
+    const closed = await verifyTake(take), fps = edit.output.fps;
+    expect(closed.media.packets).toBe(without + fps);
+    expect(closed.endCard).toEqual({ start: without / fps, end: without / fps + 1 });
+    expect((await read('render.json')).endCard).toEqual({ start: without / fps, end: without / fps + 1, frames: [without, without + fps - 1] });
+    await fs.writeFile(join(take, 'edit.json'), JSON.stringify(plain));
+    await renderTake(take);
+    await fs.writeFile(join(take, 'edit.json'), JSON.stringify(closing));
+    await expect(verifyTake(take)).rejects.toThrow(`${without} frames, expected ${without + fps}; the End card was not drawn from frame ${without} to the last; render again`);
   } finally { await browser.close(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 120_000);
 
