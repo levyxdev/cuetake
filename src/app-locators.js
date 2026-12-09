@@ -312,20 +312,30 @@ const relative = ({ x, y, width, height }, origin) => `${Math.round(x - origin.x
  * The lines `cuetake tree` prints for the tree the helper lists (`cuetake-capture tree`): each element,
  * indented under its parent, with its role, name, value and frame from its window's top-left corner, and
  * the locator that finds it, by test id where it has one of its own, else a static text by the first line of
- * its text and any other element by role and the first line of its name.
+ * its text and any other element by role and the first line of its name. A container, an element with a
+ * scroll bar (`vertical` or `horizontal` not null), says which way it scrolls and, instead, the locator
+ * `d.scroll`'s `within` takes for it (containerSteps).
  */
 export function treeLines({ app, bundle, windows, truncated }) {
   const lines = [`${app} (${bundle}): frames in points from each window's top-left corner, which are Desktop points for the window that fills the Desktop`];
+  const isContainer = e => e.vertical != null || e.horizontal != null;
   for (const window of windows) {
     const { width, height } = window.frame;
     lines.push(`window ${quote(nameOf(window))} ${Math.round(width)}×${Math.round(height)}: d.app(${quote(app)}).window(${quote(nameOf(window))})`);
+    // The window's elements as find lists them, numbered, for containerSteps.
+    const refs = new Map([[window, 0]]), flat = [];
+    const number = (element, parent) => { refs.set(element, refs.size); flat.push({ ...element, ref: refs.get(element), parent: refs.get(parent) }); for (const child of element.children ?? []) number(child, element); };
+    for (const child of window.children ?? []) number(child, window);
+    const within = containerSteps(flat, flat.filter(isContainer).map(e => e.ref));
     const visit = (element, depth) => {
       const role = ariaRole(element.role, element.subrole), name = nameOf(element), own = element.identifier && !element.identifier.startsWith('_NS:');
       const value = typeof element.value === 'string' && element.value && element.value !== name ? ` = ${quote(element.value)}` : typeof element.value === 'number' ? ` = ${element.value}` : '';
       const locator = own ? `getByTestId(${quote(element.identifier)})`
         : name && element.role === 'AXStaticText' ? `getByText(${quote(name.split('\n')[0])})`
         : name ? `getByRole('${role}', { name: ${quote(name.split('\n')[0])} })` : '';
-      lines.push(`${'  '.repeat(depth)}${role}${name ? ` ${quote(name)}` : ''}${value} ${relative(element.frame, window.frame)}${locator ? `: ${locator}` : ''}`);
+      const ways = element.vertical != null && element.horizontal != null ? 'both ways' : element.vertical != null ? 'vertically' : 'horizontally', step = within.get(refs.get(element));
+      const end = isContainer(element) ? ` scrolls ${ways}${step ? `, within: ${stepText(step)}` : '; no locator names it for within'}` : locator ? `: ${locator}` : '';
+      lines.push(`${'  '.repeat(depth)}${role}${name ? ` ${quote(name)}` : ''}${value} ${relative(element.frame, window.frame)}${end}`);
       for (const child of element.children ?? []) visit(child, depth + 1);
     };
     for (const child of window.children ?? []) visit(child, 1);

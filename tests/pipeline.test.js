@@ -3424,6 +3424,38 @@ test('an App\'s Accessibility tree lists each element with the locator that name
   expect(treeLines({ ...tree, truncated: true }).at(-1)).toBe('… the tree is longer than 5000 elements; the rest is left out');
 });
 
+test('an App\'s Accessibility tree lists each container with what it scrolls and the locator d.scroll\'s within takes, unique in its window', () => {
+  const at = (x, y, width, height) => ({ x, y, width, height }), text = (value, y) => ({ role: 'AXStaticText', value, frame: at(0, y, 200, 20), children: [] });
+  // Like System Settings: an unnamed sidebar and pane, each holding its own text; the pane holds a list that scrolls sideways.
+  const tree = { app: 'System Settings', bundle: 'com.apple.systempreferences', truncated: false, windows: [
+    { role: 'AXWindow', subrole: 'AXStandardWindow', title: 'General', frame: at(100, 100, 700, 500), children: [
+      { role: 'AXScrollArea', vertical: 0, horizontal: null, frame: at(100, 152, 200, 448), children: [
+        { role: 'AXGroup', frame: at(100, 152, 200, 900), children: [
+          { role: 'AXOutline', description: 'Sidebar', frame: at(100, 152, 200, 900), children: [{ role: 'AXRow', subrole: 'AXOutlineRow', frame: at(100, 152, 200, 20), children: [text('General', 152)] }] },
+        ] },
+      ] },
+      { role: 'AXScrollArea', vertical: 0.5, horizontal: null, frame: at(300, 152, 500, 448), children: [
+        { role: 'AXGroup', frame: at(300, 152, 500, 448), children: [text('General', 160), text('About', 180), { role: 'AXScrollArea', vertical: null, horizontal: 0, frame: at(300, 200, 500, 60), children: [text('Wallpaper', 200)] }] },
+      ] },
+      { role: 'AXScrollArea', description: 'Notes', vertical: 0, horizontal: 0, frame: at(100, 560, 700, 40), children: [] },
+    ] },
+  ] };
+  expect(treeLines(tree).slice(2)).toEqual([
+    "  AXScrollArea 0, 52, 200×448 scrolls vertically, within: getByRole('tree', { name: 'Sidebar' })",
+    '    group 0, 52, 200×900',
+    "      tree 'Sidebar' 0, 52, 200×900: getByRole('tree', { name: 'Sidebar' })",
+    '        treeitem 0, 52, 200×20',
+    "          text 'General' -100, 52, 200×20: getByText('General')",
+    "  AXScrollArea 200, 52, 500×448 scrolls vertically, within: getByRole('text', { name: 'About' })",
+    '    group 200, 52, 500×448',
+    "      text 'General' -100, 60, 200×20: getByText('General')",
+    "      text 'About' -100, 80, 200×20: getByText('About')",
+    "      AXScrollArea 200, 100, 500×60 scrolls horizontally, within: getByRole('text', { name: 'Wallpaper' })",
+    "        text 'Wallpaper' -100, 100, 200×20: getByText('Wallpaper')",
+    "  AXScrollArea 'Notes' 0, 460, 700×40 scrolls both ways, within: getByRole('AXScrollArea', { name: 'Notes' })",
+  ]);
+});
+
 test('several Apps share the Desktop: d.app(name) locates in one App, and d.page is the window in front, whichever App owns it', async () => {
   const d = appDirector(fakeHelper(twoApps()), undefined, [TEXTEDIT, SCRIPT_EDITOR]);
   expect(await d.page.getByRole('textbox').value()).toBe('tell app');
