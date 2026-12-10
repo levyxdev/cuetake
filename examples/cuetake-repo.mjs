@@ -1,8 +1,8 @@
 // A real Take of CueTake's own repository page, recorded after each Capture or Render change (AGENTS.md):
 // the automatic camera on a click, d.focus shots on what it reveals, scrolls both ways, the Cursor hidden
 // and shown, and a Loop whose end meets its start. It ends where it began, at the top of the page with
-// nothing open, so the page loops too. Add an End card to its edit.json and render again to check the
-// Final closes on it while the Loop does not.
+// nothing open, so the page loops too. Add a Start card and an End card to its edit.json and render again
+// to check the Final opens and closes on them while the Loop does not.
 //
 // Outcomes: what CueTake is (About), how to get it (the clone URL), and what it promises (the README).
 export const config = {

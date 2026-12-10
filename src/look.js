@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { CARDS } from './cards.js';
 import { contentOf, merge, withContent } from './edit.js';
 import { ensureHome, home, userHome } from './home.js';
 import { absolute, bundle, codeRefs, fileRefs } from './styles.js';
@@ -17,7 +18,7 @@ export const mergeLook = merge;
 export function lookFromEdit(edit) {
   const { schemaVersion, narration, shortcuts, fastForward, masks, cursorHidden, loop, sound: { heard, ...sound } = {}, output: { fps, ...output } = {}, frame, camera: { targets, scrolls, ...camera } = {}, tabs: { placement, ...tabs } = {}, ...rest } = edit;
   const { url, urls, ...styling } = frame ?? {};
-  return { ...rest, output, frame: styling, camera, tabs, sound, title: withContent(edit.title), startCard: withContent(edit.startCard), endCard: withContent(edit.endCard) };
+  return { ...rest, output, frame: styling, camera, tabs, sound, title: withContent(edit.title), ...Object.fromEntries(Object.keys(CARDS).map(key => [key, withContent(edit[key])])) };
 }
 
 /** A Look as the `viewport` it captures a page or an App's Desktop at, for Capture, and the `styling` an Edit takes from it. */
@@ -37,8 +38,7 @@ export function applyLook(edit, look, host) {
   next.frame = { ...next.frame, url: edit.frame?.url ?? host, ...(edit.frame?.urls && { urls: edit.frame.urls }) };
   if (edit.tabs?.placement) next.tabs = { ...next.tabs, placement: edit.tabs.placement };
   next.title = withContent(next.title, contentOf(edit.title));
-  next.startCard = withContent(next.startCard, contentOf(edit.startCard));
-  next.endCard = withContent(next.endCard, contentOf(edit.endCard));
+  for (const key of Object.keys(CARDS)) next[key] = withContent(next[key], contentOf(edit[key]));
   return next;
 }
 

@@ -19,7 +19,7 @@ import { cuesFor, lineProblems } from './narration.js';
 import { linesInFinal, timeMap } from './time-map.js';
 
 /** Each card's key in the Edit and on a Line, and its name. */
-export const CARDS = { startCard: 'the Start card', endCard: 'the End card' };
+export const CARDS = { startCard: 'Start card', endCard: 'End card' };
 /** What CueTake reads of a card that does not name it. */
 export const CARD = { seconds: 3 };
 /** Seconds a card holds after its last Line ends. */
@@ -28,9 +28,11 @@ const EPSILON = 1e-6;
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** Where `line` is spoken: each of `start` (the Take), `startCard` and `endCard` it names. */
-const placesOf = line => ['start', ...Object.keys(CARDS)].filter(key => line[key] !== undefined);
+export const placesOf = line => ['start', ...Object.keys(CARDS)].filter(key => line[key] !== undefined);
 /** The card `line` is spoken on, `startCard` or `endCard`, or null for one spoken in the Take; once placed, a card's Line has a `start` in Final time too. */
 export const cardOf = line => Object.keys(CARDS).find(key => line[key] !== undefined) ?? null;
+/** Where the Edit places `line`: `{ startCard }` or `{ endCard }` on a card, else `{ start }` in the Take. */
+export const placeOf = line => { const key = cardOf(line) ?? 'start'; return { [key]: line[key] }; };
 
 /** Whether `item`, the Edit's `startCard` or `endCard`, shows one: a stylesheet with words or a logo to lay out. */
 export const showsCard = item => isObject(item) && item.css !== undefined && item.css !== false && (item.html !== undefined || item.logo !== undefined);
@@ -66,15 +68,15 @@ export function finalTiming({ fastForward = [], duration, fps, startCard = false
     problems.push(...issues);
     return [key, showsCard(item) && !issues.length];
   }));
-  const names = { start: 'a start in the Take', startCard: 'one on the Start card', endCard: 'one on the End card' };
+  const names = { start: 'a start in the Take', ...Object.fromEntries(Object.entries(CARDS).map(([key, name]) => [key, `one on the ${name}`])) };
   for (const line of lines) {
     const places = placesOf(line);
     if (places.length > 1) problems.push(`Line '${line.id}' has ${places.map(key => names[key]).join(' and ')}; keep one`);
   }
   const placed = lines.filter(line => placesOf(line).length === 1);
   const onCard = key => placed.filter(line => line[key] !== undefined).filter(line => {
-    if (!(typeof line[key] === 'number' && line[key] >= 0)) problems.push(`Line '${line.id}' has ${key} ${JSON.stringify(line[key])}; use the seconds after ${CARDS[key]} appears that it starts, 0 or more`);
-    else if (!showsCard(items[key])) problems.push(`Line '${line.id}' is placed on ${CARDS[key]}, but the Edit shows none: give ${key} a stylesheet and words, or place the Line in the Take`);
+    if (!(typeof line[key] === 'number' && line[key] >= 0)) problems.push(`Line '${line.id}' has ${key} ${JSON.stringify(line[key])}; use the seconds after the ${CARDS[key]} appears that it starts, 0 or more`);
+    else if (!showsCard(items[key])) problems.push(`Line '${line.id}' is placed on the ${CARDS[key]}, but the Edit shows none: give ${key} a stylesheet and words, or place the Line in the Take`);
     else return shows[key];
     return false;
   });
@@ -83,12 +85,13 @@ export function finalTiming({ fastForward = [], duration, fps, startCard = false
   problems.push(...lineProblems(opening, Infinity));
   const startFrames = shows.startCard ? cardFrames(startCard, opening, 0, fps) : 0, takeStart = startFrames / fps;
   const map = timeMap(fastForward, duration, takeStart);
-  const takeFrames = Math.round(map.duration * fps), takeEnd = takeFrames / fps;
+  // The map's `duration` is the Final second the Take ends at, its frames counted from the Final's first.
+  const untilTakeEnds = Math.round(map.duration * fps), takeEnd = untilTakeEnds / fps;
   const inTake = linesInFinal(placed.filter(line => line.start !== undefined), map);
   problems.push(...inTake.problems, ...lineProblems(inTake.lines, takeEnd, shows.endCard ? 'the Take' : 'the Final'));
   const closing = onCard('endCard').map(line => ({ ...line, start: takeEnd + line.endCard }));
   problems.push(...lineProblems(closing, Infinity));
-  const endFrames = shows.endCard ? cardFrames(endCard, closing, takeEnd, fps) : 0, frames = takeFrames + endFrames;
+  const endFrames = shows.endCard ? cardFrames(endCard, closing, takeEnd, fps) : 0, frames = untilTakeEnds + endFrames;
   return {
     map,
     startCard: shows.startCard ? { start: 0, end: takeStart, frames: startFrames } : null,

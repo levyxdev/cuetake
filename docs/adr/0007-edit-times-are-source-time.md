@@ -1,6 +1,6 @@
 # Edit times are Source time; the Final's time comes from the time map
 
-Every time in the Timeline and the Edit (camera targets, Shortcuts, Line starts, Fast-forwards) stays in Source time, seconds since Capture started, except what happens on the End card, after the Take, where there is no Source time. The Final's time is derived from the Edit's Fast-forwards by one time map (`src/time-map.js`), so a span can be retimed or removed and everything else follows without being rewritten. Cuts and trims, if they come, are the same map with segments removed.
+Every time in the Timeline and the Edit (camera targets, Shortcuts, Line starts, Fast-forwards) stays in Source time, seconds since Capture started, except what happens on a card, the Start card before the Take or the End card after it, where there is no Source time. The Final's time is derived from the Edit's Fast-forwards by one time map (`src/time-map.js`), so a span can be retimed or removed and everything else follows without being rewritten. Cuts and trims, if they come, are the same map with segments removed.
 
 What the page itself does plays at the Final moment's Source time: the Source frame, the Cursor's path, presses and shape, and click effects, so they speed up with the page. What is shown for the viewer keeps its pace in Final time: the camera arrives `lead` before each action and settles in `response` seconds of the Final, keycaps and Subtitles show for their duration, and Lines play at their own speed.
 

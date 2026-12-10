@@ -120,7 +120,7 @@ export function brandColor(rgba) {
 }
 
 /**
- * The accent of the Title and End card, as RGB from 0 to 1: the hue of the Background (`rgba`, its pixels)
+ * The accent of the Title and the cards, as RGB from 0 to 1: the hue of the Background (`rgba`, its pixels)
  * lit bright enough to glow over it dimmed, or `brand`, the page's brand color, under a colorless Background.
  */
 export function accentColor(rgba, brand) {

@@ -116,11 +116,12 @@ const FONT = /\.(woff2?|ttf|otf)$/i;
 // for its stylesheet. The render page's OWN_KEYS (render-page.js) lists the keys every item shares; neither
 // module can import the other.
 const ITEM_KEYS = ['css', 'shader', 'html', 'files', 'ref', 'kind', 'url', 'shaderUrl'];
+const CARD_KEYS = new Set([...ITEM_KEYS, 'logo', 'seconds']);
 const cardMarkup = (name, item) => `<div class="${name}">${item.logo ? `<img class="logo" src="${item.logo}">` : ''}${item.html !== undefined ? `<div class="words">${item.html}</div>` : ''}</div>`;
 const SHEETS = {
   title: { keys: new Set(ITEM_KEYS), markup: item => `<div class="title">${item.html}</div>` },
-  startCard: { keys: new Set([...ITEM_KEYS, 'logo', 'seconds']), markup: item => cardMarkup('start-card', item) },
-  endCard: { keys: new Set([...ITEM_KEYS, 'logo', 'seconds']), markup: item => cardMarkup('end-card', item) },
+  startCard: { keys: CARD_KEYS, markup: item => cardMarkup('start-card', item) },
+  endCard: { keys: CARD_KEYS, markup: item => cardMarkup('end-card', item) },
 };
 // An element its stylesheet gives `--layer`, or its words mark `data-layer`, is a layer of its own; its children do not inherit it.
 const LAYER_PROPERTY = '@property --layer { syntax: "*"; inherits: false; } [data-layer] { --layer: 1; }';

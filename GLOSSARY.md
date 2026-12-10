@@ -97,7 +97,7 @@ What fills the Final around the window: a list of image and shader layers, each 
 _Avoid_: backdrop, wallpaper, gradient
 
 **Title**:
-The words a Take shows above the window throughout it, such as the demo's name, rising into place as the Final starts and leaving with the Take for an End card, styled and animated by the Look.
+The words a Take shows above the window throughout it, such as the demo's name, rising into place as the Take starts, after any Start card, and leaving with the Take for an End card, styled and animated by the Look.
 _Avoid_: heading, headline, caption
 
 **Start card**:

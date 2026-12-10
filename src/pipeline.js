@@ -21,7 +21,7 @@ import { ensureHome } from './home.js';
 import { absolute, BUILTINS, bundle, forRender } from './styles.js';
 import { burnsIn, isCjk, phraseProblem, toSrt, toVtt, withRows } from './narration.js';
 import { timeMap } from './time-map.js';
-import { CARDS, cardOf, finalCues, finalTiming, showsCard } from './cards.js';
+import { CARDS, cardOf, finalCues, finalTiming, placeOf, placesOf, showsCard } from './cards.js';
 import { LOOP_FORMATS, loopFileProblems, loopPlan } from './loop.js';
 import { maskWarnings } from './masks.js';
 import { clickPlays, clickSoundProblems } from './click-sound.js';
@@ -79,7 +79,7 @@ export const narrationSchema = z.object({
   }).superRefine((line, context) => {
     const problem = line.phrases && phraseProblem(line);
     if (problem) context.addIssue({ code: 'custom', path: ['phrases'], message: problem });
-    if (['startCard', 'start', 'endCard'].filter(key => line[key] !== undefined).length > 1) context.addIssue({ code: 'custom', path: ['start'], message: 'A Line starts on the Start card (startCard), in the Take (start) or on the End card (endCard): give one' });
+    if (placesOf(line).length > 1) context.addIssue({ code: 'custom', path: ['start'], message: 'A Line starts on the Start card (startCard), in the Take (start) or on the End card (endCard): give one' });
   })).min(1).refine(lines => new Set(lines.map(line => line.id)).size === lines.length, 'Line ids must be unique'),
 });
 const SUBTITLE_FILES = [['subtitles.srt', toSrt], ['subtitles.vtt', toVtt]];
@@ -118,8 +118,9 @@ async function intoTakeNarration(file, dir) {
 export function placeLines(edit, narration) {
   const placed = new Set(edit.narration.lines.map(line => line.id)), fresh = narration.lines.filter(line => !placed.has(line.id));
   const placeable = line => line.start !== undefined || (cardOf(line) !== null && showsCard(edit[cardOf(line)]));
-  const added = fresh.filter(placeable).map(line => ({ id: line.id, ...(cardOf(line) ? { [cardOf(line)]: line[cardOf(line)] } : { start: line.start }) }));
-  const rank = { startCard: 0, null: 1, endCard: 2 }, order = line => [rank[cardOf(line)], line[cardOf(line) ?? 'start']];
+  const added = fresh.filter(placeable).map(line => ({ id: line.id, ...placeOf(line) }));
+  // The Start card's Lines, then the Take's, then the End card's.
+  const order = line => { const [[key, at]] = Object.entries(placeOf(line)); return [{ startCard: 0, start: 1, endCard: 2 }[key], at]; };
   const lines = [...edit.narration.lines, ...added].sort((a, b) => order(a)[0] - order(b)[0] || order(a)[1] - order(b)[1]);
   const waiting = Object.fromEntries(Object.keys(CARDS).map(key => [key, fresh.filter(line => !placeable(line) && cardOf(line) === key).map(line => line.id)]).filter(([, ids]) => ids.length));
   return {
@@ -130,7 +131,7 @@ export function placeLines(edit, narration) {
 }
 
 /** What `record` and `narrate import` report of the Lines `waiting` for each card (placeLines): nothing when none wait. */
-const waitingForCards = (waiting, dir) => Object.fromEntries(Object.entries(waiting).map(([key, lines]) => [key, { lines, note: `These Lines speak on ${CARDS[key]}, which the Edit does not show yet: write its words or logo into ${key} in edit.json, then run cuetake narrate import ${dir} <narration.json> to place them` }]));
+const waitingForCards = (waiting, dir) => Object.fromEntries(Object.entries(waiting).map(([key, lines]) => [key, { lines, note: `These Lines speak on the ${CARDS[key]}, which the Edit does not show yet: write its words or logo into ${key} in edit.json, then run cuetake narrate import ${dir} <narration.json> to place them` }]));
 
 /**
  * The Edit's Lines joined with the Narration's text, audio and word timings, as Render takes them.
@@ -554,7 +555,7 @@ export async function renderTake(directory) {
     const kept = new Set(pending.map(({ file }) => file));
     await Promise.all(Object.values(LOOP_FORMATS).filter(({ file }) => !kept.has(file)).map(({ file }) => fs.rm(join(dir, file), { force: true })));
     await writeSubtitles(dir, render.subtitles?.map(({ frames, ...cue }) => cue) ?? null);
-    // The Loop leaves the Start card out, so its span moves by it in Final seconds.
+    // The Loop leaves the Start card out, so its span moves by it in Final seconds, as verify's does by the Take's start.
     const opening = render.startCard?.end ?? 0, loop = plan && { start: opening + plan.start, end: opening + plan.end, back: plan.back, files: written.map(({ path, ...report }) => report) };
     await writeJson(join(dir, 'render.json'), { ...render, ...(loop && { loop }) });
     await fs.rm(join(dir, 'verification.json'), { force: true });
@@ -723,7 +724,7 @@ export async function verifyTake(directory) {
     warnings: [...(timeline.windows ? [] : capture.tabs.flatMap(stats => captureWarnings(stats, { scale: config.capture.resolutionScale, fps: config.capture.fps }, several ? tabOf(stats.tab) : null))), ...timelineWarnings(timeline), ...maskWarnings(edit.masks, timeline.elements), ...(timeline.windows ? desktopWarnings(timeline, capture.tabs[0]) : []),
       ...soundWarnings({ volume: edit.sound.volume, heard, lines: spokenInFinal, powers })],
     sources: capture.tabs.map(stats => ({ tab: stats.tab, settings: stats.settings, ...summarizeFrames(stats), ...(stats.pageFrames && { pageFramesPerSecond: stats.pageFrames }) })), fullDecode: 'passed',
-    ...(spoken && { narration: { lines: spoken.lines.map(line => ({ id: line.id, ...(cardOf(line) ? { [cardOf(line)]: line[cardOf(line)] } : { start: line.start }), duration: lines.find(each => each.id === line.id).duration })), subtitles: SUBTITLE_FILES.map(([name]) => name), burned: burnsIn(edit.subtitles) } }),
+    ...(spoken && { narration: { lines: spoken.lines.map(line => ({ id: line.id, ...placeOf(line), duration: lines.find(each => each.id === line.id).duration })), subtitles: SUBTITLE_FILES.map(([name]) => name), burned: burnsIn(edit.subtitles) } }),
     ...(timing.startCard && { startCard: { start: timing.startCard.start, end: timing.startCard.end } }),
     ...(timing.endCard && { endCard: { start: timing.endCard.start, end: timing.endCard.end } }),
     // The Loop's span in Final seconds, and each of its files with its size in bytes.

@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import { basename, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { CARDS } from './cards.js';
 
 /**
  * The files an Edit or Look draws with (ADR 0005). A ref with an extension is a file, relative to the
@@ -37,8 +38,8 @@ export const isFile = ref => typeof ref === 'string' && extname(ref) !== '';
 
 /** Every drawn item an Edit or (partial) Look holds. */
 function items(style) {
-  const { frame, cursor, clickEffect, keycaps, subtitles, fastForwardBadge, title, startCard, endCard } = style ?? {};
-  return [...(Array.isArray(frame?.background) ? frame.background : []), ...(Array.isArray(frame?.effects) ? frame.effects : []), frame?.chrome, cursor, clickEffect, keycaps, subtitles, fastForwardBadge, title, startCard, endCard]
+  const { frame, cursor, clickEffect, keycaps, subtitles, fastForwardBadge, title } = style ?? {};
+  return [...(Array.isArray(frame?.background) ? frame.background : []), ...(Array.isArray(frame?.effects) ? frame.effects : []), frame?.chrome, cursor, clickEffect, keycaps, subtitles, fastForwardBadge, title, ...Object.keys(CARDS).map(key => style?.[key])]
     .filter(item => item && typeof item === 'object');
 }
 
@@ -51,7 +52,7 @@ export function mapFiles(style, map) {
   }
   // A click sound names its file as `src`, and a card its logo as `logo`.
   if (isFile(copy?.clickSound?.src)) copy.clickSound.src = map(copy.clickSound.src);
-  for (const card of [copy?.startCard, copy?.endCard]) if (isFile(card?.logo)) card.logo = map(card.logo);
+  for (const key of Object.keys(CARDS)) if (isFile(copy?.[key]?.logo)) copy[key].logo = map(copy[key].logo);
   return copy;
 }
 
@@ -128,6 +129,6 @@ export function forRender(edit, dir, files = {}) {
     if (item.files) item.files = Object.fromEntries(Object.entries(item.files).map(([name, file]) => [name, serve(resolve(dir, file))]));
   }
   if (isFile(copy.clickSound?.src)) copy.clickSound.url = serve(resolve(dir, copy.clickSound.src));
-  for (const card of [copy.startCard, copy.endCard]) if (isFile(card?.logo)) card.logo = serve(resolve(dir, card.logo));
+  for (const key of Object.keys(CARDS)) if (isFile(copy[key]?.logo)) copy[key].logo = serve(resolve(dir, copy[key].logo));
   return { edit: copy, files };
 }

@@ -27,7 +27,7 @@ import { cursorHiddenAt, cursorHiddenSpans, cursorTrack, drawnShape, presses, sp
 import { layout, windowBox, pageBox, unitOf, textScale, outputSize, cameraView, onScreen as screenAt, cueOnTop, previewSheet, brandColor, accentColor } from '/stage.js';
 import { burnsIn } from '/narration.js';
 import { keycapTrack } from '/shortcuts.js';
-import { badgeAt, retimed, timeMap } from '/time-map.js';
+import { badgeAt, retimed } from '/time-map.js';
 import { CARDS, cardProblems, finalCues, finalTiming, lineReport } from '/cards.js';
 import { loopCrop, loopCursor, loopHidden } from '/loop.js';
 import { gifWriter } from '/gif.js';
@@ -368,7 +368,7 @@ function createCompositor(stage, brand) {
   const restWindow = [stage.window.x, stage.window.y, stage.window.w, stage.window.h];
   const blit = (image, alpha = 1) => { gl.useProgram(blitProgram.p); gl.uniform1f(blitProgram.uniform('uAlpha'), alpha); bind(0, image); gl.bindVertexArray(fullScreen); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); };
   const drawInto = (buffer, image) => { gl.bindFramebuffer(gl.FRAMEBUFFER, buffer); if (buffer) gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, image, 0); };
-  // A frame draws into the canvas, or into `held` while the Take's last frame is held for the End card (hold), or
+  // A frame draws into the canvas, or into `held` while a frame of the Take is held for a card (hold), or
   // into `clipLayer` while what it draws is kept to one side of the camera's box (clipped).
   const clipBuffer = gl.createFramebuffer();
   let clipLayer = null, clipping = false, held = null;
@@ -717,7 +717,7 @@ const hexOf = rgb => `#${rgb.map(v => Math.round(Math.min(1, Math.max(0, v)) * 2
  * output pixels (the base's box is the region).
  */
 async function loadSheet(item, what, region, stage, properties) {
-  const name = CARDS[what] ?? 'the Title';
+  const name = CARDS[what] ? `the ${CARDS[what]}` : 'the Title';
   if (item.kind !== 'css') throw fail(item, `${name} is laid out by a stylesheet, { css }`);
   const unit = unitOf(stage);
   let shots;
@@ -799,7 +799,7 @@ async function decodeLines(lines) {
 async function prepareFinal(edit, narration, duration) {
   for (const [key, name] of Object.entries(CARDS)) {
     const cardIssues = cardProblems(edit[key], key);
-    if (cardIssues.length) throw new Error(`The${name.slice(3)} cannot be shown: ${cardIssues.join('; ')}`);
+    if (cardIssues.length) throw new Error(`The ${name} cannot be shown: ${cardIssues.join('; ')}`);
   }
   const lines = narration?.lines ?? [], buffers = await decodeLines(lines), byId = new Map(lines.map((line, i) => [line.id, buffers[i]]));
   const timing = finalTiming({ fastForward: edit.fastForward, duration, fps: edit.output.fps, startCard: edit.startCard, endCard: edit.endCard, lines: lines.map((line, i) => ({ ...line, duration: buffers[i].duration })) });
@@ -1001,14 +1001,15 @@ function frameReader(track, decoderConfig) {
 /**
  * Everything Render draws for one Edit (as forRender in styles.js serves it). `timeline` holds the
  * pointer path, cursor shapes, events, Tabs and the boxes of masked elements; `sizes` maps each Tab to its Source's size. `firstFrame`
- * is the first Tab's first frame: Background layers see it, and it picks the brand color. `map` is the
- * Final's time map, and `timing` the Final's (cards.js finalTiming): the Start card holds the Take's first frame
+ * is the first Tab's first frame: Background layers see it, and it picks the brand color. `timing` is the
+ * Final's (cards.js finalTiming), its time map included: the Start card holds the Take's first frame
  * until it hands over to the Take, and after the Take's last frame, which holds, the End card comes in. Each Tab's input is moved into the window's CSS pixels by where its popup sits.
  * With `loop`, the Loop's plan (loop.js), the Cursor heads back to where it was at the Loop's start as it
  * ends, and the Loop's first frame is sharp, as the Final's is; its Edit has the camera stay until the
  * end (`endWide: 0`), so nothing heads back wide.
  */
-async function createScene(edit, viewport, { pointer, shapes, events, tabs, elements = [], windows = null }, sizes, firstFrame, cues, map, timing, loop = null) {
+async function createScene(edit, viewport, { pointer, shapes, events, tabs, elements = [], windows = null }, sizes, firstFrame, cues, timing, loop = null) {
+  const { map } = timing;
   const { cursor, clickEffect, keycaps, shortcuts, frame, subtitles, fastForwardBadge } = edit, { lead, hold, endWide, maxZoom } = edit.camera;
   // A mask Render cannot draw would show what it hides, so it stops the Render.
   const maskIssues = maskProblems(edit.masks, elements, tabs.map(tab => tab.id));
@@ -1122,7 +1123,8 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
     const span = timing[key], own = cues.filter(cue => cue.start >= span.start - 1e-9 && cue.start < span.end), drawing = own.length ? subtitleDrawing : null;
     const band = drawing ? Math.max(0, ...own.map(cue => drawnArea(drawing.canvas({ rows: cue.rows }))).filter(Boolean).map(([, y]) => (stage.height - y) / unitOf(stage))) : 0;
     const sheet = await loadCard(key, edit[key], span, stage, compositor, accent, band);
-    return { key, span, cues: own, drawing, sheet, holds: key === 'startCard' ? ['first', timing.take.start] : ['last', lastTake], take: null };
+    const holds = key === 'startCard' ? { frame: 'first', at: timing.take.start } : { frame: 'last', at: lastTake };
+    return { key, span, cues: own, drawing, sheet, holds, take: null };
   }));
   // Before the Take, and from the End card on, the Take holds its first or last frame, which the card's shader receives.
   const takeAt = time => Math.min(time, lastTake);
@@ -1237,8 +1239,7 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
       const card = cards.find(({ span }) => moment >= span.start - 1e-9 && moment < span.end - 1e-9);
       if (!card) return drawTake(moment, cropAt);
       // A card: its shader composes the Background, the frame of the Take it holds, and its layers; its Lines' Subtitles go over it.
-      const [held, at] = card.holds;
-      card.take ??= compositor.hold(() => drawTake(at, cropAt, held));
+      card.take ??= compositor.hold(() => drawTake(card.holds.at, cropAt, card.holds.frame));
       const cue = card.drawing ? card.cues.findIndex(c => moment >= c.start && moment < c.end) : -1;
       if (cue >= 0 && card.cues[cue] !== shownOnCard) subtitleTexture = compositor.sprite(card.drawing.canvas({ rows: card.cues[cue].rows }), subtitleTexture, false);
       shownOnCard = cue >= 0 ? card.cues[cue] : null;
@@ -1396,7 +1397,7 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
   const cardFrames = {};
   const sizes = new Map([...sources].map(([tab, source]) => [tab, source.size]));
   const recorded = tabs.filter(tab => sources.has(tab.id)), uploaded = new Map();
-  const scene = await createScene(edit, viewport, { pointer, shapes, events, tabs: recorded, elements, windows }, sizes, sources.get(recorded[0].id).first, cues, map, timing), { compositor } = scene;
+  const scene = await createScene(edit, viewport, { pointer, shapes, events, tabs: recorded, elements, windows }, sizes, sources.get(recorded[0].id).first, cues, timing), { compositor } = scene;
   const crops = scene.crops(), camera = time => cropAt(crops, fps, time), blurred = { camera: 0, cursor: 0 };
   try {
     for (let i = 0; i < frameCount; i++) {
@@ -1485,15 +1486,15 @@ function gifFile(url, { width, height, fps }) {
  * were at its start, where the Final's camera heads back wide and its Cursor fades out.
  */
 window.cuetakeLoop = async ({ sources: sourceUrls, url, duration, viewport, pointer, shapes, events, tabs, elements, windows, edit, plan, format }) => {
-  const started = performance.now(), map = timeMap(edit.fastForward, duration);
+  const started = performance.now();
   const { file, width, height, fps, frames } = plan.outputs.find(output => output.format === format);
-  const looped = { ...edit, output: { ...edit.output, width, height, fps }, camera: { ...edit.camera, endWide: 0 }, startCard: false, endCard: false };
+  const looped = { ...edit, output: { ...edit.output, width, height, fps }, camera: { ...edit.camera, endWide: 0 }, ...Object.fromEntries(Object.keys(CARDS).map(key => [key, false])) };
   const sources = await openSources(sourceUrls, tabs);
   const sizes = new Map([...sources].map(([tab, source]) => [tab, source.size]));
   const recorded = tabs.filter(tab => sources.has(tab.id)), uploaded = new Map();
   const writer = format === 'gif' ? gifFile(url, { width, height, fps }) : mp4Writer(url, { width, height, fps, frames, quality: edit.output.quality });
   try {
-    const scene = await createScene(looped, viewport, { pointer, shapes, events, tabs: recorded, elements, windows }, sizes, sources.get(recorded[0].id).first, [], map, finalTiming({ fastForward: edit.fastForward, duration, fps }), plan);
+    const scene = await createScene(looped, viewport, { pointer, shapes, events, tabs: recorded, elements, windows }, sizes, sources.get(recorded[0].id).first, [], finalTiming({ fastForward: edit.fastForward, duration, fps }), plan);
     const crops = scene.crops(), camera = loopCrop(plan, time => cropAt(crops, fps, time));
     await writer.start();
     for (let i = 0; i < frames; i++) {
@@ -1623,7 +1624,7 @@ async function sampleAt(sink, seconds) {
  * A Preview as a base64 PNG: each tile's Edit composed by the same scene as Render, over the Sources at
  * `at` seconds of the current Edit's Final with its camera, a card while one shows, or (`at` null) over the last
  * moment of the Take with the camera wide. Every tile shows the same moment of the Take, or the same second of
- * a card, though a Look's cards may be longer or shorter. An `at` past the end of the current Edit's Final is refused.
+ * a card, though a Look's cards may be longer or shorter: one without the Start card `at` falls on shows the Take's first moment. An `at` past the end of the current Edit's Final is refused.
  */
 window.cuetakePreview = async ({ sources: sourceUrls, duration, viewport, pointer, shapes, events, tabs, elements, windows, tiles, at }) => {
   const finals = [];
@@ -1632,7 +1633,7 @@ window.cuetakePreview = async ({ sources: sourceUrls, duration, viewport, pointe
   if (at !== null && at > current.seconds) throw new Error(`--at must be between 0 and ${+current.seconds.toFixed(3)} seconds of the Final`);
   const t = at ?? last, source = current.map.sourceAt(Math.min(t, current.take.end));
   /** The second of `timing`'s Final that shows what `t` shows in the current Edit's. */
-  const momentIn = timing => t < current.take.start ? t : t >= current.take.end ? timing.take.end + t - current.take.end : timing.take.start + t - current.take.start;
+  const momentIn = timing => t < current.take.start ? Math.min(t, timing.take.start) : t >= current.take.end ? timing.take.end + t - current.take.end : timing.take.start + t - current.take.start;
   // Each Tab's first frame, and its frame at `t`, the latest at or before it or else its first.
   const frames = new Map(), samples = [];
   for (const { tab, url } of sourceUrls) {
@@ -1654,7 +1655,7 @@ window.cuetakePreview = async ({ sources: sourceUrls, duration, viewport, pointe
     ctx.font = '600 22px system-ui, -apple-system, sans-serif'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#e5e7eb';
     for (const [i, { name, edit }] of tiles.entries()) {
       const { timing, voice } = finals[i], moment = momentIn(timing);
-      const scene = await createScene(edit, viewport, { pointer, shapes, events, tabs: recorded, elements, windows }, sizes, frames.get(recorded[0].id).first, voice?.cues ?? [], timing.map, timing);
+      const scene = await createScene(edit, viewport, { pointer, shapes, events, tabs: recorded, elements, windows }, sizes, frames.get(recorded[0].id).first, voice?.cues ?? [], timing);
       // At `at` the camera moves as in the Final, blurred the same way; otherwise it is wide and still.
       const wide = { x: 0, y: 0, w: viewport.width, h: viewport.height }, path = at === null ? [] : scene.crops();
       for (const { tab } of scene.shown(moment)) scene.upload(tab, frames.get(tab).now);
