@@ -21,7 +21,7 @@ import { ensureHome } from './home.js';
 import { absolute, BUILTINS, bundle, forRender } from './styles.js';
 import { burnsIn, isCjk, phraseProblem, toSrt, toVtt, withRows } from './narration.js';
 import { timeMap } from './time-map.js';
-import { finalCues, finalTiming, showsEndCard } from './end-card.js';
+import { CARDS, cardOf, finalCues, finalTiming, showsCard } from './cards.js';
 import { LOOP_FORMATS, loopFileProblems, loopPlan } from './loop.js';
 import { maskWarnings } from './masks.js';
 import { clickPlays, clickSoundProblems } from './click-sound.js';
@@ -61,7 +61,8 @@ export const scenarioSchema = z.object({
 /**
  * A Narration file: Lines in one language, each with its text, its audio (relative to the file) and
  * optionally word timings from the speech tool, the Phrases its Subtitle rows break between, and a
- * start: in the Take (`start`, Source seconds) or on the End card (`endCard`, seconds after it appears).
+ * start: on the Start card (`startCard`, seconds after the Final starts), in the Take (`start`, Source
+ * seconds) or on the End card (`endCard`, seconds after it appears).
  * Any duration it states is ignored: CueTake measures each Line from its audio.
  */
 export const narrationSchema = z.object({
@@ -70,6 +71,7 @@ export const narrationSchema = z.object({
     id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/, 'Use a short Line id of letters, digits, dots, dashes and underscores'),
     text: z.string().min(1),
     audio: z.string().min(1),
+    startCard: z.number().min(0).optional(),
     start: z.number().min(0).optional(),
     endCard: z.number().min(0).optional(),
     words: z.array(z.object({ text: z.string(), start: z.number().min(0), end: z.number().min(0) }).refine(word => word.end >= word.start, 'A word ends before it starts')).optional(),
@@ -77,7 +79,7 @@ export const narrationSchema = z.object({
   }).superRefine((line, context) => {
     const problem = line.phrases && phraseProblem(line);
     if (problem) context.addIssue({ code: 'custom', path: ['phrases'], message: problem });
-    if (line.start !== undefined && line.endCard !== undefined) context.addIssue({ code: 'custom', path: ['endCard'], message: 'A Line starts in the Take (start) or on the End card (endCard), not both' });
+    if (['startCard', 'start', 'endCard'].filter(key => line[key] !== undefined).length > 1) context.addIssue({ code: 'custom', path: ['start'], message: 'A Line starts on the Start card (startCard), in the Take (start) or on the End card (endCard): give one' });
   })).min(1).refine(lines => new Set(lines.map(line => line.id)).size === lines.length, 'Line ids must be unique'),
 });
 const SUBTITLE_FILES = [['subtitles.srt', toSrt], ['subtitles.vtt', toVtt]];
@@ -108,26 +110,27 @@ async function intoTakeNarration(file, dir) {
 }
 
 /**
- * The Edit with a Line added for each Narration Line that has a `start`, or an `endCard` once the Edit shows an
- * End card, and is not placed yet, the Take's Lines in the order they start and the End card's after them.
- * Also names the Lines left unplaced, and those `waiting` for the End card: its words and logo are written into
- * the Edit after recording, so a new Take shows none yet.
+ * The Edit with a Line added for each Narration Line that has a `start`, or a `startCard` or `endCard` once
+ * the Edit shows that card, and is not placed yet: the Start card's Lines first, then the Take's, then the End
+ * card's, each in the order they start. Also names the Lines left unplaced, and those `waiting` for a card,
+ * by card: its words and logo are written into the Edit after recording, so a new Take shows none yet.
  */
 export function placeLines(edit, narration) {
   const placed = new Set(edit.narration.lines.map(line => line.id)), fresh = narration.lines.filter(line => !placed.has(line.id));
-  const card = showsEndCard(edit.endCard), placeable = line => line.start !== undefined || (card && line.endCard !== undefined);
-  const added = fresh.filter(placeable).map(({ id, start, endCard }) => ({ id, ...(endCard !== undefined ? { endCard } : { start }) }));
-  const order = line => line.endCard === undefined ? [0, line.start] : [1, line.endCard];
+  const placeable = line => line.start !== undefined || (cardOf(line) !== null && showsCard(edit[cardOf(line)]));
+  const added = fresh.filter(placeable).map(line => ({ id: line.id, ...(cardOf(line) ? { [cardOf(line)]: line[cardOf(line)] } : { start: line.start }) }));
+  const rank = { startCard: 0, null: 1, endCard: 2 }, order = line => [rank[cardOf(line)], line[cardOf(line) ?? 'start']];
   const lines = [...edit.narration.lines, ...added].sort((a, b) => order(a)[0] - order(b)[0] || order(a)[1] - order(b)[1]);
+  const waiting = Object.fromEntries(Object.keys(CARDS).map(key => [key, fresh.filter(line => !placeable(line) && cardOf(line) === key).map(line => line.id)]).filter(([, ids]) => ids.length));
   return {
     edit: { ...edit, narration: { ...edit.narration, lines } },
-    unplaced: fresh.filter(line => line.start === undefined && line.endCard === undefined).map(line => line.id),
-    waiting: fresh.filter(line => !placeable(line) && line.endCard !== undefined).map(line => line.id),
+    unplaced: fresh.filter(line => line.start === undefined && cardOf(line) === null).map(line => line.id),
+    waiting,
   };
 }
 
-/** What `record` and `narrate import` report of the Lines `waiting` for the End card (placeLines), or nothing. */
-const waitingForEndCard = (waiting, dir) => waiting.length ? { endCard: { lines: waiting, note: `These Lines speak on the End card, which the Edit does not show yet: write its words or logo into endCard in edit.json, then run cuetake narrate import ${dir} <narration.json> to place them` } } : {};
+/** What `record` and `narrate import` report of the Lines `waiting` for each card (placeLines): nothing when none wait. */
+const waitingForCards = (waiting, dir) => Object.fromEntries(Object.entries(waiting).map(([key, lines]) => [key, { lines, note: `These Lines speak on ${CARDS[key]}, which the Edit does not show yet: write its words or logo into ${key} in edit.json, then run cuetake narrate import ${dir} <narration.json> to place them` }]));
 
 /**
  * The Edit's Lines joined with the Narration's text, audio and word timings, as Render takes them.
@@ -427,8 +430,8 @@ export async function recordScenario(scenarioPath, outputDir, options = {}) {
     ...(lowered && { capture: { resolutionScale, note: `Chromium draws without a GPU here (${gpu.renderer}), so Capture used resolutionScale 1; set capture.resolutionScale to ${CAPTURE_SCALE} in the Scenario to override` } }),
     ...(config.app && { capture: { resolutionScale: config.capture.resolutionScale, note: 'The Desktop records at the scale of the display it sits on' } }),
     ...(config.app && appReport(captured) && { app: appReport(captured) }),
-    ...(unplaced.length && { unplaced: { lines: unplaced, note: 'These Lines were never said and have no start; add d.say, a start in edit.json, or an endCard to speak them on the End card' } }),
-    ...waitingForEndCard(waiting, dir),
+    ...(unplaced.length && { unplaced: { lines: unplaced, note: 'These Lines were never said and have no start; add d.say, a start in edit.json, or a startCard or endCard to speak them on a card' } }),
+    ...waitingForCards(waiting, dir),
     ...(unvoiced.length && { unvoiced: { lines: unvoiced, note: `These Lines have no audio yet; voice them and run cuetake narrate import ${dir} <narration.json>` } }) };
 }
 
@@ -445,9 +448,9 @@ export async function importNarration(directory, file) {
   await writeJson(join(dir, 'edit.json'), next);
   const lines = next.narration.lines.filter(line => line.id in durations).map(line => ({ ...line, duration: durations[line.id] }));
   const missing = next.narration.lines.filter(line => !(line.id in durations)).map(line => line.id);
-  const timing = finalTiming({ map: timeMap(next.fastForward, timeline.duration), fps: next.output.fps, endCard: next.endCard, lines });
+  const timing = finalTiming({ fastForward: next.fastForward, duration: timeline.duration, fps: next.output.fps, startCard: next.startCard, endCard: next.endCard, lines });
   const problems = [...timing.problems, ...missing.map(id => `Line '${id}' is placed in edit.json but the Narration has no audio for it`)];
-  return { narration: join(dir, 'narration', 'narration.json'), lines, unplaced, ...waitingForEndCard(waiting, dir), problems, next: `cuetake render ${dir}` };
+  return { narration: join(dir, 'narration', 'narration.json'), lines, unplaced, ...waitingForCards(waiting, dir), problems, next: `cuetake render ${dir}` };
 }
 
 /** The Edit with every file it names copied into the Take's styles/ folder, so the Take stands alone (ADR 0002). */
@@ -487,7 +490,7 @@ function narrationForRender(edit, narration, dir) {
 export async function previewTake(directory, refs = [], { at } = {}) {
   const dir = resolve(directory);
   const { config, timeline, edit, narration } = await loadTake(dir);
-  // The render page refuses an `at` past the Final, whose End card it measures by its Lines.
+  // The render page refuses an `at` past the Final, whose cards it measures by their Lines.
   if (at !== undefined && !(at >= 0)) throw new Error('--at must be 0 or more seconds of the Final');
   const host = config.url && new URL(config.url).host;
   const looks = await Promise.all(refs.map(ref => loadLook(ref)));
@@ -551,7 +554,8 @@ export async function renderTake(directory) {
     const kept = new Set(pending.map(({ file }) => file));
     await Promise.all(Object.values(LOOP_FORMATS).filter(({ file }) => !kept.has(file)).map(({ file }) => fs.rm(join(dir, file), { force: true })));
     await writeSubtitles(dir, render.subtitles?.map(({ frames, ...cue }) => cue) ?? null);
-    const loop = plan && { start: plan.start, end: plan.end, back: plan.back, files: written.map(({ path, ...report }) => report) };
+    // The Loop leaves the Start card out, so its span moves by it in Final seconds.
+    const opening = render.startCard?.end ?? 0, loop = plan && { start: opening + plan.start, end: opening + plan.end, back: plan.back, files: written.map(({ path, ...report }) => report) };
     await writeJson(join(dir, 'render.json'), { ...render, ...(loop && { loop }) });
     await fs.rm(join(dir, 'verification.json'), { force: true });
     await writeJson(join(dir, 'project.json'), { ...project, status: 'rendered' });
@@ -573,7 +577,7 @@ function audioProblems(media, plays) {
 
 /**
  * What stops the Final from playing the Narration as placed: a missing or undecodable audio track or
- * Line, Lines that do not fit (`timing`, end-card.js finalTiming, its Lines in Final time), subtitle files
+ * Line, Lines that do not fit (`timing`, cards.js finalTiming, its Lines in Final time), subtitle files
  * that do not match the Lines, and burned-in Subtitles Render did not draw for a Line.
  */
 async function narrationProblems(dir, edit, media, timing) {
@@ -674,12 +678,12 @@ export async function verifyTake(directory) {
   const { project, config, timeline, edit, narration } = await loadTake(dir);
   const spoken = narrationForRender(edit, narration, dir);
   const media = await inspectFinal(join(dir, 'final.mp4'), spoken?.lines ?? []);
-  const { fps } = edit.output, map = timeMap(edit.fastForward, project.duration);
+  const { fps } = edit.output;
   // Each Line in Final time, as long as its measured audio; one whose audio does not decode is left out. The
-  // Final runs on after the Take for its End card, which holds until its Lines end.
+  // Final opens with its Start card and runs on after the Take for its End card, each holding until its Lines end.
   const measured = new Map(media.lines.map(line => [line.id, line.duration]));
-  const timing = finalTiming({ map, fps, endCard: edit.endCard, lines: (spoken?.lines ?? []).filter(line => measured.get(line.id) !== undefined).map(line => ({ ...line, duration: measured.get(line.id) })) });
-  const spokenInFinal = timing.lines, rendered = await readIfPresent(join(dir, 'render.json'));
+  const timing = finalTiming({ fastForward: edit.fastForward, duration: project.duration, fps, startCard: edit.startCard, endCard: edit.endCard, lines: (spoken?.lines ?? []).filter(line => measured.get(line.id) !== undefined).map(line => ({ ...line, duration: measured.get(line.id) })) });
+  const { map } = timing, spokenInFinal = timing.lines, rendered = await readIfPresent(join(dir, 'render.json'));
   const expected = { ...outputSize(edit), fps, frames: timing.frames };
   // The Final has audio when it places Lines, hears Sound or plays a click sound.
   let audio = [];
@@ -694,7 +698,8 @@ export async function verifyTake(directory) {
     media.decodedFrames !== media.packets ? `only ${media.decodedFrames} of ${media.packets} frames decoded` : null,
     ...audio,
     ...(spoken ? [] : timing.problems),
-    timing.card && !(rendered?.endCard?.frames?.[0] === timing.take.frames && rendered.endCard.frames[1] === timing.frames - 1) ? `the End card was not drawn from frame ${timing.take.frames} to the last; render again` : null,
+    timing.startCard && !(rendered?.startCard?.frames?.[0] === 0 && rendered.startCard.frames[1] === timing.startCard.frames - 1) ? `the Start card was not drawn from the first frame to frame ${timing.startCard.frames - 1}; render again` : null,
+    timing.endCard && !(rendered?.endCard?.frames?.[0] === timing.frames - timing.endCard.frames && rendered.endCard.frames[1] === timing.frames - 1) ? `the End card was not drawn from frame ${timing.frames - timing.endCard.frames} to the last; render again` : null,
     ...soundProblems(edit.sound, { ...take, lines: spokenInFinal, fastForward: edit.fastForward }),
     ...clickSoundProblems(edit.clickSound),
   ].filter(Boolean);
@@ -718,12 +723,13 @@ export async function verifyTake(directory) {
     warnings: [...(timeline.windows ? [] : capture.tabs.flatMap(stats => captureWarnings(stats, { scale: config.capture.resolutionScale, fps: config.capture.fps }, several ? tabOf(stats.tab) : null))), ...timelineWarnings(timeline), ...maskWarnings(edit.masks, timeline.elements), ...(timeline.windows ? desktopWarnings(timeline, capture.tabs[0]) : []),
       ...soundWarnings({ volume: edit.sound.volume, heard, lines: spokenInFinal, powers })],
     sources: capture.tabs.map(stats => ({ tab: stats.tab, settings: stats.settings, ...summarizeFrames(stats), ...(stats.pageFrames && { pageFramesPerSecond: stats.pageFrames }) })), fullDecode: 'passed',
-    ...(spoken && { narration: { lines: spoken.lines.map(({ id, start, endCard }) => ({ id, ...(endCard !== undefined ? { endCard } : { start }), duration: lines.find(line => line.id === id).duration })), subtitles: SUBTITLE_FILES.map(([name]) => name), burned: burnsIn(edit.subtitles) } }),
-    ...(timing.card && { endCard: { start: timing.card.start, end: timing.card.end } }),
+    ...(spoken && { narration: { lines: spoken.lines.map(line => ({ id: line.id, ...(cardOf(line) ? { [cardOf(line)]: line[cardOf(line)] } : { start: line.start }), duration: lines.find(each => each.id === line.id).duration })), subtitles: SUBTITLE_FILES.map(([name]) => name), burned: burnsIn(edit.subtitles) } }),
+    ...(timing.startCard && { startCard: { start: timing.startCard.start, end: timing.startCard.end } }),
+    ...(timing.endCard && { endCard: { start: timing.endCard.start, end: timing.endCard.end } }),
     // The Loop's span in Final seconds, and each of its files with its size in bytes.
-    ...(plan && { loop: { start: plan.start, end: plan.end, files: loopFiles } }),
+    ...(plan && { loop: { start: timing.take.start + plan.start, end: timing.take.start + plan.end, files: loopFiles } }),
     // Spans of the Take to suggest to the user as Fast-forwards, never applied here.
-    deadTime: deadTime(timeline, edit, map, spokenInFinal.filter(line => line.endCard === undefined), rendered?.textScale),
+    deadTime: deadTime(timeline, edit, map, spokenInFinal.filter(line => cardOf(line) === null), rendered?.textScale),
   };
   await writeJson(join(dir, 'verification.json'), verification);
   await writeJson(join(dir, 'project.json'), { ...project, status: 'verified' });

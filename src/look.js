@@ -7,7 +7,7 @@ import { absolute, bundle, codeRefs, fileRefs } from './styles.js';
 
 /**
  * A Look is the part of an Edit that does not depend on one Take: everything except camera targets and scrolls,
- * the address bar's url and its changes, the Title's words, the End card's words and logo, where popups sit, the frame rate, the Shortcuts, the fast-forwards, the masks, where the Cursor is hidden, where Sound is heard, the Narration's Lines and the Loop. A
+ * the address bar's url and its changes, the Title's words, the Start card's and End card's words and logo, where popups sit, the frame rate, the Shortcuts, the fast-forwards, the masks, where the Cursor is hidden, where Sound is heard, the Narration's Lines and the Loop. A
  * Look may also name the `viewport` a page is captured at, which `record --look` reads and the Edit never holds. A
  * Look sets only what it names, and is not validated.
  */
@@ -17,7 +17,7 @@ export const mergeLook = merge;
 export function lookFromEdit(edit) {
   const { schemaVersion, narration, shortcuts, fastForward, masks, cursorHidden, loop, sound: { heard, ...sound } = {}, output: { fps, ...output } = {}, frame, camera: { targets, scrolls, ...camera } = {}, tabs: { placement, ...tabs } = {}, ...rest } = edit;
   const { url, urls, ...styling } = frame ?? {};
-  return { ...rest, output, frame: styling, camera, tabs, sound, title: withContent(edit.title), endCard: withContent(edit.endCard) };
+  return { ...rest, output, frame: styling, camera, tabs, sound, title: withContent(edit.title), startCard: withContent(edit.startCard), endCard: withContent(edit.endCard) };
 }
 
 /** A Look as the `viewport` it captures a page or an App's Desktop at, for Capture, and the `styling` an Edit takes from it. */
@@ -29,7 +29,7 @@ export function lookParts(look) {
 /**
  * The Edit with a Look adopted. Camera targets, the frame rate, the Shortcuts, the fast-forwards, the
  * masks, where the Cursor is hidden, where Sound is heard, the Lines and where popups sit stay; the address bar keeps its url and changes, else shows `host`,
- * and the Title keeps its words, and the End card its words and logo.
+ * and the Title keeps its words, and each card its words and logo.
  * The Look's viewport is for Capture: a recorded page keeps its own, and the window is fitted again (ADR 0013).
  */
 export function applyLook(edit, look, host) {
@@ -37,6 +37,7 @@ export function applyLook(edit, look, host) {
   next.frame = { ...next.frame, url: edit.frame?.url ?? host, ...(edit.frame?.urls && { urls: edit.frame.urls }) };
   if (edit.tabs?.placement) next.tabs = { ...next.tabs, placement: edit.tabs.placement };
   next.title = withContent(next.title, contentOf(edit.title));
+  next.startCard = withContent(next.startCard, contentOf(edit.startCard));
   next.endCard = withContent(next.endCard, contentOf(edit.endCard));
   return next;
 }

@@ -33,7 +33,7 @@ const pageFiles = {
   '/desktop.js': { path: fileURLToPath(new URL('./desktop.js', import.meta.url)), type: 'text/javascript' },
   '/sound.js': { path: fileURLToPath(new URL('./sound.js', import.meta.url)), type: 'text/javascript' },
   '/click-sound.js': { path: fileURLToPath(new URL('./click-sound.js', import.meta.url)), type: 'text/javascript' },
-  '/end-card.js': { path: fileURLToPath(new URL('./end-card.js', import.meta.url)), type: 'text/javascript' },
+  '/cards.js': { path: fileURLToPath(new URL('./cards.js', import.meta.url)), type: 'text/javascript' },
   '/encoders.js': { path: fileURLToPath(new URL('./encoders.js', import.meta.url)), type: 'text/javascript' },
   '/loop.js': { path: fileURLToPath(new URL('./loop.js', import.meta.url)), type: 'text/javascript' },
   '/gif.js': { path: fileURLToPath(new URL('./gif.js', import.meta.url)), type: 'text/javascript' },
@@ -111,17 +111,16 @@ async function withRenderPage({ files = {}, writable = {}, what }, task) {
 }
 
 const FONT = /\.(woff2?|ttf|otf)$/i;
-// Each stylesheet's keys CueTake reads itself, and what it lays out: the Title's words in `.title`; the End
-// card's logo in `img.logo` over its words in `.words`, inside `.end-card`. Every other key is a custom property
+// Each stylesheet's keys CueTake reads itself, and what it lays out: the Title's words in `.title`; a card's
+// logo in `img.logo` over its words in `.words`, inside `.start-card` or `.end-card`. Every other key is a custom property
 // for its stylesheet. The render page's OWN_KEYS (render-page.js) lists the keys every item shares; neither
 // module can import the other.
 const ITEM_KEYS = ['css', 'shader', 'html', 'files', 'ref', 'kind', 'url', 'shaderUrl'];
+const cardMarkup = (name, item) => `<div class="${name}">${item.logo ? `<img class="logo" src="${item.logo}">` : ''}${item.html !== undefined ? `<div class="words">${item.html}</div>` : ''}</div>`;
 const SHEETS = {
   title: { keys: new Set(ITEM_KEYS), markup: item => `<div class="title">${item.html}</div>` },
-  endCard: {
-    keys: new Set([...ITEM_KEYS, 'logo', 'seconds']),
-    markup: item => `<div class="end-card">${item.logo ? `<img class="logo" src="${item.logo}">` : ''}${item.html !== undefined ? `<div class="words">${item.html}</div>` : ''}</div>`,
-  },
+  startCard: { keys: new Set([...ITEM_KEYS, 'logo', 'seconds']), markup: item => cardMarkup('start-card', item) },
+  endCard: { keys: new Set([...ITEM_KEYS, 'logo', 'seconds']), markup: item => cardMarkup('end-card', item) },
 };
 // An element its stylesheet gives `--layer`, or its words mark `data-layer`, is a layer of its own; its children do not inherit it.
 const LAYER_PROPERTY = '@property --layer { syntax: "*"; inherits: false; } [data-layer] { --layer: 1; }';
@@ -129,7 +128,7 @@ const HIDE_LAYERS = '[data-cuetake-layer], [data-cuetake-layer] * { visibility: 
 const ONLY_LAYER = i => `html, body { background: transparent !important; } html, body, body * { visibility: hidden !important; } [data-cuetake-layer="${i}"], [data-cuetake-layer="${i}"] * { visibility: visible !important; }`;
 
 /**
- * The Title or End card (`what`; a `{ css, html, logo?, files, ... }` item as forRender serves it) laid out at
+ * The Title, Start card or End card (`what`; a `{ css, html, logo?, files, ... }` item as forRender serves it) laid out at
  * `size` { width, height, scale }: its box in 1080p pixels, the band above the window or the whole Final, and
  * output pixels per one. A page of its own in the render page's browser lays it out (SHEETS) in the box's body,
  * styled by the stylesheet, with each font in `files` a font family named by its key, each other file a custom

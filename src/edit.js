@@ -55,7 +55,13 @@ export const DEFAULT_STYLE = {
   // its `shader`, the built-in `rise` unless it names one (styles.js). Without `css` no Title shows, even
   // when the Take has words; a Look holds only the styling, or `false`.
   title: false,
-  // The End card (end-card.js): the Take's words (`html`) and `logo` (an image file), which only the Edit
+  // The Start card (cards.js): the Take's words (`html`) and `logo` (an image file), which only the Edit
+  // holds, laid out over the whole Final before the Take by `{ css }`, a stylesheet or the built-in
+  // `start-card`, and animated by its `shader`, the built-in `overture` unless it names one, which hands
+  // over to the Take's first frame; for `seconds` (3) or until its own Lines end. Without `css` none shows;
+  // a Look holds only the styling, or `false`.
+  startCard: false,
+  // The End card (cards.js): the Take's words (`html`) and `logo` (an image file), which only the Edit
   // holds, laid out over the whole Final after the Take by `{ css }`, a stylesheet or the built-in
   // `end-card`, and animated by its `shader`, the built-in `finale` unless it names one, which takes the
   // Take's held last frame away; for `seconds` (3) or until its own Lines end. Without `css` none shows; a
@@ -83,11 +89,11 @@ export function merge(base, over) {
   return merged;
 }
 
-// What an item shows of the Take, as opposed to how it is styled: the Title's and End card's words, and the End card's logo.
+// What an item shows of the Take, as opposed to how it is styled: the Title's and each card's words, and a card's logo.
 const CONTENT = ['html', 'logo'];
 
 /**
- * The Title or End card with the Take's `content` (`{ html, logo }`) around the styling `item` names, kept
+ * The Title, Start card or End card with the Take's `content` (`{ html, logo }`) around the styling `item` names, kept
  * apart from it as the address bar's url is from the frame's styling: content in `item` is dropped, and
  * without content the item is its styling, or `false` when nothing draws it.
  */
@@ -98,7 +104,7 @@ export function withContent(item, content = {}) {
   return 'css' in styling ? styling : false;
 }
 
-/** What the Title or End card `item` shows of the Take: its `html` and `logo`. */
+/** What the Title, Start card or End card `item` shows of the Take: its `html` and `logo`. */
 export const contentOf = item => Object.fromEntries(Object.entries(isObject(item) ? item : {}).filter(([key]) => CONTENT.includes(key)));
 
 /** The Timeline's events of `type`, each lasting from `t` to `end` or to the end of the Take, as the Edit's spans `{ start, end? }`. */
@@ -195,6 +201,6 @@ export function createEdit(config, timeline, focus, wide = []) {
     sound: { heard: spansOf(timeline, 'soundHeard') },
     masks: timeline.events.filter(event => event.type === 'mask').map(({ type, t, end, effect, element, ...params }) => ({ effect, element, start: t, ...(end !== null && end !== undefined && { end }), ...params })),
     narration: { lines: timeline.events.filter(event => event.type === 'say').map(event => ({ id: event.id, start: event.t })) },
-    title: config.title, endCard: withContent(config.endCard), loop: config.loop,
+    title: config.title, startCard: withContent(config.startCard), endCard: withContent(config.endCard), loop: config.loop,
   });
 }

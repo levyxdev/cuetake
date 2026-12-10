@@ -23,20 +23,22 @@ export const BUILTINS = {
   subtitles: { file: 'subtitles.js', params: { fontSize: 56, weight: 600, color: '#ffffff', stroke: '#000000', strokeWidth: 4, shadow: '#00000066', shadowBlur: 8, shadowOffset: 2, band: '', padding: 14, bottom: 40, below: null } },
   'fast-forward': { file: 'fast-forward.js', params: { fontSize: 30, color: '#ffffff', background: ['#7c5cff', '#ff5c9a'], inset: 24 } },
   title: { file: 'title.css', params: { fontSize: 56, weight: 700, color: '#ffffff', shadow: '0 4px 16px #00000099', top: 240 } },
+  'start-card': { file: 'start-card.css', params: { fontSize: 84, weight: 700, color: '#ffffff', shadow: '0 4px 16px #00000099', logoHeight: 150, gap: 56 } },
   'end-card': { file: 'end-card.css', params: { fontSize: 76, weight: 700, color: '#ffffff', shadow: '0 4px 16px #00000099', logoHeight: 150, gap: 56 } },
   rise: { file: 'rise.glsl', params: { delay: 0.15, entrance: 0.6, stagger: 0.12, rise: 16, blur: 8, sweep: 0.9 } },
+  overture: { file: 'overture.glsl', params: { background: true, dim: 0.4, backgroundBlur: 8, delay: 0.3, entrance: 0.8, stagger: 0.12, rise: 24, blur: 12, glow: 0.6, enter: 0.7, recede: 0.9, takeBlur: 16 } },
   finale: { file: 'finale.glsl', params: { background: true, dim: 0.4, backgroundBlur: 8, exit: 0.7, recede: 0.9, takeBlur: 16, delay: 0.3, entrance: 0.8, stagger: 0.12, rise: 24, blur: 12, glow: 0.6, breathe: 0.25 } },
 };
 /** The shader that animates each stylesheet item from its layout, unless the item names its own. */
-export const SHEET_SHADERS = { title: 'rise', endCard: 'finale' };
-// A Title and an End card are laid out by a stylesheet (`css`), which runs no code, and animated by a shader.
+export const SHEET_SHADERS = { title: 'rise', startCard: 'overture', endCard: 'finale' };
+// A Title and each card are laid out by a stylesheet (`css`), which runs no code, and animated by a shader.
 export const KINDS = ['shader', 'draw', 'image', 'css'];
 export const isFile = ref => typeof ref === 'string' && extname(ref) !== '';
 
 /** Every drawn item an Edit or (partial) Look holds. */
 function items(style) {
-  const { frame, cursor, clickEffect, keycaps, subtitles, fastForwardBadge, title, endCard } = style ?? {};
-  return [...(Array.isArray(frame?.background) ? frame.background : []), ...(Array.isArray(frame?.effects) ? frame.effects : []), frame?.chrome, cursor, clickEffect, keycaps, subtitles, fastForwardBadge, title, endCard]
+  const { frame, cursor, clickEffect, keycaps, subtitles, fastForwardBadge, title, startCard, endCard } = style ?? {};
+  return [...(Array.isArray(frame?.background) ? frame.background : []), ...(Array.isArray(frame?.effects) ? frame.effects : []), frame?.chrome, cursor, clickEffect, keycaps, subtitles, fastForwardBadge, title, startCard, endCard]
     .filter(item => item && typeof item === 'object');
 }
 
@@ -47,9 +49,9 @@ export function mapFiles(style, map) {
     for (const key of KINDS) if (isFile(item[key])) item[key] = map(item[key]);
     if (item.files) item.files = Object.fromEntries(Object.entries(item.files).map(([name, ref]) => [name, isFile(ref) ? map(ref) : ref]));
   }
-  // A click sound names its file as `src`, and an End card its logo as `logo`.
+  // A click sound names its file as `src`, and a card its logo as `logo`.
   if (isFile(copy?.clickSound?.src)) copy.clickSound.src = map(copy.clickSound.src);
-  if (isFile(copy?.endCard?.logo)) copy.endCard.logo = map(copy.endCard.logo);
+  for (const card of [copy?.startCard, copy?.endCard]) if (isFile(card?.logo)) card.logo = map(card.logo);
   return copy;
 }
 
@@ -97,8 +99,8 @@ export const contentType = path => PAGE_TYPES[extname(path).toLowerCase()] ?? 'a
 
 /**
  * The Edit as the render page reads it: each drawing becomes a URL under `/files/` (with its built-in
- * parameters underneath the item's own), and so do a click sound's file, as its `url`, and an End card's
- * logo, in its place. A stylesheet item, the Title or End card, is served as its stylesheet's `url` and its
+ * parameters underneath the item's own), and so do a click sound's file, as its `url`, and a card's
+ * logo, in its place. A stylesheet item, the Title or a card, is served as its stylesheet's `url` and its
  * shader's `shaderUrl`, the built-in SHEET_SHADERS names when it names none, with the parameters of both
  * built-ins underneath its own. Refs resolve against `dir`; `files` collects the served names and paths, and
  * may be shared by several Edits.
@@ -126,6 +128,6 @@ export function forRender(edit, dir, files = {}) {
     if (item.files) item.files = Object.fromEntries(Object.entries(item.files).map(([name, file]) => [name, serve(resolve(dir, file))]));
   }
   if (isFile(copy.clickSound?.src)) copy.clickSound.url = serve(resolve(dir, copy.clickSound.src));
-  if (isFile(copy.endCard?.logo)) copy.endCard.logo = serve(resolve(dir, copy.endCard.logo));
+  for (const card of [copy.startCard, copy.endCard]) if (isFile(card?.logo)) card.logo = serve(resolve(dir, card.logo));
   return { edit: copy, files };
 }

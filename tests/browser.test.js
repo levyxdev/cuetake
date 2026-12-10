@@ -2113,6 +2113,96 @@ test('a Preview shows the End card at a moment of the Final after the Take, and 
   } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 60_000);
 
+/**
+ * A Take a second long whose square is red for its first half and green after, and whose Edit opens on a Start card over a white
+ * Background: the green logo endCardTake lays out, a layer of its own, in the middle of the Final.
+ */
+async function startCardTake(dir, browser) {
+  const { timeline, closing } = await endCardTake(dir, browser), sourcePath = join(dir, 'turning.webm');
+  await fs.writeFile(sourcePath, await syntheticSource(browser, 1, 0.5));
+  const opening = card => { const { endCard, ...edit } = closing(); return { ...edit, startCard: { ...endCard, ...card } }; };
+  return { sourcePath, timeline, opening };
+}
+
+test('Render opens the Final on the Start card, its shader handing over from the layers to the Take\'s held first frame, and plays the Take after it', async () => {
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-start-card-'));
+  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  try {
+    const { sourcePath, timeline, opening } = await startCardTake(dir, browser), outputPath = join(dir, 'final.mp4');
+    // The logo over the Background for half a second, then a crossfade to the Take over the Background.
+    await fs.writeFile(join(dir, 'handover.glsl'), `void main() {
+  vec2 px = pixel();
+  float k = clamp((uTime - 0.5) / (uDuration - 0.5), 0.0, 1.0);
+  vec4 bg = backgroundAt(px, 0.0), logo = layerAt(0, px, 0.0), take = takeAt(px, 0.0);
+  color = vec4(mix(logo.rgb + bg.rgb * (1.0 - logo.a), take.rgb + bg.rgb * (1.0 - take.a), k), 1.0);
+}`);
+    const render = card => renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline, ...forRender(opening(card), dir) });
+    // The middle of the Final, where the logo sits; a corner, where the Background shows on the card and the page in the Take; the square.
+    const at = async t => pixelsAt(browser, await extractFrame(outputPath, t), [[160, 120], [6, 6], [250, 110]]);
+    const handed = await render({ shader: 'handover.glsl' });
+    expect(handed).toMatchObject({ frames: 60, startCard: { start: 0, end: 1, frames: [0, 29] } });
+    expect(handed.endCard).toBeUndefined();
+    expect((await inspectFinal(outputPath)).decodedFrames).toBe(60);
+    const [card, handing, started, later] = [await at(0.25), await at(0.97), await at(1.05), await at(1.8)];
+    expect(card[0][1]).toBeGreaterThan(220); expect(card[0][0]).toBeLessThan(40);
+    expect(Math.min(...card[1], ...card[2])).toBeGreaterThan(220);
+    // As it hands over, the card shows the Take's first frame, its square still red, which the Take then plays on from.
+    expect(Math.max(...handing[0], ...handing[1])).toBeLessThan(60); expect(handing[2][0]).toBeGreaterThan(180);
+    expect(Math.max(...started[0], ...started[1])).toBeLessThan(40); expect(started[2][0]).toBeGreaterThan(200);
+    expect(later[2][1]).toBeGreaterThan(200); expect(later[2][0]).toBeLessThan(80);
+    // The built-in overture: black without the Background, the logo landed, and no Take until the card ends when it cuts.
+    await render({ seconds: 2, background: false, enter: 0 });
+    const [landed, last, cut] = [await at(1.5), await at(1.95), await at(2.05)];
+    expect(landed[0][1]).toBeGreaterThan(200); expect(Math.max(...landed[1], ...landed[2])).toBeLessThan(40);
+    expect(Math.max(...last[1], ...last[2])).toBeLessThan(40);
+    expect(cut[2][0]).toBeGreaterThan(200); expect(Math.max(...cut[0])).toBeLessThan(40);
+    // Handing over, its last frame is all but the Take's first.
+    await render({ seconds: 2 });
+    const [arrived] = [await at(1.95)];
+    expect(Math.max(...arrived[0], ...arrived[1])).toBeLessThan(60); expect(arrived[2][0]).toBeGreaterThan(160);
+  } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 180_000);
+
+test('a Start card holds until its own Lines end, spoken and subtitled over it, and the Take\'s Lines come after it', async () => {
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-start-card-lines-'));
+  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  try {
+    const { sourcePath, timeline, opening } = await startCardTake(dir, browser), outputPath = join(dir, 'final.mp4');
+    await fs.writeFile(join(dir, 'hello.wav'), toneWav(0.4));
+    await fs.writeFile(join(dir, 'a.wav'), toneWav(0.5));
+    const lines = withRows([
+      { id: 'hello', startCard: 0.2, text: 'Meet CueTake.', path: join(dir, 'hello.wav') },
+      { id: 'a', start: 0.2, text: 'Open the editor.', path: join(dir, 'a.wav') },
+    ], 'en');
+    const render = await renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline, ...forRender(opening({ background: false }), dir), narration: { volume: 1, lines } });
+    // 0.2 s into the Start card, 0.4 s long, and a second's beat: 1.6 s, 48 frames, before the Take's 30.
+    expect(render.frames).toBe(78);
+    expect(render.startCard).toEqual({ start: 0, end: 1.6, frames: [0, 47] });
+    expect(render.lines).toEqual([{ id: 'hello', startCard: 0.2, start: 0.2, duration: 0.4 }, { id: 'a', start: 1.8, duration: 0.5 }]);
+    expect(render.subtitles.find(cue => cue.id === 'hello')).toMatchObject({ start: 0.2, rows: ['Meet CueTake.'], frames: [6, expect.any(Number)] });
+    expect(render.subtitles.find(cue => cue.id === 'a').frames[0]).toBe(54);
+    const onsets = await audioOnsets(browser, outputPath, [0, 1]);
+    expect(Math.abs(onsets[0] - 0.2)).toBeLessThan(0.005); expect(Math.abs(onsets[1] - 1.8)).toBeLessThan(0.005);
+  } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 120_000);
+
+test('a Preview shows the Start card at a moment before the Take, and the Take at the moments after it', async () => {
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-start-card-preview-'));
+  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  try {
+    const { sourcePath, timeline, opening } = await startCardTake(dir, browser);
+    const preview = (at, card = {}) => composePreview({ sources: [sourcePath], timeline, at, ...previewOf(dir, [['current', opening(card)]]) });
+    const [card] = await pixelsAt(browser, await preview(0.9, { seconds: 2 }), [[160, 120]]);
+    expect(card[1]).toBeGreaterThan(220);
+    // 0.1 s into the Take its square is red; without --at the Preview shows its last moment, the square green.
+    const [, early] = await pixelsAt(browser, await preview(2.1, { seconds: 2 }), [[160, 120], [250, 110]]);
+    expect(early[0]).toBeGreaterThan(200);
+    const [, end] = await pixelsAt(browser, await preview(null, { seconds: 2 }), [[160, 120], [250, 110]]);
+    expect(end[1]).toBeGreaterThan(200); expect(end[0]).toBeLessThan(80);
+    await expect(preview(3.5, { seconds: 2 })).rejects.toThrow('--at must be between 0 and 3 seconds of the Final');
+  } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 60_000);
+
 test('an End card\'s layers are the elements its stylesheet gives --layer or its words mark data-layer, a layer inside another part of it, in document order, and its shader receives them with its accent', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-end-card-layers-'));
   const browser = await chromium.launch({ headless: true, channel: 'chromium' });
