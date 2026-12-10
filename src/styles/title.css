@@ -1,10 +1,12 @@
 /*
  * The Title: the Take's words, in `.title`, centered in the band between the top of the Final and the
  * window, and kept `top` from the top of the Final when the band is tall enough; by default bold and
- * white with a soft shadow. The page is the band in 1080p pixels; each parameter of the item is a custom
- * property on :root, such as var(--fontSize). Fonts in `files` are font families named by their key;
- * images are custom properties holding url(), such as var(--texture).
- * Parameters: fontSize, weight, color, shadow (a text-shadow), top.
+ * white with a soft shadow, its `<b>` words turning from white to the accent. The page is the band in
+ * 1080p pixels; each parameter of the item is a custom property on :root, such as var(--fontSize), and
+ * CueTake sets --accent, the Background's hue lit (the shader's uAccent). Fonts in `files` are font
+ * families named by their key; images are custom properties holding url(), such as var(--texture).
+ * Give an element --layer to bring it in after the rest.
+ * Parameters: fontSize, weight, color, shadow (a drop shadow), top.
  */
 html, body { margin: 0; height: 100%; }
 body {
@@ -14,7 +16,8 @@ body {
 }
 .title {
   font: var(--weight) calc(var(--fontSize) * 1px) / 1.2 -apple-system, "PingFang SC", "Helvetica Neue", system-ui, sans-serif;
-  color: var(--color);
+  color: var(--color); letter-spacing: -0.015em;
   text-align: center;
-  text-shadow: var(--shadow);
+  filter: drop-shadow(var(--shadow));
 }
+.title b { background: linear-gradient(100deg, var(--color), var(--accent)); -webkit-background-clip: text; background-clip: text; color: transparent; }

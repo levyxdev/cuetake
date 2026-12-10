@@ -13,5 +13,5 @@ What the page itself does plays at the Final moment's Source time: the Source fr
 ## Consequences
 
 - `render.json` reports times in the Final; `subtitles.srt` and `.vtt` are timed to the Final; `preview --at` takes seconds of the Final.
-- A Line placed on the End card starts `endCard` seconds after it appears, and the End card's length and transition are Final seconds (end-card.js).
+- A Line placed on the End card starts `endCard` seconds after it appears, and the End card's length and the times its shader reads are Final seconds (end-card.js).
 - While the camera follows the Cursor during a Fast-forward, the Cursor can briefly move faster than the camera follows it and leave the view.

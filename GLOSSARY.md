@@ -97,11 +97,11 @@ What fills the Final around the window: a list of image and shader layers, each 
 _Avoid_: backdrop, wallpaper, gradient
 
 **Title**:
-The words a Take shows above the window throughout its Final, such as the demo's name, styled by the Look.
+The words a Take shows above the window throughout it, such as the demo's name, rising into place as the Final starts and leaving with the Take for an End card, styled and animated by the Look.
 _Avoid_: heading, headline, caption
 
 **End card**:
-The card a Final closes on after its Take ends, such as a logo, an address and a call to action, with its words from the Edit and its styling from the Look.
+The card a Final closes on after its Take ends, such as a logo, an address and a call to action, coming in as the Take leaves, with its words from the Edit and its styling and animation from the Look.
 _Avoid_: outro, end screen, closing slide
 
 **Cursor**:

@@ -41,7 +41,7 @@ Every Source records its Tab's Sound, which the Final plays only in the Edit's `
 - `sound.js`: what stops the Edit's Sound from being heard as placed, where its spans fall in Final time, and verify's warnings about how loud they are; shared by Node and the render page.
 - `masks.js`: which Masks show at each moment, where their element's boxes are, and what stops one from being drawn; shared by Node and the render page.
 - `time-map.js`: the map between Final and Source time that fast-forwards make, and what moves to Final time; shared by Node and the render page.
-- `end-card.js`: the Final's length, the End card after the Take and how it comes in, and where each Line falls, in the Take or on the End card; shared by Node and the render page.
+- `end-card.js`: the Final's length, the End card after the Take, and where each Line falls, in the Take or on the End card; shared by Node and the render page. Render lays the Title and End card out in layers (render.js `rasterizeSheet`) and draws them with their shaders, the End card's over the Take's held last frame (render-page.js `loadSheet`).
 - `styles.js` / `styles/`: built-in styling files, and the file refs an Edit or Look names (copying, serving).
 - `home.js`: the Home, where Scenarios, Takes and Looks live: `CUETAKE_HOME`, which the skill's launcher sets for a skill installed in a project, else the user Home (ADR 0011).
 - `look.js`: saving, listing and adopting Looks, in the Home and then the user Home.
