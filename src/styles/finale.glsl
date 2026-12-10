@@ -4,9 +4,8 @@
 // of the accent drifts over it. From `delay` seconds the layers (layerAt; the base, then each element its
 // stylesheet gives `--layer`: the logo, then each element of the words in the built-in layout) rise in one
 // after another, `stagger` seconds apart, each easing up `rise` 1080p pixels as a blur of `blur` clears over
-// `entrance` seconds, over a halo of the accent (`glow`) that swells by `breathe` once they have landed. Once
-// the last layer, the call to action in the built-in layout, has landed, a light sweeps across it over
-// `sweep` seconds (0 for none). Lengths are in 1080p pixels, times in seconds of the End card.
+// `entrance` seconds, over a halo of the accent (`glow`) that swells by `breathe` once they have landed.
+// Lengths are in 1080p pixels, times in seconds of the End card.
 
 float easeOut(float x) { x = clamp(x, 0.0, 1.0); return 1.0 - pow(1.0 - x, 3.0); }
 float easeInOut(float x) { x = clamp(x, 0.0, 1.0); return x * x * (3.0 - 2.0 * x); }
@@ -37,16 +36,8 @@ void main() {
     c += uAccent * layerAt(i, px - vec2(0.0, (1.0 - e) * rise * uUnit), 48.0 * uUnit).a * glow * 0.6 * e * breath;
   }
   for (int i = 0; i < LAYERS; i++) {
-    float start = delay + stagger * float(i), e = easeOut((uTime - start) / entrance);
+    float e = easeOut((uTime - delay - stagger * float(i)) / entrance);
     vec4 l = layerAt(i, px - vec2(0.0, (1.0 - e) * rise * uUnit), (1.0 - e) * blur * uUnit) * e;
-    if (i == LAYERS - 1 && sweep > 0.0) {
-      // Once the last layer has landed, a light leaning right crosses its box.
-      float s = (uTime - start - entrance) / sweep;
-      vec4 box = uLayerBox[i];
-      float across = (px.x - box.x + (box.y + box.w - px.y) * 0.5) / (box.z + box.w * 0.5);
-      float band = s > 0.0 && s < 1.0 ? exp(-pow((across - mix(-0.2, 1.2, s)) / 0.08, 2.0)) : 0.0;
-      l.rgb = mix(l.rgb, vec3(l.a), band * 0.75);
-    }
     c = l.rgb + c * (1.0 - l.a);
   }
   color = vec4(c, 1.0);
