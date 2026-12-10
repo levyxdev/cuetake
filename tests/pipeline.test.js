@@ -10,7 +10,7 @@ import { fitZoom, cropAround, zoomSegments, cameraTrack } from '../src/camera.js
 import { cameraTargets, createEdit, DEFAULT_STYLE, withDefaults, addressBar, addressOf, merge } from '../src/edit.js';
 import { pointerAt, presses, sparksAt, heldSpans, pressScale, shapeAt, drawnShape, cursorTrack, cursorHiddenSpans, cursorHiddenAt } from '../src/cursor.js';
 import { random, reachMs, reach, landing, pauseMs, typingDelays, scrollMs } from '../src/motion.js';
-import { atShortSide, layout, windowBox, cameraView, onScreen, cueOnTop, brandHue, brandColor, previewSheet } from '../src/stage.js';
+import { atShortSide, layout, windowBox, cameraView, onScreen, cueOnTop, brandHue, brandColor, accentColor, previewSheet } from '../src/stage.js';
 import { draw as drawSubtitles } from '../src/styles/subtitles.js';
 import { draw as drawKeycaps } from '../src/styles/keycaps.js';
 import { exposure, moments, cropAt, shutterOf } from '../src/shutter.js';
@@ -27,7 +27,7 @@ import { maskTrack, maskProblems, maskWarnings, mergedPast } from '../src/masks.
 import { soundProblems, heardInFinal, audioPowers, soundWarnings } from '../src/sound.js';
 import { clickPlays, clickSamples, clickSoundProblems, CLICK_LENGTH, RELEASE, UNDER_LINE } from '../src/click-sound.js';
 import { deadTime } from '../src/dead-time.js';
-import { finalTiming, finalCues, endCardAt, endCardProblems, END_CARD_BEAT } from '../src/end-card.js';
+import { finalTiming, finalCues, endCardProblems, END_CARD_BEAT } from '../src/end-card.js';
 import { loopPlan, loopCrop, loopCursor, loopHidden, loopFileProblems } from '../src/loop.js';
 import { gifWriter } from '../src/gif.js';
 import { finalCamera } from '../src/final-camera.js';
@@ -940,17 +940,15 @@ test('without an End card the Final ends with the Take, and a Line running past 
   expect(finalTiming({ map: timeMap([], 10), fps: 30, endCard: { css: 'end-card' } }).card).toBeNull();
 });
 
-test('an End card follows the Take for its own seconds, fading in over the Background by default', () => {
+test('an End card follows the Take for its own seconds', () => {
   const map = timeMap([{ start: 2, end: 6, rate: 4 }], 10), takeFrames = Math.round(map.duration * 30);
   const timing = finalTiming({ map, fps: 30, endCard: card });
   expect(timing.problems).toEqual([]);
   expect(timing.take).toEqual({ frames: takeFrames, end: takeFrames / 30 });
-  expect(timing.card).toEqual({ start: takeFrames / 30, end: (takeFrames + 90) / 30, frames: 90, in: { kind: 'fade', seconds: 0.6 }, background: true });
+  expect(timing.card).toEqual({ start: takeFrames / 30, end: (takeFrames + 90) / 30, frames: 90 });
   expect(timing.frames).toBe(takeFrames + 90);
-  expect(finalTiming({ map, fps: 30, endCard: { ...card, logo: 'logo.svg', html: undefined, seconds: 2, transition: 'cut', background: false } }).card)
-    .toMatchObject({ frames: 60, in: { kind: 'cut', seconds: 0 }, background: false });
-  // A logo alone shows one; a transition longer than the End card takes all of it.
-  expect(finalTiming({ map, fps: 30, endCard: { css: 'end-card', logo: 'logo.svg', seconds: 1, transition: { shrink: 2 } } }).card.in).toEqual({ kind: 'shrink', seconds: 1 });
+  // A logo alone shows one.
+  expect(finalTiming({ map, fps: 30, endCard: { css: 'end-card', logo: 'logo.svg', seconds: 2 } }).card).toMatchObject({ frames: 60 });
 });
 
 test('an End card with Lines of its own holds until the last ends, plus a beat, and the Take\'s Lines must end with the Take', () => {
@@ -984,28 +982,11 @@ test('an End card Line without an End card, or with a start in the Take too, and
     "Line 'both' has a start in the Take and one on the End card; keep one",
     "Line 'early' has endCard -1; use the seconds after the End card appears that it starts, 0 or more",
   ]);
-  expect(endCardProblems({ ...card, seconds: 0, transition: 'wipe', background: '#000000' })).toEqual([
-    'endCard.seconds is 0; use the seconds of the Final it holds, more than 0',
-    'endCard.transition is "wipe"; use "cut", { "fade": 0.6 } or { "shrink": 0.8 }, in seconds of the Final',
-    'endCard.background is "#000000"; use true to keep the Final\'s Background behind the End card or false to cover it, and give the End card its own color in its stylesheet',
-  ]);
+  expect(endCardProblems({ ...card, seconds: 0 })).toEqual(['endCard.seconds is 0; use the seconds of the Final it holds, more than 0']);
   expect(endCardProblems({ seconds: 0 })).toEqual([]);
-  const timing = finalTiming({ map, fps: 30, endCard: { ...card, transition: { fade: -1 } } });
+  const timing = finalTiming({ map, fps: 30, endCard: { ...card, seconds: -1 } });
   expect(timing.card).toBeNull();
   expect(timing.problems).toHaveLength(1);
-});
-
-test('an End card comes in over its transition: a fade crossfades over the Background, a shrink takes the window away, a cut shows it at once', () => {
-  const at = (endCard, t) => endCardAt(finalTiming({ map: timeMap([], 10), fps: 30, endCard }).card, t);
-  const near = ({ opacity, behind, scale }) => ({ opacity: expect.closeTo(opacity, 9), behind: expect.closeTo(behind, 9), scale: expect.closeTo(scale, 9) });
-  expect(at(card, 9.9)).toBeNull();
-  expect(at(card, 10)).toEqual({ opacity: 0, behind: 1, scale: 1 });
-  expect(at(card, 10.3)).toEqual(near({ opacity: 0.5, behind: 0.5, scale: 1 }));
-  expect(at(card, 11)).toEqual({ opacity: 1, behind: 0, scale: 1 });
-  // Over its own color the End card covers the Take, which stays under it.
-  expect(at({ ...card, background: false }, 10.3)).toEqual(near({ opacity: 0.5, behind: 1, scale: 1 }));
-  expect(at({ ...card, transition: { shrink: 1 } }, 10.5)).toEqual(near({ opacity: 0.5, behind: 0.5, scale: 0.8 }));
-  expect(at({ ...card, transition: 'cut' }, 10)).toEqual({ opacity: 1, behind: 0, scale: 1 });
 });
 
 test('without a loop the Edit makes no Loop; an empty one loops the whole Take as a GIF for a README and an MP4 for a page, in the Final\'s proportions', () => {
@@ -1805,6 +1786,17 @@ test('the brand color comes from the brand hue among neutral pixels, or is a neu
   expect(brandColor([250, 250, 250, 255])).toEqual([0.55, 0.56, 0.6]);
 });
 
+test('the accent of the Title and End card is the Background\'s brightest saturated hue, or the page\'s brand color under a colorless Background', () => {
+  const lit = [];
+  for (let i = 0; i < 80; i++) lit.push(12, 14, 12, 255);
+  for (let i = 0; i < 20; i++) lit.push(20, 160, 90, 255);
+  const [r, g, b] = accentColor(lit, [1, 0, 0]);
+  expect(g).toBeGreaterThan(b); expect(b).toBeGreaterThan(r);
+  // Bright enough to read as a glow over a dimmed Background.
+  expect(Math.max(r, g, b)).toBeGreaterThan(0.8);
+  expect(accentColor([30, 30, 30, 255, 240, 240, 240, 255], [1, 0, 0])).toEqual([1, 0, 0]);
+});
+
 const takeEdit = () => createEdit(scenarioSchema.parse({ name: 'demo', url: 'https://app.example.com/editor', capture: { fps: 30 } }), { events: [{ type: 'click', t: 1, x: 0, y: 0, box }] }, []);
 
 test('a Look keeps only the choices that do not depend on one Take', () => {
@@ -1963,6 +1955,16 @@ test('the Title\'s stylesheet and the files it names are copied into the Take an
     const builtin = forRender(withDefaults({ title: { css: 'title', color: '#ffcc00', html: 'Words' } }), to, files).edit.title;
     expect(builtin).toMatchObject({ kind: 'css', color: '#ffcc00', fontSize: 56 });
     expect(served(builtin.url)).toBe(join(BUILTIN_DIR, 'title.css'));
+    // A shader animates the laid-out Title: the built-in rise, with its parameters, unless the item names its own.
+    expect(builtin).toMatchObject({ shader: 'rise', rise: BUILTINS.rise.params.rise });
+    expect(served(builtin.shaderUrl)).toBe(join(BUILTIN_DIR, 'rise.glsl'));
+    await fs.writeFile(join(to, 'drift.glsl'), 'void main() { color = layerAt(0, pixel(), 0.0); }');
+    const own = { title: { css: 'title', shader: 'drift.glsl', html: 'Words' } };
+    expect(codeRefs(own)).toEqual(['drift.glsl']);
+    const drifting = forRender(withDefaults(own), to, files).edit.title;
+    expect(served(drifting.shaderUrl)).toBe(join(to, 'drift.glsl'));
+    expect(drifting).not.toHaveProperty('rise');
+    expect(() => forRender(withDefaults({ title: { css: 'title', shader: 'wipe', html: 'Words' } }), to)).toThrow("No built-in named 'wipe'");
     // Words with nothing to draw them are no item.
     expect(forRender(withDefaults({ title: { html: 'Words' } }), to).edit.title).toEqual({ html: 'Words' });
   } finally { await fs.rm(from, { recursive: true, force: true }); await fs.rm(to, { recursive: true, force: true }); }
@@ -1983,6 +1985,8 @@ test('the End card\'s stylesheet, files and logo are copied into the Take and se
     const builtin = forRender(withDefaults({ endCard: { css: 'end-card', color: '#ffcc00', html: 'Words' } }), to, files).edit.endCard;
     expect(builtin).toMatchObject({ kind: 'css', color: '#ffcc00', fontSize: BUILTINS['end-card'].params.fontSize });
     expect(served(builtin.url)).toBe(join(BUILTIN_DIR, 'end-card.css'));
+    expect(builtin).toMatchObject({ shader: 'finale', exit: BUILTINS.finale.params.exit, background: true });
+    expect(served(builtin.shaderUrl)).toBe(join(BUILTIN_DIR, 'finale.glsl'));
   } finally { await fs.rm(from, { recursive: true, force: true }); await fs.rm(to, { recursive: true, force: true }); }
 });
 
@@ -2105,12 +2109,12 @@ test('look save and look apply carry the End card\'s styling and leave its words
     await withEnv({ CUETAKE_HOME: join(project, '.cuetake'), HOME: user }, async () => {
       await fs.mkdir(join(other, 'styles'));
       await fs.writeFile(join(other, 'styles', 'logo.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
-      await writeTake(styled, { css: 'end-card', color: '#ffcc00', seconds: 4, transition: 'cut', html: 'Try it free at <b>example.com</b>', logo: 'styles/logo.svg' });
+      await writeTake(styled, { css: 'end-card', color: '#ffcc00', seconds: 4, shader: 'finale', exit: 0, html: 'Try it free at <b>example.com</b>', logo: 'styles/logo.svg' });
       await writeTake(other, { html: 'Ship <i>faster</i>', logo: 'styles/logo.svg' });
       await saveLookFromTake('closing', styled);
-      expect((await loadLook('closing')).look.endCard).toEqual({ css: 'end-card', color: '#ffcc00', seconds: 4, transition: 'cut' });
+      expect((await loadLook('closing')).look.endCard).toEqual({ css: 'end-card', color: '#ffcc00', seconds: 4, shader: 'finale', exit: 0 });
       await applyLookToTake('closing', other);
-      expect(JSON.parse(await fs.readFile(join(other, 'edit.json'), 'utf8')).endCard).toEqual({ css: 'end-card', color: '#ffcc00', seconds: 4, transition: 'cut', html: 'Ship <i>faster</i>', logo: 'styles/logo.svg' });
+      expect(JSON.parse(await fs.readFile(join(other, 'edit.json'), 'utf8')).endCard).toEqual({ css: 'end-card', color: '#ffcc00', seconds: 4, shader: 'finale', exit: 0, html: 'Ship <i>faster</i>', logo: 'styles/logo.svg' });
       // A Look without an End card hides it and keeps the words and logo for the next Look that shows one.
       await saveLook('plain', { endCard: false });
       await applyLookToTake('plain', other);

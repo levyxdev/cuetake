@@ -23,9 +23,13 @@ export const BUILTINS = {
   subtitles: { file: 'subtitles.js', params: { fontSize: 56, weight: 600, color: '#ffffff', stroke: '#000000', strokeWidth: 4, shadow: '#00000066', shadowBlur: 8, shadowOffset: 2, band: '', padding: 14, bottom: 40, below: null } },
   'fast-forward': { file: 'fast-forward.js', params: { fontSize: 30, color: '#ffffff', background: ['#7c5cff', '#ff5c9a'], inset: 24 } },
   title: { file: 'title.css', params: { fontSize: 56, weight: 700, color: '#ffffff', shadow: '0 4px 16px #00000099', top: 240 } },
-  'end-card': { file: 'end-card.css', params: { fontSize: 64, weight: 700, color: '#ffffff', shadow: '0 4px 16px #00000099', logoHeight: 160, gap: 48 } },
+  'end-card': { file: 'end-card.css', params: { fontSize: 76, weight: 700, color: '#ffffff', shadow: '0 4px 16px #00000099', logoHeight: 150, gap: 56 } },
+  rise: { file: 'rise.glsl', params: { delay: 0.15, entrance: 0.6, stagger: 0.12, rise: 16, blur: 8, sweep: 0.9 } },
+  finale: { file: 'finale.glsl', params: { background: true, dim: 0.4, backgroundBlur: 8, exit: 0.7, recede: 0.9, takeBlur: 16, delay: 0.3, entrance: 0.8, stagger: 0.12, rise: 24, blur: 12, glow: 0.6, breathe: 0.25, sweep: 0.8 } },
 };
-// A Title and an End card are styled by a stylesheet (`css`), which runs no code.
+/** The shader that animates each stylesheet item from its layout, unless the item names its own. */
+export const SHEET_SHADERS = { title: 'rise', endCard: 'finale' };
+// A Title and an End card are laid out by a stylesheet (`css`), which runs no code, and animated by a shader.
 export const KINDS = ['shader', 'draw', 'image', 'css'];
 export const isFile = ref => typeof ref === 'string' && extname(ref) !== '';
 
@@ -94,8 +98,10 @@ export const contentType = path => PAGE_TYPES[extname(path).toLowerCase()] ?? 'a
 /**
  * The Edit as the render page reads it: each drawing becomes a URL under `/files/` (with its built-in
  * parameters underneath the item's own), and so do a click sound's file, as its `url`, and an End card's
- * logo, in its place. Refs resolve
- * against `dir`; `files` collects the served names and paths, and may be shared by several Edits.
+ * logo, in its place. A stylesheet item, the Title or End card, is served as its stylesheet's `url` and its
+ * shader's `shaderUrl`, the built-in SHEET_SHADERS names when it names none, with the parameters of both
+ * built-ins underneath its own. Refs resolve against `dir`; `files` collects the served names and paths, and
+ * may be shared by several Edits.
  */
 export function forRender(edit, dir, files = {}) {
   const serve = path => {
@@ -103,13 +109,20 @@ export function forRender(edit, dir, files = {}) {
     if (!name) { name = `style-${Object.keys(files).length}${extname(path)}`; files[name] = path; }
     return `/files/${name}`;
   };
+  /** The served URL of `ref`, a file or a built-in, and the built-in's parameters. */
+  const drawing = ref => {
+    if (isFile(ref)) return { url: serve(resolve(dir, ref)), params: {} };
+    const builtin = BUILTINS[ref];
+    if (!builtin) throw new Error(`No built-in named '${ref}'; built-ins are ${Object.keys(BUILTINS).join(', ')}, or name a file with its extension`);
+    return { url: serve(join(BUILTIN_DIR, builtin.file)), params: builtin.params };
+  };
   const copy = structuredClone(edit);
+  for (const [slot, shader] of Object.entries(SHEET_SHADERS)) if (copy[slot]?.css !== undefined) copy[slot].shader ??= shader;
   for (const item of items(copy)) {
-    const kind = KINDS.find(key => item[key] !== undefined);
+    const kind = item.css !== undefined ? 'css' : KINDS.find(key => item[key] !== undefined);
     if (!kind) continue;
-    const ref = item[kind], builtin = !isFile(ref) && BUILTINS[ref];
-    if (!isFile(ref) && !builtin) throw new Error(`No built-in named '${ref}'; built-ins are ${Object.keys(BUILTINS).join(', ')}, or name a file with its extension`);
-    Object.assign(item, { ...(builtin ? builtin.params : {}), ...item, ref, kind, url: serve(builtin ? join(BUILTIN_DIR, builtin.file) : resolve(dir, ref)) });
+    const ref = item[kind], { url, params } = drawing(ref), animated = kind === 'css' && drawing(item.shader);
+    Object.assign(item, { ...animated?.params, ...params, ...item, ref, kind, url, ...(animated && { shaderUrl: animated.url }) });
     if (item.files) item.files = Object.fromEntries(Object.entries(item.files).map(([name, file]) => [name, serve(resolve(dir, file))]));
   }
   if (isFile(copy.clickSound?.src)) copy.clickSound.url = serve(resolve(dir, copy.clickSound.src));

@@ -50,14 +50,16 @@ export const DEFAULT_STYLE = {
   // (at most 16 in Chinese, 42 otherwise; narration.js), `maxRows` (1) to a cue, each shown at least
   // `minDuration`.
   subtitles: { draw: 'subtitles', burn: true },
-  // The Title: the Take's words (`html`, the Scenario's `title`) drawn above the window for the whole
-  // Final, outside the camera, by `{ css }`, a stylesheet or the built-in `title` (styles.js). Without
-  // `css` no Title shows, even when the Take has words; a Look holds only the styling, or `false`.
+  // The Title: the Take's words (`html`, the Scenario's `title`) drawn above the window throughout the
+  // Take, outside the camera, laid out by `{ css }`, a stylesheet or the built-in `title`, and animated by
+  // its `shader`, the built-in `rise` unless it names one (styles.js). Without `css` no Title shows, even
+  // when the Take has words; a Look holds only the styling, or `false`.
   title: false,
   // The End card (end-card.js): the Take's words (`html`) and `logo` (an image file), which only the Edit
   // holds, laid out over the whole Final after the Take by `{ css }`, a stylesheet or the built-in
-  // `end-card`, for `seconds` (3) or until its own Lines end, coming in by `transition` ({ fade: 0.6 }), over
-  // the Background unless `background` is false. Without `css` none shows; a Look holds only the styling, or `false`.
+  // `end-card`, and animated by its `shader`, the built-in `finale` unless it names one, which takes the
+  // Take's held last frame away; for `seconds` (3) or until its own Lines end. Without `css` none shows; a
+  // Look holds only the styling, or `false`.
   endCard: false,
   // Drawn over the Final, outside the camera, while a span that lasts at least `minSeconds` (3) of the Final
   // fast-forwards, or one with `badge: true`, never in one with `badge: false`; `false` shows none.

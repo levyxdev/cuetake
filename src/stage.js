@@ -119,6 +119,15 @@ export function brandColor(rgba) {
   return hue === null ? [0.55, 0.56, 0.6] : hsl(hue, 0.75, 0.55);
 }
 
+/**
+ * The accent of the Title and End card, as RGB from 0 to 1: the hue of the Background (`rgba`, its pixels)
+ * lit bright enough to glow over it dimmed, or `brand`, the page's brand color, under a colorless Background.
+ */
+export function accentColor(rgba, brand) {
+  const hue = brandHue(rgba);
+  return hue === null ? brand : hsl(hue, 0.8, 0.62);
+}
+
 /** The hue of the most frequent saturated color in RGBA pixels, or null for a colorless page. */
 export function brandHue(rgba) {
   const buckets = new Map();

@@ -95,9 +95,9 @@ async function withRenderPage({ files = {}, writable = {}, what }, task) {
     page.on('crash', () => { crashed = true; });
     await page.route('**/*', serve());
     await page.exposeFunction('cuetakeStylesheet', async (item, size, what) => {
-      const png = await rasterizeSheet(browser, serve, item, size, what);
+      const layers = await rasterizeSheet(browser, serve, item, size, what);
       if (blocked.length) throw offline(null, blocked);
-      return png.toString('base64');
+      return layers;
     });
     await page.goto(`${ORIGIN}/render.html`);
     await page.waitForFunction(() => window.cuetakeRender, null, { timeout: 15_000 }).catch(() => { throw new Error(`Render page failed to load: ${errors.join('; ')}`); });
@@ -115,22 +115,30 @@ const FONT = /\.(woff2?|ttf|otf)$/i;
 // card's logo in `img.logo` over its words in `.words`, inside `.end-card`. Every other key is a custom property
 // for its stylesheet. The render page's OWN_KEYS (render-page.js) lists the keys every item shares; neither
 // module can import the other.
-const ITEM_KEYS = ['css', 'html', 'files', 'ref', 'kind', 'url'];
+const ITEM_KEYS = ['css', 'shader', 'html', 'files', 'ref', 'kind', 'url', 'shaderUrl'];
 const SHEETS = {
   title: { keys: new Set(ITEM_KEYS), markup: item => `<div class="title">${item.html}</div>` },
   endCard: {
-    keys: new Set([...ITEM_KEYS, 'logo', 'seconds', 'transition', 'background']),
+    keys: new Set([...ITEM_KEYS, 'logo', 'seconds']),
     markup: item => `<div class="end-card">${item.logo ? `<img class="logo" src="${item.logo}">` : ''}${item.html !== undefined ? `<div class="words">${item.html}</div>` : ''}</div>`,
   },
 };
+// An element its stylesheet gives `--layer`, or its words mark `data-layer`, is a layer of its own; its children do not inherit it.
+const LAYER_PROPERTY = '@property --layer { syntax: "*"; inherits: false; } [data-layer] { --layer: 1; }';
+const HIDE_LAYERS = '[data-cuetake-layer], [data-cuetake-layer] * { visibility: hidden !important; }';
+const ONLY_LAYER = i => `html, body { background: transparent !important; } html, body, body * { visibility: hidden !important; } [data-cuetake-layer="${i}"], [data-cuetake-layer="${i}"] * { visibility: visible !important; }`;
 
 /**
- * The Title or End card (`what`; a `{ css, html, logo?, files, ... }` item as forRender serves it) as a
- * transparent PNG of `size` { width, height, scale }: its box in 1080p pixels, the band above the window or
- * the whole Final, and output pixels per one. A page of its own in the render page's browser lays it out
- * (SHEETS) in the box's body, styled by the stylesheet, with each font in `files` a font family named by its
- * key, each other file a custom property holding its url(), and each parameter a custom property, all served
- * like the render page.
+ * The Title or End card (`what`; a `{ css, html, logo?, files, ... }` item as forRender serves it) laid out at
+ * `size` { width, height, scale }: its box in 1080p pixels, the band above the window or the whole Final, and
+ * output pixels per one. A page of its own in the render page's browser lays it out (SHEETS) in the box's body,
+ * styled by the stylesheet, with each font in `files` a font family named by its key, each other file a custom
+ * property holding its url(), and each parameter a custom property, all served like the render page.
+ *
+ * Returns its layers, each a transparent PNG of the whole box with its `box` in 1080p pixels: first the base,
+ * what no layer holds, with no box, then each element its stylesheet gives `--layer` or its words mark
+ * `data-layer`, in document order. A
+ * layer inside another is part of it.
  */
 async function rasterizeSheet(browser, serve, item, { width, height, scale }, what) {
   const page = await browser.newPage({ viewport: { width: Math.max(1, Math.round(width)), height: Math.max(1, Math.round(height)) }, deviceScaleFactor: scale });
@@ -141,11 +149,26 @@ async function rasterizeSheet(browser, serve, item, { width, height, scale }, wh
       ...files.filter(([, url]) => !FONT.test(url)).map(([name, url]) => `--${name}: url(${url});`),
       ...Object.entries(item).filter(([key]) => !SHEETS[what].keys.has(key)).map(([key, value]) => `--${key}: ${value};`),
     ];
-    const body = `<!doctype html><meta charset="utf-8"><style>${fonts.join('\n')}\n:root { ${properties.join(' ')} }</style><link rel="stylesheet" href="${item.url}"><body>${SHEETS[what].markup(item)}</body>`;
+    const body = `<!doctype html><meta charset="utf-8"><style>${LAYER_PROPERTY}\n${fonts.join('\n')}\n:root { ${properties.join(' ')} }</style><link rel="stylesheet" href="${item.url}"><style id="cuetake-only"></style><body>${SHEETS[what].markup(item)}</body>`;
     await page.route('**/*', serve({ '/sheet.html': { body, type: 'text/html' } }));
     await page.goto(`${ORIGIN}/sheet.html`);
     await page.evaluate(() => Promise.all([document.fonts.ready, ...[...document.images].map(image => image.decode().catch(() => { throw new Error(`${image.src.split('/').pop()} is not an image the browser can open; use an SVG, PNG, JPEG or WebP file`); }))]));
-    return await page.screenshot({ omitBackground: true, type: 'png' });
+    const boxes = await page.evaluate(() => {
+      const marked = [...document.querySelectorAll('body *')].filter(element => getComputedStyle(element).getPropertyValue('--layer').trim() !== '');
+      const layers = marked.filter(element => !marked.some(other => other !== element && other.contains(element)));
+      return layers.map((element, i) => {
+        element.dataset.cuetakeLayer = i;
+        const { x, y, width, height } = element.getBoundingClientRect();
+        return { x, y, width, height };
+      });
+    });
+    const shot = async css => {
+      await page.evaluate(css => { document.getElementById('cuetake-only').textContent = css; }, css);
+      return (await page.screenshot({ omitBackground: true, type: 'png' })).toString('base64');
+    };
+    const layers = [{ png: await shot(HIDE_LAYERS), box: null }];
+    for (const [i, box] of boxes.entries()) layers.push({ png: await shot(ONLY_LAYER(i)), box });
+    return layers;
   } finally { await page.context().close(); }
 }
 
