@@ -1,4 +1,4 @@
-import { ALIGNS, APPS, CORRECTION_PX, clockOf, followMask, maskOptions, options } from './director.js';
+import { ALIGNS, APPS, CORRECTION_PX, FINISH, clockOf, followMask, maskOptions, options } from './director.js';
 import { hides } from './masks.js';
 import { appLocators, containersOf, elementRef, isAppLocator, isPassage, isAppWindow, resolveAll, resolveNow, resolveOne, resolveWindow, windowOf } from './app-locators.js';
 import { SEARCH_STEP, atEnd, passagePlace, placeOf, restSpots, rowsAway, scrollSteps, scrollsAlong, shownIn } from './app-scroll.js';
@@ -102,10 +102,14 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     }
     cursor = { x: to.x, y: to.y };
   }
-  async function act({ focus: follow = true }, action) {
+  // `targeted` is false for an action the camera never takes as a target, as a hover.
+  async function act({ focus: follow = true }, action, { targeted = true } = {}) {
     const start = time();
-    try { return await action(); }
-    finally { if (follow === false) notes.wide.push({ start, end: time() }); }
+    try {
+      const result = await action();
+      if (follow !== false && targeted) clock.actionEnded();
+      return result;
+    } finally { if (follow === false) notes.wide.push({ start, end: time() }); }
   }
   /**
    * Where a target lies, `{ box, text }`: an App locator's element, waited for, with the size of its
@@ -196,7 +200,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
   /** Rests the pointer on a target without pressing, so the App shows its hover state. */
   async function hover(target, opts) {
     const { duration, ...rest } = options(opts, 'duration');
-    await act(rest, () => approach(target, duration, 'hover'));
+    await act(rest, () => approach(target, duration, 'hover'), { targeted: false });
   }
   /**
    * Clicks a field and types into it. `replace: true` first selects what the field holds with Select All,
@@ -474,13 +478,15 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     try {
       // A scroll may move the pointer onto a container, so it needs the Cursor shown, whether or not it does.
       clock.assertCursorShown();
-      const call = { fail, duration, turned: false, moved: new Set(), ended: new Set() }, searched = await seek(locator, { block, within }, call);
+      // The camera heads out for the scroll only once the action before it is seen whole.
+      await clock.beforeScroll();
+      const from = now(), call = { fail, duration, turned: false, moved: new Set(), ended: new Set() }, searched = await seek(locator, { block, within }, call);
       await bring(async () => reading(await resolveNow(locator)), { block, inline }, call);
       if (call.turned) {
         // The camera goes wide before the App scrolls and stays wide until it stops (camera.js).
         const end = now();
-        scrolls.push({ t: start, end });
-        if (searched) searches.push({ call: String(locator), t: start, end });
+        scrolls.push({ t: from, end });
+        if (searched) searches.push({ call: String(locator), t: from, end });
         await pause('afterScroll');
       }
       return (await resolveOne(locator)).frame;
@@ -496,5 +502,6 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     move: (x, y, duration) => glide({ x, y }, { duration }), hover, click, press, type, drag, scroll, mask, switchTo,
     unmute() { if (!sound) throw new Error(`d.unmute ${NO_SOUND}`); clock.unmute(); },
     mute() { if (!sound) throw new Error(`d.mute ${NO_SOUND}`); clock.mute(); },
+    [FINISH]: clock.ending,
   };
 }

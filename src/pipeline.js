@@ -8,7 +8,7 @@ import { startRecording, getRecordingPage, beginCapture, stopRecording, cleanup 
 import { renderFinal, renderLoop, inspectFinal, inspectLoop, composePreview, measureLines } from './render.js';
 import { outputSize, atShortSide } from './stage.js';
 import { resolveAuthProfile } from './auth.js';
-import { createDirector } from './director.js';
+import { FINISH, createDirector } from './director.js';
 import { createAppDirector } from './app-director.js';
 import { appLocators } from './app-locators.js';
 import { startDesktop } from './app-capture.js';
@@ -241,7 +241,7 @@ async function capturePage(scenario, config, dir, { authState, headed, voiced })
     // The camera and Tabs as the first Edit will hold them (createEdit), so the Director paces the actions after a page change for that camera.
     const edit = withDefaults({ camera: config.camera, tabs: config.tabs });
     const director = createDirector(capture.tabs, { startedAt: startedAtMs, fps: config.capture.fps, voiced, ...config.director, signal: ran.signal, edit }, notes);
-    const evidence = await scenario.run(director).finally(() => ran.abort());
+    const evidence = await scenario.run(director).then(async evidence => { await director[FINISH](); return evidence; }).finally(() => ran.abort());
     await capture.tabs.started();
     await capture.tabs.front.page.screenshot({ path: join(dir, 'poster.png') });
     const observed = new Map();
@@ -281,7 +281,7 @@ async function captureApp(scenario, config, dir, { voiced, useRunning, fit }) {
     const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [], elements: [], masks: [] };
     const ran = new AbortController();
     const director = createAppDirector({ startedAt: startedAtMs, fps, voiced, ...config.director, helper: desktop, apps, signal: ran.signal }, notes);
-    const evidence = await scenario.run(director).finally(() => ran.abort());
+    const evidence = await scenario.run(director).then(async evidence => { await director[FINISH](); return evidence; }).finally(() => ran.abort());
     const stopped = await desktop.stop();
     const { width, height } = stopped.size;
     await writeJson(join(dir, 'capture.json'), { tabs: [{

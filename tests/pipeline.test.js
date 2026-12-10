@@ -484,6 +484,31 @@ test('while a page is still loading, a focus waits for it to load, then for the 
   expect(notes.focus[0].t).toBeLessThan(navigation.end + 0.4);
 });
 
+test('a scroll, or the end of the Take, right after a click waits until the camera has seen the whole click, zoomed in', async () => {
+  const edit = withDefaults({ camera: { lead: 0.2, response: 0.2, rest: 0.1, endWide: 0.3 } }), notes = { focus: [], said: [], forwarded: [] };
+  const clock = clockOf({ startedAt: Date.now() - 2000, edit }, notes, () => 0);
+  // Before any action, nothing to wait for.
+  let started = clock.time();
+  await clock.beforeScroll();
+  expect(clock.time() - started).toBeLessThan(0.05);
+  // The camera stays on the click `response` past it, then takes `response` to head wide before the page moves.
+  clock.actionEnded();
+  const clicked = clock.time();
+  await clock.beforeScroll();
+  const scrolled = clock.time();
+  expect(scrolled - clicked).toBeGreaterThanOrEqual(0.4);
+  expect(scrolled - clicked).toBeLessThan(0.45);
+  // Render's camera, given the scroll then, frames the click until it is seen whole.
+  const [segment] = zoomSegments([{ t: clicked, box: small(0, 100) }], viewport, edit.camera, 10, { scrolls: [{ start: scrolled, end: scrolled + 1 }] });
+  expect(segment.end - clicked).toBeGreaterThanOrEqual(edit.camera.response);
+  // The Take ends once the camera, `response` past the last action, has had `endWide` to head back wide.
+  clock.actionEnded();
+  started = clock.time();
+  await clock.ending();
+  expect(clock.time() - started).toBeGreaterThanOrEqual(0.5);
+  expect(clock.time() - started).toBeLessThan(0.55);
+});
+
 test('the camera is wide before a scroll starts and stays wide until it ends', () => {
   // A focus held right up to the scroll, and one on what the scroll reached: one segment each, none across it.
   const scrolls = [{ start: 4, end: 5 }];
