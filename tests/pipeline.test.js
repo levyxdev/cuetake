@@ -496,16 +496,16 @@ test('a scroll, or the end of the Take, right after a click waits until the came
   const clicked = clock.time();
   await clock.beforeScroll();
   const scrolled = clock.time();
-  expect(scrolled - clicked).toBeGreaterThanOrEqual(0.4);
+  expect(scrolled - clicked).toBeGreaterThanOrEqual(0.4 - 1e-9);
   expect(scrolled - clicked).toBeLessThan(0.45);
   // Render's camera, given the scroll then, frames the click until it is seen whole.
   const [segment] = zoomSegments([{ t: clicked, box: small(0, 100) }], viewport, edit.camera, 10, { scrolls: [{ start: scrolled, end: scrolled + 1 }] });
-  expect(segment.end - clicked).toBeGreaterThanOrEqual(edit.camera.response);
+  expect(segment.end - clicked).toBeGreaterThanOrEqual(edit.camera.response - 1e-9);
   // The Take ends once the camera, `response` past the last action, has had `endWide` to head back wide.
   clock.actionEnded();
   started = clock.time();
   await clock.ending();
-  expect(clock.time() - started).toBeGreaterThanOrEqual(0.5);
+  expect(clock.time() - started).toBeGreaterThanOrEqual(0.5 - 1e-9);
   expect(clock.time() - started).toBeLessThan(0.55);
 });
 
