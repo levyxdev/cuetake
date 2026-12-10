@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { doctor } from './environment.js';
 import { z } from 'zod';
 import { startRecording, getRecordingPage, beginCapture, stopRecording, cleanup } from './recorder.js';
-import { renderFinal, inspectFinal, composePreview, measureLines } from './render.js';
+import { renderFinal, renderLoop, inspectFinal, inspectLoop, composePreview, measureLines } from './render.js';
 import { outputSize, atShortSide } from './stage.js';
 import { resolveAuthProfile } from './auth.js';
 import { createDirector } from './director.js';
@@ -22,6 +22,7 @@ import { absolute, BUILTINS, bundle, forRender } from './styles.js';
 import { burnsIn, isCjk, phraseProblem, toSrt, toVtt, withRows } from './narration.js';
 import { timeMap } from './time-map.js';
 import { finalCues, finalTiming, showsEndCard } from './end-card.js';
+import { LOOP_FORMATS, loopFileProblems, loopPlan } from './loop.js';
 import { maskWarnings } from './masks.js';
 import { clickPlays, clickSoundProblems } from './click-sound.js';
 import { heardInFinal, soundProblems, soundWarnings } from './sound.js';
@@ -525,20 +526,36 @@ async function writeSubtitles(dir, cues) {
   }
 }
 
+/** The Loop the Take's Edit asks for (loop.js loopPlan), or null; one CueTake cannot write stops here, before any Render. */
+function plannedLoop(edit, duration) {
+  const plan = loopPlan({ loop: edit.loop, map: timeMap(edit.fastForward, duration), output: outputSize(edit) });
+  if (plan?.problems.length) throw new Error(`The Loop cannot be written: ${plan.problems.join('; ')}`);
+  return plan;
+}
+
+/** Where a file of the Take is written first, so the last complete one stays if writing fails: `final.mp4` to `final.pending.mp4`. */
+const pendingPath = (dir, file) => join(dir, file.replace(/(\.\w+)$/, '.pending$1'));
+
 export async function renderTake(directory) {
   const dir = resolve(directory);
   const { project, timeline, edit, narration } = await loadTake(dir);
-  const spoken = narrationForRender(edit, narration, dir);
-  // Render to a temporary output; preserve the last complete final if encoding fails.
-  const temporary = join(dir, 'final.pending.mp4');
+  const spoken = narrationForRender(edit, narration, dir), plan = plannedLoop(edit, timeline.duration);
+  // The Final and each Loop file go to temporary names, and take their own only once all are written, so a
+  // failure keeps the last complete Render whole, its files and render.json together.
+  const pending = [{ file: 'final.mp4', path: pendingPath(dir, 'final.mp4') }, ...(plan?.outputs ?? []).map(({ file }) => ({ file, path: pendingPath(dir, file) }))];
   try {
-    const render = await renderFinal({ sources: sourcesOf(dir, timeline), finalPath: temporary, timeline, ...forRender(edit, dir), narration: spoken });
-    await fs.rename(temporary, join(dir, 'final.mp4'));
+    const render = await renderFinal({ sources: sourcesOf(dir, timeline), finalPath: pending[0].path, timeline, ...forRender(edit, dir), narration: spoken });
+    const written = plan ? await renderLoop({ sources: sourcesOf(dir, timeline), timeline, ...forRender(edit, dir), plan, paths: Object.fromEntries(plan.outputs.map(({ format, file }) => [format, pendingPath(dir, file)])) }) : [];
+    for (const { file, path } of pending) await fs.rename(path, join(dir, file));
+    // A Loop, or a format of one, the Edit no longer asks for is removed.
+    const kept = new Set(pending.map(({ file }) => file));
+    await Promise.all(Object.values(LOOP_FORMATS).filter(({ file }) => !kept.has(file)).map(({ file }) => fs.rm(join(dir, file), { force: true })));
     await writeSubtitles(dir, render.subtitles?.map(({ frames, ...cue }) => cue) ?? null);
-    await writeJson(join(dir, 'render.json'), render);
+    const loop = plan && { start: plan.start, end: plan.end, back: plan.back, files: written.map(({ path, ...report }) => report) };
+    await writeJson(join(dir, 'render.json'), { ...render, ...(loop && { loop }) });
     await fs.rm(join(dir, 'verification.json'), { force: true });
     await writeJson(join(dir, 'project.json'), { ...project, status: 'rendered' });
-  } catch (error) { await fs.rm(temporary, { force: true }); throw error; }
+  } catch (error) { await Promise.all(pending.map(({ path }) => fs.rm(path, { force: true }))); throw error; }
   return join(dir, 'final.mp4');
 }
 
@@ -682,6 +699,15 @@ export async function verifyTake(directory) {
     ...clickSoundProblems(edit.clickSound),
   ].filter(Boolean);
   if (problems.length) throw new Error(`Final failed verification: ${problems.join('; ')}`);
+  // Each Loop file, decoded whole as a page that autoplays it would.
+  const plan = plannedLoop(edit, project.duration), loopFiles = [];
+  for (const output of plan?.outputs ?? []) {
+    const path = join(dir, output.file), bytes = (await fs.stat(path).catch(() => null))?.size;
+    const media = bytes === undefined ? null : await inspectLoop(path);
+    const issues = loopFileProblems(output, media);
+    if (issues.length) throw new Error(`Loop failed verification: ${issues.join('; ')}`);
+    loopFiles.push({ file: output.file, bytes, width: media.width, height: media.height, fps: output.fps, frames: output.frames, duration: media.duration });
+  }
   const capture = await readJson(join(dir, 'capture.json')), several = capture.tabs.length > 1;
   const tabOf = id => timeline.tabs.find(tab => tab.id === id);
   const { lines, powers, ...final } = media;
@@ -694,6 +720,8 @@ export async function verifyTake(directory) {
     sources: capture.tabs.map(stats => ({ tab: stats.tab, settings: stats.settings, ...summarizeFrames(stats), ...(stats.pageFrames && { pageFramesPerSecond: stats.pageFrames }) })), fullDecode: 'passed',
     ...(spoken && { narration: { lines: spoken.lines.map(({ id, start, endCard }) => ({ id, ...(endCard !== undefined ? { endCard } : { start }), duration: lines.find(line => line.id === id).duration })), subtitles: SUBTITLE_FILES.map(([name]) => name), burned: burnsIn(edit.subtitles) } }),
     ...(timing.card && { endCard: { start: timing.card.start, end: timing.card.end } }),
+    // The Loop's span in Final seconds, and each of its files with its size in bytes.
+    ...(plan && { loop: { start: plan.start, end: plan.end, files: loopFiles } }),
     // Spans of the Take to suggest to the user as Fast-forwards, never applied here.
     deadTime: deadTime(timeline, edit, map, spokenInFinal.filter(line => line.endCard === undefined), rendered?.textScale),
   };

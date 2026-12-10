@@ -7,7 +7,7 @@ import { absolute, bundle, codeRefs, fileRefs } from './styles.js';
 
 /**
  * A Look is the part of an Edit that does not depend on one Take: everything except camera targets and scrolls,
- * the address bar's url and its changes, the Title's words, the End card's words and logo, where popups sit, the frame rate, the Shortcuts, the fast-forwards, the masks, where the Cursor is hidden, where Sound is heard and the Narration's Lines. A
+ * the address bar's url and its changes, the Title's words, the End card's words and logo, where popups sit, the frame rate, the Shortcuts, the fast-forwards, the masks, where the Cursor is hidden, where Sound is heard, the Narration's Lines and the Loop. A
  * Look may also name the `viewport` a page is captured at, which `record --look` reads and the Edit never holds. A
  * Look sets only what it names, and is not validated.
  */
@@ -15,7 +15,7 @@ export const mergeLook = merge;
 
 /** The Look an Edit carries. */
 export function lookFromEdit(edit) {
-  const { schemaVersion, narration, shortcuts, fastForward, masks, cursorHidden, sound: { heard, ...sound } = {}, output: { fps, ...output } = {}, frame, camera: { targets, scrolls, ...camera } = {}, tabs: { placement, ...tabs } = {}, ...rest } = edit;
+  const { schemaVersion, narration, shortcuts, fastForward, masks, cursorHidden, loop, sound: { heard, ...sound } = {}, output: { fps, ...output } = {}, frame, camera: { targets, scrolls, ...camera } = {}, tabs: { placement, ...tabs } = {}, ...rest } = edit;
   const { url, urls, ...styling } = frame ?? {};
   return { ...rest, output, frame: styling, camera, tabs, sound, title: withContent(edit.title), endCard: withContent(edit.endCard) };
 }

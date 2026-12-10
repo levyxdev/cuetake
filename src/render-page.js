@@ -28,6 +28,8 @@ import { burnsIn } from '/narration.js';
 import { keycapTrack } from '/shortcuts.js';
 import { badgeAt, retimed, timeMap } from '/time-map.js';
 import { endCardAt, endCardProblems, finalCues, finalTiming, lineReport } from '/end-card.js';
+import { loopCrop, loopCursor, loopHidden } from '/loop.js';
+import { gifWriter } from '/gif.js';
 import { cropAt, exposure, moments, shutterOf } from '/shutter.js';
 import { mergedPast, maskProblems, maskTrack } from '/masks.js';
 import { drawnWindows, windowsAt } from '/desktop.js';
@@ -868,8 +870,11 @@ function frameReader(track, decoderConfig) {
  * is the first Tab's first frame: Background layers see it, and it picks the brand color. `map` is the
  * Take's time map, and `timing` the Final's (end-card.js finalTiming): after the Take's last frame, which
  * holds, the End card comes in. Each Tab's input is moved into the window's CSS pixels by where its popup sits.
+ * With `loop`, the Loop's plan (loop.js), the Cursor heads back to where it was at the Loop's start as it
+ * ends, and the Loop's first frame is sharp, as the Final's is; its Edit has the camera stay until the
+ * end (`endWide: 0`), so nothing heads back wide.
  */
-async function createScene(edit, viewport, { pointer, shapes, events, tabs, elements = [], windows = null }, sizes, firstFrame, cues, map, timing) {
+async function createScene(edit, viewport, { pointer, shapes, events, tabs, elements = [], windows = null }, sizes, firstFrame, cues, map, timing, loop = null) {
   const { cursor, clickEffect, keycaps, shortcuts, frame, subtitles, fastForwardBadge } = edit, { lead, hold, endWide, maxZoom } = edit.camera;
   // A mask Render cannot draw would show what it hides, so it stops the Render.
   const maskIssues = maskProblems(edit.masks, elements, tabs.map(tab => tab.id));
@@ -889,6 +894,8 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
   await compositor.drawBackground(frame.background ?? [], pages.get(tabs[0].id));
   await compositor.loadEffects(frame.effects ?? []);
   const camera = finalCamera({ viewport, tabs, pointer, events, windows }, edit, map, textScale(stage)), { maps, placed, shownTabs } = camera, byId = new Map(tabs.map(tab => [tab.id, tab]));
+  // Where a frame shows one sharp instant: where the camera cuts, and a Loop's first frame, as the Final's first.
+  const cuts = loop ? [...shownTabs.cuts, loop.start] : shownTabs.cuts;
   // What a cue must leave in view (cueOnTop): each shot while it holds the camera, and each action from
   // `lead` before it to `hold` after it, whether the camera zooms on it or stays wide: every automatic
   // target, and the point each click lands on, since a click's box is what holds its target and can be
@@ -991,9 +998,13 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
   const corners = [[0, 0], [stage.width, 0], [0, stage.height], [stage.width, stage.height]];
   /** How far, in output pixels, what the camera shows at view `to` has moved on screen since view `from`: the most at any corner of the Final. */
   const cameraMoved = (from, to) => Math.max(...corners.map(c => apart(onScreen([(c[0] - stage.width / 2) / to.zoom + to.x, (c[1] - stage.height / 2) / to.zoom + to.y], from), c)));
+  /** The Cursor's point, scale and shape at Final time `time`, heading back to the Loop's start as it ends; null before the first pointer sample. */
+  const pointed = time => track && track.at(map.sourceAt(time)), pointerAt = loop ? loopCursor(loop, pointed) : pointed;
+  /** How hidden the Cursor is at Final time `t`, where the Scenario hid it and as the Final or the Loop ends. */
+  const hiddenAt = loop ? loopHidden(loop, t => cursorHiddenAt(cursorHidden, t), pointed) : t => cursorHiddenAt(cursorHidden, t);
   /** The Cursor at Final time `time` under `view`, as the compositor places it, with its tip in stage pixels; null before the first pointer sample. */
   const cursorAt = (time, view) => {
-    const now = track && track.at(map.sourceAt(time));
+    const now = pointerAt(time);
     if (!now) return null;
     // The Cursor scales around its hotspot, so a press keeps its tip on the target.
     const shape = drawnShape(now.shape, drawn), sprite = cursorSprites[shape], k = now.scale, frames = cursorTextures[shape];
@@ -1038,12 +1049,12 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
       // `moment` is the Final's time; `t` is the Take's, held at its last frame from the End card on.
       const ending = endCardAt(timing.card, moment), t = takeAt(moment), behind = ending?.behind ?? 1;
       const viewAt = time => cameraView(cropAt(time), stage, viewport), view = viewAt(t), source = map.sourceAt(t);
-      const span = compositor.blurs ? exposure(t, edit.output.fps, edit.output.shutter, shownTabs.cuts) : null, startView = span && viewAt(span.start);
+      const span = compositor.blurs ? exposure(t, edit.output.fps, edit.output.shutter, cuts) : null, startView = span && viewAt(span.start);
       const views = moments(t, span, span ? cameraMoved(startView, view) : 0, spacing).map(time => time === t ? view : viewAt(time));
       // The window's effects are drawn once, under the tab it shows first. Each window carries the masks on its Tab.
       const maskedNow = masks.at(t);
       // The Cursor fades out as a spotlight fades in, so nothing but the light draws the eye, and where it is hidden.
-      const gone = Math.max(cursorHiddenAt(cursorHidden, t), ...maskedNow.filter(mask => mask.drawn === 'light').map(mask => mask.opacity));
+      const gone = Math.max(hiddenAt(t), ...maskedNow.filter(mask => mask.drawn === 'light').map(mask => mask.opacity));
       const cursorEnd = gone < 1 ? cursorAt(t, view) : null, cursorStart = span && cursorEnd && cursorAt(span.start, startView);
       const cursors = moments(t, cursorStart ? span : null, cursorStart ? apart(onScreen(cursorStart.tip, startView), onScreen(cursorEnd.tip, view)) : 0, spacing)
         .map(time => time === t ? cursorEnd : cursorAt(time, viewAt(time))).filter(Boolean).map(cursor => ({ ...cursor, opacity: (1 - gone) * behind }));
@@ -1127,6 +1138,63 @@ async function openSources(sources, tabs) {
   return opened;
 }
 
+/**
+ * An MP4 streamed to `url` as it is written: an H.264 track `width` × `height` at `fps`, `frames` long, at the
+ * quantizer `quality` where the hardware encoder takes one and at a bitrate otherwise. `output` takes any other
+ * track before `start()`; `mux(source, packet, meta)` adds a packet of one in order with the video's, and
+ * `fail(error)` stops the writing at the next frame. `add(canvas, i)` encodes frame `i` from the canvas, and
+ * `finish(drain)` flushes the encoder, waits for `drain` to finish the other tracks and finalizes the file.
+ */
+function mp4Writer(url, { width, height, fps, frames, quality }) {
+  const output = new MB.Output({ format: new MB.Mp4OutputFormat({ fastStart: 'reserve' }), target: new MB.StreamTarget(uploadStream(url), { chunked: true }) });
+  const packets = new MB.EncodedVideoPacketSource('avc');
+  output.addVideoTrack(packets, { frameRate: fps, maximumPacketCount: frames });
+  let failure = null, muxed = Promise.resolve(), encoder = null, chosen = null;
+  const fail = error => { failure ??= error; };
+  const mux = (source, packet, meta) => { muxed = muxed.then(() => source.add(packet, meta)).catch(fail); };
+  const check = () => { if (failure) throw failure; };
+  return {
+    output, mux, fail,
+    get codec() { return chosen.config.codec; },
+    get rateControl() { return chosen.rateControl; },
+    async start() {
+      await output.start();
+      // Constant quality in hardware; any other H.264 encoder at a bitrate.
+      chosen = await firstEncoder([
+        { codec: 'avc', hardwareAcceleration: 'prefer-hardware', quantizer: quality },
+        { codec: 'avc', hardwareAcceleration: 'no-preference', bitsPerPixel: 0.07 },
+      ], { width, height, fps, latencyMode: 'quality' });
+      if (!chosen) throw new Error(`No H.264 encoder supports ${width}×${height} at ${fps} fps`);
+      encoder = new VideoEncoder({
+        output(chunk, meta) {
+          // Chromium tags the stream sRGB; the pixels are BT.709, so label them as such.
+          const colorSpace = meta?.decoderConfig?.colorSpace;
+          if (colorSpace) meta = { ...meta, decoderConfig: { ...meta.decoderConfig, colorSpace: { ...colorSpace, transfer: 'bt709' } } };
+          mux(packets, MB.EncodedPacket.fromEncodedChunk(chunk), meta);
+        },
+        error: fail,
+      });
+      encoder.configure(chosen.config);
+    },
+    async add(canvas, i) {
+      check();
+      const videoFrame = new VideoFrame(canvas, { timestamp: Math.round(i * 1e6 / fps), duration: Math.round(1e6 / fps) });
+      encoder.encode(videoFrame, { keyFrame: i % (fps * 2) === 0, ...chosen.encodeOptions });
+      videoFrame.close();
+      while (encoder.encodeQueueSize > 4) await new Promise(resolve => encoder.addEventListener('dequeue', resolve, { once: true }));
+    },
+    async finish(drain) {
+      await encoder.flush();
+      check();
+      await drain?.();
+      await muxed;
+      check();
+      await output.finalize();
+    },
+    close() { if (encoder && encoder.state !== 'closed') encoder.close(); },
+  };
+}
+
 window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewport, pointer, shapes, events, tabs, elements, windows, edit, narration }) => {
   const { quality, fps } = edit.output;
   const { width, height } = outputSize(edit);
@@ -1145,16 +1213,13 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
   if (clickIssues.length) throw new Error(`The click sound cannot play: ${clickIssues.join('; ')}`);
   const plays = edit.clickSound ? clickPlays(events, map, voice?.placed) : [];
   const clicks = plays.length ? { ...await decodeClickSound(edit.clickSound), volume: edit.clickSound.volume, plays } : null;
-  const output = new MB.Output({ format: new MB.Mp4OutputFormat({ fastStart: 'reserve' }), target: new MB.StreamTarget(uploadStream(finalUrl), { chunked: true }) });
-  const packets = new MB.EncodedVideoPacketSource('avc');
-  output.addVideoTrack(packets, { frameRate: fps, maximumPacketCount: frameCount });
-  let failure = null, muxed = Promise.resolve();
+  const writer = mp4Writer(finalUrl, { width, height, fps, frames: frameCount, quality });
   // The mix is fed a second ahead of the video.
   let audio = null;
   if (voice || sound || clicks) {
     const { codec, config } = await audioConfig(), source = new MB.EncodedAudioPacketSource(codec);
     // Mediabunny's bound: a packet per 10 ms at most, plus a third for safety.
-    output.addAudioTrack(source, { maximumPacketCount: Math.ceil(seconds * 100 * 4 / 3) + 16 });
+    writer.output.addAudioTrack(source, { maximumPacketCount: Math.ceil(seconds * 100 * 4 / 3) + 16 });
     // Both in samples: the encoder's delay, and the mix, as long as the video.
     const delay = await encoderDelay(config), mix = await mixAudio({ voice, volume: narration?.volume, sound, clicks }, seconds);
     const encoder = new AudioEncoder({
@@ -1164,9 +1229,9 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
         const start = samplesIn(chunk.timestamp) - delay;
         if (start >= mix.length) return;
         const packet = MB.EncodedPacket.fromEncodedChunk(chunk).clone({ timestamp: start / SAMPLE_RATE, duration: samplesIn(chunk.duration) / SAMPLE_RATE });
-        muxed = muxed.then(() => source.add(packet, meta)).catch(error => { failure ??= error; });
+        writer.mux(source, packet, meta);
       },
-      error(error) { failure ??= error; },
+      error: writer.fail,
     });
     encoder.configure(config);
     audio = { codec, delay, encoder, mix, fed: 0 };
@@ -1179,25 +1244,7 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
     audio.encoder.encode(data); data.close();
     while (audio.encoder.encodeQueueSize > 2) await new Promise(resolve => audio.encoder.addEventListener('dequeue', resolve, { once: true }));
   };
-  await output.start();
-  // Constant quality in hardware; any other H.264 encoder at a bitrate.
-  const chosen = await firstEncoder([
-    { codec: 'avc', hardwareAcceleration: 'prefer-hardware', quantizer: quality },
-    { codec: 'avc', hardwareAcceleration: 'no-preference', bitsPerPixel: 0.07 },
-  ], { width, height, fps, latencyMode: 'quality' });
-  if (!chosen) throw new Error(`No H.264 encoder supports ${width}×${height} at ${fps} fps`);
-  const { config, encodeOptions, rateControl } = chosen;
-  const encoder = new VideoEncoder({
-    output(chunk, meta) {
-      // Chromium tags the stream sRGB; the pixels are BT.709, so label them as such.
-      const colorSpace = meta?.decoderConfig?.colorSpace;
-      if (colorSpace) meta = { ...meta, decoderConfig: { ...meta.decoderConfig, colorSpace: { ...colorSpace, transfer: 'bt709' } } };
-      const packet = MB.EncodedPacket.fromEncodedChunk(chunk);
-      muxed = muxed.then(() => packets.add(packet, meta)).catch(error => { failure ??= error; });
-    },
-    error(error) { failure ??= error; },
-  });
-  encoder.configure(config);
+  await writer.start();
 
   const cues = voice?.cues ?? [], shownFrames = cues.map(() => null), raised = cues.map(() => false), keycapFrames = [], badgeFrames = [], maskFrames = [];
   let endCardFrames = null;
@@ -1207,7 +1254,6 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
   const crops = scene.crops(), camera = time => cropAt(crops, fps, time), blurred = { camera: 0, cursor: 0 };
   try {
     for (let i = 0; i < frameCount; i++) {
-      if (failure) throw failure;
       // Sample and hold: each Tab shown shows the latest frame of its Source at or before this moment's Source time (VFR → CFR).
       for (const { tab } of scene.shown(i / fps)) {
         const frame = await sources.get(tab)?.at(scene.sourceAt(i / fps));
@@ -1222,25 +1268,17 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
       if (cue >= 0) { shownFrames[cue] = [shownFrames[cue]?.[0] ?? i, i]; raised[cue] = top; }
       if (keycap) keycapFrames[keycap.index] = [keycapFrames[keycap.index]?.[0] ?? i, i];
       if (badge) badgeFrames[badge.index] = [badgeFrames[badge.index]?.[0] ?? i, i];
-      const videoFrame = new VideoFrame(compositor.canvas, { timestamp: Math.round(i * 1e6 / fps), duration: Math.round(1e6 / fps) });
-      encoder.encode(videoFrame, { keyFrame: i % (fps * 2) === 0, ...encodeOptions });
-      videoFrame.close();
-      while (encoder.encodeQueueSize > 4) await new Promise(resolve => encoder.addEventListener('dequeue', resolve, { once: true }));
+      await writer.add(compositor.canvas, i);
     }
-    await encoder.flush();
-    if (failure) throw failure;
-    if (audio) { await feedAudio(Infinity); await audio.encoder.flush(); }
-    await muxed;
-    if (failure) throw failure;
-    await output.finalize();
+    await writer.finish(async () => { if (audio) { await feedAudio(Infinity); await audio.encoder.flush(); } });
   } finally {
     for (const source of sources.values()) source.close();
-    if (encoder.state !== 'closed') encoder.close();
+    writer.close();
     if (audio && audio.encoder.state !== 'closed') audio.encoder.close();
   }
   return {
-    width, height, frames: frameCount, sourceFrames: [...sources.values()].reduce((sum, source) => sum + source.reader.stats().decoded, 0), codec: config.codec,
-    rateControl, gpu: compositor.gpu,
+    width, height, frames: frameCount, sourceFrames: [...sources.values()].reduce((sum, source) => sum + source.reader.stats().decoded, 0), codec: writer.codec,
+    rateControl: writer.rateControl, gpu: compositor.gpu,
     // 1080p pixels a window CSS pixel covers at zoom 1, for verify to find the camera Render drew (dead-time.js).
     textScale: textScale(scene.stage),
     // How many frames blurred the camera's and the Cursor's motion; a GPU without float render targets blurs none.
@@ -1267,6 +1305,66 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
       subtitles: cues.map((cue, i) => ({ ...cue, frames: shownFrames[i], top: raised[i] })),
     }),
   };
+};
+
+/** Bytes posted to Node at once, as the render page's reads are served (render.js RANGE_CHUNK). */
+const POST_CHUNK = 8 * 1024 * 1024;
+
+/**
+ * A GIF written to `url` (gif.js), in mp4Writer's shape so a Loop writes either: `add(canvas)` reads each
+ * frame's pixels from the compositor's canvas, in turn, and `finish()` posts the whole file to Node in parts.
+ * It has nothing to start or release.
+ */
+function gifFile(url, { width, height, fps }) {
+  const gif = gifWriter({ width, height, fps }), ctx = new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true });
+  return {
+    async start() {},
+    add(canvas) {
+      ctx.drawImage(canvas, 0, 0);
+      gif.add(ctx.getImageData(0, 0, width, height).data);
+    },
+    async finish() {
+      const bytes = gif.finish(), post = uploadStream(url).getWriter();
+      for (let position = 0; position < bytes.length; position += POST_CHUNK) await post.write({ position, data: bytes.subarray(position, position + POST_CHUNK) });
+      await post.close();
+    },
+    close() {},
+  };
+}
+
+/**
+ * Writes one file of the Take's Loop, `plan` (loop.js loopPlan's): its output in `format`, to `url`. The same
+ * scene as the Final composes it at that output's size and frame rate, from the Loop's start to its end, muted
+ * and bare: no audio, Subtitles or End card, and as it ends the Cursor and the camera head back to where they
+ * were at its start, where the Final's camera heads back wide and its Cursor fades out.
+ */
+window.cuetakeLoop = async ({ sources: sourceUrls, url, duration, viewport, pointer, shapes, events, tabs, elements, windows, edit, plan, format }) => {
+  const started = performance.now(), map = timeMap(edit.fastForward, duration);
+  const { file, width, height, fps, frames } = plan.outputs.find(output => output.format === format);
+  const looped = { ...edit, output: { ...edit.output, width, height, fps }, camera: { ...edit.camera, endWide: 0 }, endCard: false };
+  const sources = await openSources(sourceUrls, tabs);
+  const sizes = new Map([...sources].map(([tab, source]) => [tab, source.size]));
+  const recorded = tabs.filter(tab => sources.has(tab.id)), uploaded = new Map();
+  const writer = format === 'gif' ? gifFile(url, { width, height, fps }) : mp4Writer(url, { width, height, fps, frames, quality: edit.output.quality });
+  try {
+    const scene = await createScene(looped, viewport, { pointer, shapes, events, tabs: recorded, elements, windows }, sizes, sources.get(recorded[0].id).first, [], map, finalTiming({ map, fps, endCard: false }), plan);
+    const crops = scene.crops(), camera = loopCrop(plan, time => cropAt(crops, fps, time));
+    await writer.start();
+    for (let i = 0; i < frames; i++) {
+      const t = plan.start + i / fps;
+      for (const { tab } of scene.shown(t)) {
+        const frame = await sources.get(tab)?.at(scene.sourceAt(t));
+        if (frame && uploaded.get(tab) !== frame) { scene.upload(tab, frame); uploaded.set(tab, frame); }
+      }
+      scene.draw(t, camera);
+      await writer.add(scene.compositor.canvas, i);
+    }
+    await writer.finish();
+  } finally {
+    for (const source of sources.values()) source.close();
+    writer.close();
+  }
+  return { format, file, width, height, fps, frames, ...(format === 'mp4' && { codec: writer.codec, rateControl: writer.rateControl }), seconds: +((performance.now() - started) / 1000).toFixed(2) };
 };
 
 /** Decodes every packet of an audio track; returns how many packets and how many decoded chunks it saw. */
@@ -1333,6 +1431,28 @@ window.cuetakeInspect = async (url, lines = []) => {
     duration: await track.computeDuration(), fps: +stats.averagePacketRate.toFixed(3), packets: stats.packetCount, decodedFrames: frames,
     audio, lines: measured, powers,
   };
+};
+
+/**
+ * A GIF as a viewer's browser decodes it: its size, how many frames it shows, how long they last together in
+ * seconds, and how often it repeats (`'forever'`, or a count).
+ */
+window.cuetakeInspectGif = async url => {
+  const decoder = new ImageDecoder({ data: await readWhole(url), type: 'image/gif' });
+  try {
+    await decoder.tracks.ready;
+    await decoder.completed;
+    const track = decoder.tracks.selectedTrack;
+    let duration = 0;
+    for (let frameIndex = 0; frameIndex < track.frameCount; frameIndex++) {
+      const { image } = await decoder.decode({ frameIndex });
+      duration += image.duration ?? 0;
+      image.close();
+    }
+    const { image } = await decoder.decode({ frameIndex: 0 }), width = image.displayWidth, height = image.displayHeight;
+    image.close();
+    return { width, height, frames: track.frameCount, duration: duration / 1e6, repeats: track.repetitionCount === Infinity ? 'forever' : track.repetitionCount };
+  } finally { decoder.close(); }
 };
 
 /** Each Line's audio duration in seconds, for the Director to hold each Line while it is spoken. */

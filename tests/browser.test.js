@@ -11,7 +11,8 @@ import { maskWarnings } from '../src/masks.js';
 import { createDirector } from '../src/director.js';
 import { followTabs } from '../src/follow-tabs.js';
 import { timelineOf, recordScenario, renderTake, verifyTake } from '../src/pipeline.js';
-import { renderFinal, inspectFinal, extractFrame, composePreview } from '../src/render.js';
+import { renderFinal, renderLoop, inspectFinal, inspectLoop, extractFrame, composePreview } from '../src/render.js';
+import { loopPlan, loopFileProblems } from '../src/loop.js';
 import { merge, withDefaults } from '../src/edit.js';
 import { timeMap } from '../src/time-map.js';
 import { easeOutSeconds } from '../src/camera.js';
@@ -2044,6 +2045,35 @@ test('an End card holds until its own Lines end, spoken and subtitled over it, w
     expect((await inspectFinal(outputPath)).audio.duration).toBeGreaterThanOrEqual(2.7);
     await expect(renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline, ...forRender(closing({}), dir), narration: { volume: 1, lines: lines(0.8) } }))
       .rejects.toThrow("The Narration does not fit: Line 'a' runs 0.30 s past the end of the Take");
+  } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 120_000);
+
+test('Render writes a muted Loop beside the Final as an MP4 and a GIF, whose Cursor heads back to where it started as it ends', async () => {
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-loop-'));
+  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  try {
+    const sourcePath = join(dir, 'source.webm');
+    await fs.writeFile(sourcePath, await syntheticSource(browser, 3.1));
+    // The pointer sweeps right at 80 CSS px a second, clicking on the way, which the Final would play a click sound for.
+    const timeline = { viewport: { width: 320, height: 240 }, duration: 3, pointer: [[0, 40, 200], [3, 280, 200]], events: [{ type: 'click', t: 1, end: 1.1, x: 120, y: 200 }] };
+    const edit = bare({ loop: { back: 1, mp4: { width: 320, fps: 30 }, gif: { width: 320, fps: 25 } } });
+    const paths = { mp4: join(dir, 'loop.mp4'), gif: join(dir, 'loop.gif') };
+    const plan = loopPlan({ loop: edit.loop, map: timeMap([], 3), output: outputSize(edit) });
+    const written = await renderLoop({ sources: [sourcePath], timeline, ...forRender(edit, dir), plan, paths });
+    expect(written.map(({ format, width, height, fps, frames }) => ({ format, width, height, fps, frames }))).toEqual([
+      { format: 'mp4', width: 320, height: 240, fps: 30, frames: 90 },
+      { format: 'gif', width: 320, height: 240, fps: 25, frames: 75 },
+    ]);
+    for (const [i, output] of plan.outputs.entries()) {
+      expect(written[i].bytes).toBe((await fs.stat(paths[output.format])).size);
+      expect(loopFileProblems(output, await inspectLoop(paths[output.format]))).toEqual([]);
+    }
+    // Halfway the Cursor is where the pointer is; on the last frame it is back near where it started, not at the right.
+    const [middle] = await pixelsAt(browser, await extractFrame(paths.mp4, 1.5), [[167, 207]]);
+    expect(Math.min(...middle)).toBeGreaterThan(180);
+    const [home, away] = await pixelsAt(browser, await extractFrame(paths.mp4, 89 / 30), [[47, 207], [284, 207]]);
+    expect(Math.min(...home)).toBeGreaterThan(180);
+    expect(Math.max(...away)).toBeLessThan(40);
   } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 120_000);
 

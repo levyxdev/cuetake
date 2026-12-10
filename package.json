@@ -34,6 +34,7 @@
   },
   "homepage": "https://github.com/levyxdev/cuetake",
   "dependencies": {
+    "gifenc": "1.0.3",
     "mediabunny": "1.62.0",
     "playwright": "1.63.0",
     "zod": "^3.23.0"
