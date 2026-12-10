@@ -20,6 +20,8 @@ A Narration is voiced before Capture by a separate speech tool (ADR 0006). The D
 
 Every Source records its Tab's Sound, which the Final plays only in the Edit's `sound.heard` spans (ADR 0014). Render decodes each Tab's Sound from its Source's first frame and mixes every Tab's into the same mono track as the Lines, each span fading in and out; `sound.js` refuses a span over a Line or a fast-forward, and verify measures the Final's audio in 0.1 s blocks to warn about a nearly silent span and the Sound's level against the Lines.
 
+A Take whose Edit names a `loop` also gets a Loop (`loop.js`): once the Final is composed, Render composes the Loop's span again with the same scene, once per file at that file's size and frame rate, with no audio, Subtitles or End card. As it ends, the Cursor and the camera ease back to where they were at its start, where the Final's camera heads back wide and its Cursor fades out, and its first frame is sharp. Its files and the Final take their names only once all are written. `loop.mp4` goes through the same H.264 writer as the Final; WebCodecs encodes no GIF, so `gif.js` writes `loop.gif` in JavaScript with gifenc, each frame holding only the pixels that changed since they were last written, in a palette of their own, and a frame that changes nothing lengthening the one before.
+
 ## Modules
 
 - `pipeline.js`: scenario validation, artifact lifecycle, render and verification.
@@ -41,6 +43,7 @@ Every Source records its Tab's Sound, which the Final plays only in the Edit's `
 - `sound.js`: what stops the Edit's Sound from being heard as placed, where its spans fall in Final time, and verify's warnings about how loud they are; shared by Node and the render page.
 - `masks.js`: which Masks show at each moment, where their element's boxes are, and what stops one from being drawn; shared by Node and the render page.
 - `time-map.js`: the map between Final and Source time that fast-forwards make, and what moves to Final time; shared by Node and the render page.
+- `loop.js` / `gif.js`: the Loop's span, files and checks, and its Cursor and camera heading back to its start, shared by Node and the render page; and, in the render page, writing a GIF from composed frames.
 - `end-card.js`: the Final's length, the End card after the Take, and where each Line falls, in the Take or on the End card; shared by Node and the render page. Render lays the Title and End card out in layers (render.js `rasterizeSheet`) and draws them with their shaders, the End card's over the Take's held last frame (render-page.js `loadSheet`).
 - `styles.js` / `styles/`: built-in styling files, and the file refs an Edit or Look names (copying, serving).
 - `home.js`: the Home, where Scenarios, Takes and Looks live: `CUETAKE_HOME`, which the skill's launcher sets for a skill installed in a project, else the user Home (ADR 0011).

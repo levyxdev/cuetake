@@ -28,6 +28,8 @@ import { soundProblems, heardInFinal, audioPowers, soundWarnings } from '../src/
 import { clickPlays, clickSamples, clickSoundProblems, CLICK_LENGTH, RELEASE, UNDER_LINE } from '../src/click-sound.js';
 import { deadTime } from '../src/dead-time.js';
 import { finalTiming, finalCues, endCardProblems, END_CARD_BEAT } from '../src/end-card.js';
+import { loopPlan, loopCrop, loopCursor, loopHidden, loopFileProblems } from '../src/loop.js';
+import { gifWriter } from '../src/gif.js';
 import { finalCamera } from '../src/final-camera.js';
 import { windowsAt, drawnWindows, desktopWarnings, titleBarSpot, desktopFor } from '../src/desktop.js';
 import { createAppDirector } from '../src/app-director.js';
@@ -973,6 +975,202 @@ test('an End card Line without an End card, or with a start in the Take too, and
   expect(timing.problems).toHaveLength(1);
 });
 
+test('without a loop the Edit makes no Loop; an empty one loops the whole Take as a GIF for a README and an MP4 for a page, in the Final\'s proportions', () => {
+  const map = timeMap([{ start: 2, end: 6, rate: 4 }], 10), output = { width: 3840, height: 2160 };
+  expect(loopPlan({ loop: false, map, output })).toBeNull();
+  const plan = loopPlan({ loop: {}, map, output });
+  expect(plan.problems).toEqual([]);
+  expect(plan).toMatchObject({ start: 0, end: map.duration, back: 1.5 });
+  expect(plan.outputs).toEqual([
+    { format: 'mp4', file: 'loop.mp4', width: 1280, height: 720, fps: 30, frames: Math.round(map.duration * 30) },
+    { format: 'gif', file: 'loop.gif', width: 800, height: 450, fps: 25, frames: Math.round(map.duration * 25) },
+  ]);
+  // A vertical Final makes a vertical Loop, its height rounded to an even pixel count.
+  expect(loopPlan({ loop: {}, map, output: { width: 1800, height: 3900 } }).outputs.map(({ width, height }) => [width, height])).toEqual([[1280, 2774], [800, 1734]]);
+});
+
+test('a Loop of a span shows it in Final seconds, past any fast-forward, in the formats it names at their own size and rate', () => {
+  const map = timeMap([{ start: 2, end: 6, rate: 4 }], 10), output = { width: 3840, height: 2160 };
+  const plan = loopPlan({ loop: { start: 7, end: 9.5, back: 1, mp4: false, gif: { width: 640, fps: 20 } }, map, output });
+  expect(plan.problems).toEqual([]);
+  expect(plan).toMatchObject({ start: expect.closeTo(map.outputAt(7), 9), end: expect.closeTo(map.outputAt(9.5), 9), back: 1 });
+  expect(plan.outputs).toEqual([{ format: 'gif', file: 'loop.gif', width: 640, height: 360, fps: 20, frames: 50 }]);
+  // A field a format leaves out keeps its default.
+  expect(loopPlan({ loop: { start: 1, gif: { fps: 10 } }, map, output }).outputs.at(-1)).toMatchObject({ width: 800, fps: 10, frames: Math.round((map.duration - 1) * 10) });
+  // A Loop shorter than twice `back` heads back over its second half.
+  expect(loopPlan({ loop: { start: 7, end: 8 }, map, output }).back).toBe(0.5);
+});
+
+test('a Loop CueTake cannot write is named, field by field', () => {
+  const map = timeMap([], 10), output = { width: 3840, height: 2160 }, problems = loop => loopPlan({ loop, map, output }).problems;
+  expect(problems({ start: 6, end: 4 })).toEqual(['loop.start and loop.end are 6 and 4; give a start before the end, in Source seconds from 0 to 10.00']);
+  expect(problems({ end: 12 })).toEqual(['loop.start and loop.end are 0 and 12; give a start before the end, in Source seconds from 0 to 10.00']);
+  expect(problems({ start: '2' })).toHaveLength(1);
+  expect(problems({ back: 0 })).toEqual(['loop.back is 0; use the seconds of the Final the Cursor and camera take to head back to the start, more than 0']);
+  expect(problems({ mp4: { width: 1281 }, gif: { fps: 60 } })).toEqual([
+    'loop.mp4.width is 1281; use an even number of pixels, at least 16',
+    'loop.gif.fps is 60; use a whole number of frames per second from 1 to 50, since a GIF holds each frame at least 2 hundredths of a second',
+  ]);
+  expect(problems({ mp4: { fps: 0 } })).toEqual(['loop.mp4.fps is 0; use a whole number of frames per second from 1 to 120']);
+  expect(problems({ mp4: { fps: 29.97 } })).toEqual(['loop.mp4.fps is 29.97; use a whole number of frames per second from 1 to 120']);
+  expect(problems(true)).toEqual(['loop is true; use {} for the whole Take, or { start, end } in Source seconds']);
+  expect(problems({ mp4: false, gif: false })).toEqual(['loop writes no file: give mp4 or gif a { width, fps }, or remove loop']);
+  expect(problems({ webp: {} })).toEqual(['loop.webp is not a format CueTake writes; use mp4 or gif']);
+  expect(problems('whole')).toEqual(['loop is "whole"; use {} for the whole Take, or { start, end } in Source seconds']);
+  expect(loopPlan({ loop: { start: 6, end: 4 }, map, output }).outputs).toEqual([]);
+});
+
+test('over a Loop\'s last seconds the camera heads back to where it was at its start, easing in and out, its zoom changing evenly', () => {
+  const plan = loopPlan({ loop: {}, map: timeMap([], 10), output: { width: 3840, height: 2160 } });
+  const wide = { x: 0, y: 0, w: 1440, h: 900 }, zoomed = { x: 100, y: 100, w: 720, h: 450 };
+  const crop = loopCrop(plan, t => (t < 5 ? wide : zoomed));
+  expect(crop(0)).toEqual(wide);
+  expect(crop(8.5)).toEqual(zoomed);
+  // Halfway back the camera is halfway between the centers, at the zoom halfway between in steps: √2.
+  const half = crop(9.25), w = 1440 / Math.SQRT2, h = 900 / Math.SQRT2;
+  expect(half).toEqual({ x: expect.closeTo(590 - w / 2, 6), y: expect.closeTo(387.5 - h / 2, 6), w: expect.closeTo(w, 6), h: expect.closeTo(h, 6) });
+  // It eases: slow as it leaves, slow as it arrives, so the Loop's last frame flows into its first.
+  const moved = t => (crop(t).w - zoomed.w) / (wide.w - zoomed.w);
+  expect(moved(8.65)).toBeLessThan(0.05);
+  expect(moved(9.95)).toBeGreaterThan(0.99);
+});
+
+test('over a Loop\'s last seconds the Cursor glides back to its point, size and shape at the start, and shows or hides as it did there', () => {
+  const plan = loopPlan({ loop: { start: 2, end: 8, back: 1 }, map: timeMap([], 10), output: { width: 3840, height: 2160 } });
+  const at = t => (t < 5 ? { x: 10, y: 20, scale: 1, shape: 'default' } : { x: 410, y: 320, scale: 0.8, shape: 'pointer' });
+  const cursor = loopCursor(plan, at);
+  expect(cursor(2)).toEqual(at(2));
+  expect(cursor(7)).toEqual(at(7));
+  expect(cursor(7.5)).toEqual({ x: expect.closeTo(210, 6), y: expect.closeTo(170, 6), scale: expect.closeTo(0.9, 6), shape: 'default' });
+  expect(cursor(7.4).shape).toBe('pointer');
+  // Where the Cursor is hidden at the start, it fades out as the Loop ends, and in where it shows.
+  expect(loopHidden(plan, t => (t < 5 ? 1 : 0), at)(7.5)).toBeCloseTo(0.5, 9);
+  expect(loopHidden(plan, t => (t < 5 ? 0 : 1), at)(7.99)).toBeLessThan(0.01);
+  // A Loop that starts before the Cursor first shows ends with it gone.
+  const before = t => (t < 3 ? null : at(t));
+  expect(loopCursor(plan, before)(7.5)).toEqual(at(7.5));
+  expect(loopHidden(plan, () => 0, before)(7.99)).toBeGreaterThan(0.99);
+});
+
+test('verify passes a Loop file only when it decodes whole at its size, frames and length, an MP4 without audio and a GIF that repeats forever', () => {
+  const plan = loopPlan({ loop: {}, map: timeMap([], 10), output: { width: 3840, height: 2160 } }), [mp4, gif] = plan.outputs;
+  const video = { width: 1280, height: 720, fps: 30, packets: 300, decodedFrames: 300, audio: null };
+  expect(loopFileProblems(mp4, video)).toEqual([]);
+  expect(loopFileProblems(mp4, { ...video, width: 1920, packets: 299, decodedFrames: 298, audio: { codec: 'mp4a.40.2' } })).toEqual([
+    'loop.mp4 is 1920×720, expected 1280×720',
+    'loop.mp4 has 299 frames, expected 300',
+    'loop.mp4 decoded only 298 of 299 frames',
+    'loop.mp4 has an audio track; a Loop is muted',
+  ]);
+  const image = { width: 800, height: 450, frames: 12, duration: 10, repeats: 'forever' };
+  expect(loopFileProblems(gif, image)).toEqual([]);
+  expect(loopFileProblems(gif, { ...image, duration: 9.5, repeats: 1 })).toEqual(['loop.gif lasts 9.50 s, expected 10.00 s', 'loop.gif repeats 1 times, expected forever']);
+  expect(loopFileProblems(gif, null)).toEqual(['loop.gif is missing; render again']);
+});
+
+/**
+ * A GIF as a viewer sees it: its size, how often it repeats (0 forever) and each frame composited over
+ * the ones before (`rgba`), with its delay in hundredths of a second and how many of its pixels it left
+ * transparent, showing the frame before. Handles only what a GIF writer needs to be checked against.
+ */
+function decodeGif(bytes) {
+  let at = 6;
+  const u16 = () => bytes[at++] | (bytes[at++] << 8);
+  const table = size => Array.from({ length: size }, () => [bytes[at++], bytes[at++], bytes[at++]]);
+  const blocks = () => { const parts = []; for (let n; (n = bytes[at++]);) { parts.push(...bytes.subarray(at, at + n)); at += n; } return parts; };
+  const width = u16(), height = u16(), packed = bytes[at++];
+  at += 2;
+  const global = packed & 0x80 ? table(2 << (packed & 7)) : null;
+  const shown = new Uint8Array(width * height * 4), frames = [];
+  let repeat = null, control = {};
+  while (at < bytes.length) {
+    const kind = bytes[at++];
+    if (kind === 0x3b) break;
+    if (kind === 0x21) {
+      const label = bytes[at++], data = blocks();
+      if (label === 0xf9) control = { disposal: (data[0] >> 2) & 7, transparent: data[0] & 1 ? data[3] : null, delay: data[1] | (data[2] << 8) };
+      if (label === 0xff && String.fromCharCode(...data.slice(0, 11)) === 'NETSCAPE2.0') repeat = data[12] | (data[13] << 8);
+      continue;
+    }
+    const left = u16(), top = u16(), w = u16(), h = u16(), flags = bytes[at++];
+    const palette = flags & 0x80 ? table(2 << (flags & 7)) : global;
+    const minSize = bytes[at++], data = blocks(), indexes = [];
+    // LZW: codes grow from minSize + 1 bits; a clear code resets the dictionary.
+    const clear = 1 << minSize, stop = clear + 1;
+    let size = minSize + 1, dict = [], previous = null, bit = 0;
+    const reset = () => { dict = Array.from({ length: clear + 2 }, (_, i) => [i]); size = minSize + 1; previous = null; };
+    reset();
+    while (bit + size <= data.length * 8) {
+      let code = 0;
+      for (let i = 0; i < size; i++, bit++) code |= ((data[bit >> 3] >> (bit & 7)) & 1) << i;
+      if (code === clear) { reset(); continue; }
+      if (code === stop) break;
+      const entry = code < dict.length ? dict[code] : [...previous, previous[0]];
+      indexes.push(...entry);
+      if (previous) dict.push([...previous, entry[0]]);
+      previous = entry;
+      if (dict.length === 1 << size && size < 12) size++;
+    }
+    let left0 = 0;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const index = indexes[y * w + x];
+      if (index === control.transparent) { left0++; continue; }
+      const o = ((top + y) * width + left + x) * 4, [r, g, b] = palette[index];
+      shown.set([r, g, b, 255], o);
+    }
+    frames.push({ delay: control.delay, transparentPixels: left0, disposal: control.disposal, rgba: shown.slice() });
+    control = {};
+  }
+  return { width, height, repeat, frames };
+}
+
+/** A `width` × `height` RGBA frame of `color`, with `block` ({ x, y, w, h, color }) painted over it. */
+function solidFrame(width, height, color, block) {
+  const rgba = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const inside = block && x >= block.x && x < block.x + block.w && y >= block.y && y < block.y + block.h;
+    rgba.set([...(inside ? block.color : color), 255], (y * width + x) * 4);
+  }
+  return rgba;
+}
+
+test('a GIF Loop repeats forever, holds a frame that repeats the one before instead of writing it again, and writes only the pixels that changed', () => {
+  const gif = gifWriter({ width: 20, height: 10, fps: 25 });
+  const plain = solidFrame(20, 10, [30, 60, 90]), marked = solidFrame(20, 10, [30, 60, 90], { x: 4, y: 2, w: 4, h: 4, color: [250, 200, 0] });
+  gif.add(plain); gif.add(plain); gif.add(marked);
+  const decoded = decodeGif(gif.finish());
+  expect(decoded).toMatchObject({ width: 20, height: 10, repeat: 0 });
+  expect(decoded.frames.map(({ delay, transparentPixels }) => ({ delay, transparentPixels }))).toEqual([{ delay: 8, transparentPixels: 0 }, { delay: 4, transparentPixels: 200 - 16 }]);
+  expect(decoded.frames[0].rgba).toEqual(plain);
+  expect(decoded.frames[1].rgba).toEqual(marked);
+});
+
+test('a GIF Loop\'s frames last whole hundredths of a second that add up to its length, never drifting from the frame rate', () => {
+  const gif = gifWriter({ width: 4, height: 4, fps: 30 });
+  for (let i = 0; i < 30; i++) gif.add(solidFrame(4, 4, [i * 8, 0, 0]));
+  const delays = decodeGif(gif.finish()).frames.map(frame => frame.delay);
+  expect(delays).toHaveLength(30);
+  expect(delays.reduce((a, b) => a + b, 0)).toBe(100);
+  expect(new Set(delays)).toEqual(new Set([3, 4]));
+});
+
+test('a GIF Loop shows a photo-like frame close to its colors, and leaves alone pixels that change less than a codec\'s noise', () => {
+  const width = 64, height = 32, gradient = new Uint8Array(width * height * 4), noisy = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const o = (y * width + x) * 4;
+    gradient.set([x * 4, y * 8, 255 - x * 2, 255], o);
+    noisy.set([x * 4 + (x % 2), y * 8, 255 - x * 2 - (y % 2), 255], o);
+  }
+  const gif = gifWriter({ width, height, fps: 25 });
+  gif.add(gradient); gif.add(noisy);
+  const [first, ...rest] = decodeGif(gif.finish()).frames;
+  let worst = 0;
+  for (let i = 0; i < gradient.length; i++) if (i % 4 !== 3) worst = Math.max(worst, Math.abs(first.rgba[i] - gradient[i]));
+  expect(worst).toBeLessThanOrEqual(12);
+  expect(rest).toEqual([]);
+  expect(first.delay).toBe(8);
+});
+
 test('a fast-forward badge shows only while the Final fast-forwards, fading in and out with its span', () => {
   const map = timeMap([{ start: 2, end: 18, rate: 4 }], 20), [span] = map.spans;
   expect(badgeAt(map, 1.9)).toBeNull();
@@ -1644,6 +1842,16 @@ test('a Look\'s End card styling reaches a new Take without its words or logo, w
   expect(editOf(page, null).endCard).toBe(false);
   expect(editOf(page, { endCard: { css: 'end-card', seconds: 4, html: 'Other words', logo: 'other.svg' } }).endCard).toEqual({ css: 'end-card', seconds: 4 });
   expect(editOf(page, { endCard: { html: 'Other words' } }).endCard).toBe(false);
+});
+
+test('a Scenario that asks for a Loop seeds the first Edit with it, while a Look never holds one, since its span belongs to one Take', () => {
+  const page = { name: 'demo', url: 'https://example.com', capture: { fps: 30 } };
+  const editOf = config => createEdit(scenarioSchema.parse(config), { events: [] }, []);
+  expect(editOf(page).loop).toBe(false);
+  expect(editOf({ ...page, loop: { start: 2, gif: { width: 640 } } }).loop).toEqual({ start: 2, gif: { width: 640 } });
+  const edit = withDefaults({ loop: { start: 2, end: 6 } });
+  expect(lookFromEdit(edit)).not.toHaveProperty('loop');
+  expect(applyLook(edit, { name: 'dark', frame: { padding: 0.05 } }, 'example.com').loop).toEqual({ start: 2, end: 6 });
 });
 
 test('a Look names the viewport a page is captured at, or an App\'s Desktop, unless the Scenario names its own', () => {

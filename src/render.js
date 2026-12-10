@@ -12,10 +12,13 @@ import { contentType } from './styles.js';
  * agent-written code (ADR 0005), and anything that code tries to fetch from elsewhere is refused.
  */
 const ORIGIN = 'https://render.cuetake.invalid';
-// The bundled build is a single file the page can import; the package's own entry is many modules.
-const mediabunnyBundle = join(dirname(createRequire(import.meta.url).resolve('mediabunny')), 'mediabunny.min.mjs');
+// The bundled builds are single files the page can import; the packages' own entries are many modules, or CommonJS.
+const require = createRequire(import.meta.url);
+const mediabunnyBundle = join(dirname(require.resolve('mediabunny')), 'mediabunny.min.mjs');
+const gifencBundle = join(dirname(require.resolve('gifenc')), 'gifenc.esm.js');
 const pageFiles = {
-  '/render.html': { body: '<!doctype html><meta charset="utf-8"><script type="module" src="/render-page.js"></script>', type: 'text/html' },
+  // gif.js imports gifenc by its package name, which the page maps to the package's ES module bundle.
+  '/render.html': { body: '<!doctype html><meta charset="utf-8"><script type="importmap">{ "imports": { "gifenc": "/gifenc.js" } }</script><script type="module" src="/render-page.js"></script>', type: 'text/html' },
   '/render-page.js': { path: fileURLToPath(new URL('./render-page.js', import.meta.url)), type: 'text/javascript' },
   '/camera.js': { path: fileURLToPath(new URL('./camera.js', import.meta.url)), type: 'text/javascript' },
   '/final-camera.js': { path: fileURLToPath(new URL('./final-camera.js', import.meta.url)), type: 'text/javascript' },
@@ -32,7 +35,10 @@ const pageFiles = {
   '/click-sound.js': { path: fileURLToPath(new URL('./click-sound.js', import.meta.url)), type: 'text/javascript' },
   '/end-card.js': { path: fileURLToPath(new URL('./end-card.js', import.meta.url)), type: 'text/javascript' },
   '/encoders.js': { path: fileURLToPath(new URL('./encoders.js', import.meta.url)), type: 'text/javascript' },
+  '/loop.js': { path: fileURLToPath(new URL('./loop.js', import.meta.url)), type: 'text/javascript' },
+  '/gif.js': { path: fileURLToPath(new URL('./gif.js', import.meta.url)), type: 'text/javascript' },
   '/mediabunny.js': { path: mediabunnyBundle, type: 'text/javascript' },
+  '/gifenc.js': { path: gifencBundle, type: 'text/javascript' },
 };
 
 // A range reader such as Mediabunny's UrlSource asks for `bytes=N-`; answering with the rest of a long
@@ -241,6 +247,36 @@ export async function composePreview({ sources, timeline, tiles, at, files = {} 
   const take = forPage(timeline, sources, served);
   const png = await withRenderPage({ files: served, what: 'composing a Preview' }, page => page.evaluate(options => window.cuetakePreview(options), { ...take, tiles: spoken, at: at ?? null }));
   return Buffer.from(png, 'base64');
+}
+
+/**
+ * Writes the Take's Loop, `plan` (loop.js loopPlan's, without problems): each of its outputs to the path
+ * `paths` gives its format, composed from each Tab's Source (`sources`, paths by Tab id), the Timeline and
+ * the Edit as renderFinal does, one after the other in one browser. Returns what the render page reports of
+ * each file, with its size in bytes and its `path`.
+ */
+export async function renderLoop({ sources, timeline, edit, files = {}, plan, paths }) {
+  const handles = Object.fromEntries(await Promise.all(plan.outputs.map(async ({ format }) => [`loop-${format}`, await fs.open(paths[format], 'w')])));
+  const served = { ...files }, take = forPage(timeline, sources, served);
+  try {
+    return await withRenderPage({ files: served, writable: handles, what: `composing the Loop` }, async page => {
+      const written = [];
+      for (const { format } of plan.outputs) {
+        const report = await page.evaluate(options => window.cuetakeLoop(options), { ...take, url: `${ORIGIN}/files/loop-${format}`, edit, plan, format });
+        written.push({ ...report, bytes: (await handles[`loop-${format}`].stat()).size, path: paths[format] });
+      }
+      return written;
+    });
+  } finally { await Promise.all(Object.values(handles).map(handle => handle.close())); }
+}
+
+/**
+ * What a Loop file holds as a viewer's browser decodes it whole: an MP4's container metadata and decode
+ * (cuetakeInspect), or a GIF's size, frames, how long they last together and how often it repeats.
+ */
+export function inspectLoop(path) {
+  const gif = extname(path) === '.gif';
+  return withRenderPage({ files: { loop: path }, what: `inspecting ${basename(path)}` }, page => page.evaluate(([url, gif]) => (gif ? window.cuetakeInspectGif(url) : window.cuetakeInspect(url)), [`${ORIGIN}/files/loop`, gif]));
 }
 
 /** Container metadata of a Final plus a full decode of its video and audio, and of each Line's audio (`lines`: [{ id, path }]). */

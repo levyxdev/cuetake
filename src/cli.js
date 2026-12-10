@@ -56,7 +56,8 @@ narrate import copies a Narration and its audio into a recorded Take, replacing 
   their start in edit.json; a new Line takes the start the file gives it. Render plays and subtitles them.
 preview writes preview.png in the take: the current Edit beside each Look, at --at seconds of the
   Final or at the end with the camera wide. It never changes edit.json or final.mp4.
-render reuses the Sources, timeline.json and edit.json, replacing final.mp4 only on success.
+render reuses the Sources, timeline.json and edit.json, replacing final.mp4 only on success, and writes the Loop,
+  loop.mp4 and loop.gif, beside it when edit.json names a loop.
 verify checks final.mp4 and prints the verification report, as record and render do. Its deadTime lists every span
   of Dead time, the opening and ending included, in Final and Source seconds, each for the user to decide on as a
   fast-forward; none is applied.
