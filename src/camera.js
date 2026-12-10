@@ -58,7 +58,7 @@ export function cropAround(x, y, zoom, viewport) {
  * it ends, or from the moment an open one was called; one that would barely zoom stays wide.
  *
  * A segment taken ends where the next starts, so the camera moves straight there, and each target's
- * `start` and `end` say when the camera frames it. Segments stop `endWide` before the Final ends. None
+ * `start` and `end` say when the camera frames it. Segments stop `endWide` before the Take ends. None
  * spans a break, where the camera is wide, so the page never moves or changes under a zoom: one of the
  * `cuts` (times), where the window shows another Tab and the camera cuts to wide; one of the
  * `navigations` ({ start, end }), which the camera leaves as it starts, easing out as it leaves a shot,

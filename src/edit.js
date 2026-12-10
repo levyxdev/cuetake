@@ -36,7 +36,7 @@ export const DEFAULT_STYLE = {
   // `lead` before an action or a focus; after the last click, typing or drag within `chainGap` of each
   // other it holds `hold`, while a focus holds no longer than it lasts. Within a segment it stays still
   // while each later target has `margin` CSS px to the view's edge, and follows the cursor once the cursor
-  // comes within `margin` of the target. It settles in about `response`, and returns wide `endWide` before the end.
+  // comes within `margin` of the target. It settles in about `response`, and returns wide `endWide` before the Take ends, before any End card.
   // After a page change it rests wide `rest` once it is wide and the page has loaded.
   // With `inWindow` the camera zooms inside the window's box at zoom 1 instead of across the Final (stage.js).
   camera: { maxZoom: 3, minZoom: 1.2, textSize: 40, appTextSize: 13, padding: 36, margin: 48, lead: 0.6, hold: 1.5, chainGap: 2, response: 0.6, rest: 0.3, follow: true, endWide: 1.5, inWindow: false },
