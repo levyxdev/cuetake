@@ -519,15 +519,29 @@ test('a shot with no end stays until the next target takes the camera, which mov
   expect(centerAt(track, 6.5).x).toBeCloseTo(200, 0);
 });
 
-test('a shot replaces the clicks from lead before it to its end, so its until can be retimed in the Edit', () => {
+test('a shot replaces the clicks from when it was called to its end, so its until can be retimed in the Edit', () => {
   const far = { x: 280, y: 10, width: 10, height: 10 };
-  const clicks = [{ t: 1.5, box: far }, { t: 4, box: far }, { t: 7, box: far }];
+  const clicks = [{ t: 2.5, box: far }, { t: 4, box: far }, { t: 7, box: far }];
   const spans = until => zoomSegments([...clicks, { t: 2, box: small(20, 110), still: true, ...(until !== undefined && { until }) }], viewport, camera, 12).map(s => [s.start, s.end, s.still ?? false]);
   expect(spans(6)).toEqual([[1.4, 6, true], [6.4, 8.5, false]]);
   // Retimed shorter, the click at 4 takes the camera again, once the shot ends.
   expect(spans(3)).toEqual([[1.4, 3, true], [3.4, 8.5, false]]);
-  // Open, the shot replaces only what comes from lead before it to the moment it was called.
-  expect(spans(undefined)).toEqual([[1.4, 3.4, true], [3.4, 8.5, false]]);
+  // Open, the shot replaces only what comes as it is called; the next click takes the camera from then.
+  expect(spans(undefined)).toEqual([[1.4, 2, true], [2, 8.5, false]]);
+});
+
+test('a shot called on what an action revealed takes the camera only once the action is done, which the camera has zoomed in on', () => {
+  // The click's box fits at 1.6×, the reveal's at 2×; the reveal shows, and is focused, 0.3 s after the click.
+  const click = { t: 2, box: { x: 100, y: 100, width: 200, height: 20 } }, reveal = { t: 2.3, box: small(200, 150), still: true, until: 5 };
+  expect(zoomSegments([click, reveal], viewport, camera, 10).map(s => [s.start, s.end, s.zoom])).toEqual([[1.4, 2.6, 1.6], [2.6, 5, 2]]);
+  const track = cameraTrack({ targets: [click, reveal], viewport, camera, duration: 10, fps: 60 });
+  expect(zoomAt(track, 2)).toBeGreaterThan(1.5);               // in place as the click lands
+  expect(zoomAt(track, 2.55)).toBeCloseTo(1.6, 2);             // and settled on it, `response` after
+  expect(centerAt(track, 2.55).x).toBeCloseTo(200, 0);
+  expect(zoomAt(track, 3.5)).toBeCloseTo(2, 2);
+  // Typing is done when its last key is: a shot called as it ends waits `response` past that.
+  const typing = { t: 1, box: { x: 100, y: 100, width: 200, height: 20 }, until: 3 };
+  expect(zoomSegments([typing, { ...reveal, t: 3.1 }], viewport, camera, 10).map(s => [s.start, s.end])).toEqual([[0.4, 3.6], [3.6, 5]]);
 });
 
 test('a shot is taken by the next shot, a scroll, a navigation, a Tab switch or the end of the Final, and never shares a segment', () => {
@@ -551,7 +565,7 @@ test('a shot is taken by the next shot, a scroll, a navigation, a Tab switch or 
 test('each shot names the span the camera frames it, up to where the next one takes the camera', () => {
   const targets = [{ t: 1, box: small(0, 100) }, { t: 2.5, box: small(40, 100) }, { t: 3.5, box: small(200, 100), still: true }];
   const shots = zoomSegments(targets, viewport, camera, 12).flatMap(segment => segment.targets);
-  expect(shots.map(shot => [shot.t, shot.start, shot.end])).toEqual([[1, 0.4, 2.5], [2.5, 1.9, 2.9], [3.5, 2.9, 10.5]]);
+  expect(shots.map(shot => [shot.t, shot.start, shot.end])).toEqual([[1, 0.4, 2.5], [2.5, 1.9, 3.1], [3.5, 3.1, 10.5]]);
 });
 
 test('typing keeps the zoom for the whole burst', () => {
@@ -3236,10 +3250,10 @@ test('a Take of Apps draws the Cursor in the shape the helper saw, and the camer
   expect(timeline.shapes).toEqual(stopped.shapes);
   expect(shapeAt(timeline.shapes, 2)).toBe('text');
   expect(timeline.events).toEqual([{ type: 'focused', t: 2, box: findField, role: 'AXTextField', tab: 0 }]);
-  // The focused element is an automatic camera target, as a click is: a d.focus target replaces it within its span.
+  // The focused element is an automatic camera target, as a click is: a d.focus shot replaces it within its span.
   const app = scenarioSchema.parse({ name: 'notes', app: { path: 'com.apple.TextEdit' } });
   expect(createEdit(app, timeline, []).camera.targets).toEqual([{ t: 2, box: findField, tab: 0 }]);
-  const chosen = { t: 2.2, box: { x: 0, y: 0, width: 400, height: 300 }, tab: 0 };
+  const chosen = { t: 1.8, until: 3, box: { x: 0, y: 0, width: 400, height: 300 }, tab: 0 };
   const { camera } = createEdit(app, timeline, [chosen]);
   expect(zoomSegments(camera.targets, { width: 1440, height: 900 }, camera, 10).map(segment => segment.targets.map(shot => shot.box))).toEqual([[chosen.box]]);
   // A click that focuses what holds it, such as the text area around a link, already framed the camera there; the
