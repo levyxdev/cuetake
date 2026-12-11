@@ -2270,9 +2270,10 @@ test('Render opens the Final on the Start card, its shader handing over from the
     expect(Math.max(...handing[0], ...handing[1])).toBeLessThan(60); expect(handing[2][0]).toBeGreaterThan(180);
     expect(Math.max(...started[0], ...started[1])).toBeLessThan(40); expect(started[2][0]).toBeGreaterThan(200);
     expect(later[2][1]).toBeGreaterThan(200); expect(later[2][0]).toBeLessThan(80);
-    // The built-in overture: black without the Background, the logo landed, and no Take until the card ends when it cuts.
+    // The built-in overture: black without the Background, the logo in place from the first frame, and no Take until the card ends when it cuts.
     await render({ seconds: 2, background: false, enter: 0 });
-    const [landed, last, cut] = [await at(1.5), await at(1.95), await at(2.05)];
+    const [first, landed, last, cut] = [await at(0), await at(1.5), await at(1.95), await at(2.05)];
+    expect(first[0][1]).toBeGreaterThan(200); expect(Math.max(...first[1], ...first[2])).toBeLessThan(40);
     expect(landed[0][1]).toBeGreaterThan(200); expect(Math.max(...landed[1], ...landed[2])).toBeLessThan(40);
     expect(Math.max(...last[1], ...last[2])).toBeLessThan(40);
     expect(cut[2][0]).toBeGreaterThan(200); expect(Math.max(...cut[0])).toBeLessThan(40);
@@ -2312,7 +2313,8 @@ test('a Preview shows the Start card at a moment before the Take, and the Take a
   try {
     const { sourcePath, timeline, opening } = await startCardTake(dir, browser);
     const preview = (at, card = {}) => composePreview({ sources: [sourcePath], timeline, at, ...previewOf(dir, [['current', opening(card)]]) });
-    const [card] = await pixelsAt(browser, await preview(0.9, { seconds: 2 }), [[160, 120]]);
+    // The built-in overture shows the whole card from its first moment.
+    const [card] = await pixelsAt(browser, await preview(0, { seconds: 2 }), [[160, 120]]);
     expect(card[1]).toBeGreaterThan(220);
     // 0.1 s into the Take its square is red; without --at the Preview shows its last moment, the square green.
     const [, early] = await pixelsAt(browser, await preview(2.1, { seconds: 2 }), [[160, 120], [250, 110]]);
