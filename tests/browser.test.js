@@ -1007,20 +1007,24 @@ test('the Director starts the first click from where the cursor rests, never swe
   } finally { await browser.close(); }
 }, 30_000);
 
-test('the Director leaves a Cursor hidden from the start off the page until an action shows it', async () => {
+test('the Director leaves a Cursor hidden from the start off the page until an action shows it, and the Final fades it in where it rests', async () => {
   const browser = testBrowser();
   try {
     const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
     await page.setContent(`<body style="margin:0"><div style="height:5000px;position:relative">
       <h2 id="far" style="position:absolute;top:2500px;margin:0;height:40px">Far</h2></div></body>`);
     const moves = recordMoves(page), notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [] };
-    const d = createDirector(followTabs(page), { startedAt: Date.now(), fps: 60, speed: 4 }, notes);
+    const startedAt = Date.now(), d = createDirector(followTabs(page), { startedAt, fps: 60, speed: 4 }, notes);
     d.hideCursor();
     await d.wait(200);
     expect(moves).toEqual([]);
     expect(notes.pointer).toEqual([]);
-    // Shown again, the cursor rests on the page before the wheel turns, so the wheel turns where the Final draws it.
+    // Shown again, the Final draws the cursor where it rested all along, so it fades in there; the page's mouse stays put until an action.
     d.showCursor();
+    expect(notes.pointer).toEqual([[startedAt, expect.any(Number), expect.any(Number), expect.any(Number)]]);
+    expect(restsRight({ x: notes.pointer[0][1], y: notes.pointer[0][2] })).toBe(true);
+    expect(moves).toEqual([]);
+    // The cursor rests on the page before the wheel turns, so the wheel turns where the Final draws it.
     await d.scroll('#far');
     expect(moves).toHaveLength(1);
     expect(restsRight(moves[0])).toBe(true);

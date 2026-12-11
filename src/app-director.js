@@ -273,7 +273,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
   async function mask(locator, opts) {
     const { effect, params, text } = maskOptions(opts);
     if (!isAppLocator(locator)) throw new Error("d.mask needs a locator of the App, such as d.page.getByRole('button', { name: 'Save' })");
-    const t = hides(effect) && !clock.state.waited ? 0 : now(), id = elements.length, target = text === undefined ? locator : locator.getByText(text);
+    const t = hides(effect) && clock.opening() ? 0 : now(), id = elements.length, target = text === undefined ? locator : locator.getByText(text);
     const watch = async () => {
       const found = await resolveAll(target);
       const passages = found.filter(isPassage).map(({ element, range }) => ({ ref: element.ref, ...range }));
