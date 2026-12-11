@@ -77,9 +77,9 @@ import CoreGraphics
     }
     if let hit = message["hit"] as? [String: Any] { return hits(hit) }
     if message["focused"] != nil {
-      guard let i = front(), let focused = AX.value(ax[i], kAXFocusedUIElementAttribute), CFGetTypeID(focused) == AXUIElementGetTypeID() else { return ["role": NSNull(), "subrole": NSNull()] }
+      guard let i = front(), let focused = AX.value(ax[i], kAXFocusedUIElementAttribute), CFGetTypeID(focused) == AXUIElementGetTypeID() else { return ["ref": NSNull(), "role": NSNull(), "subrole": NSNull()] }
       let element = focused as! AXUIElement
-      return ["role": orNull(AX.role(element)), "subrole": orNull(AX.value(element, kAXSubroleAttribute) as? String)]
+      return ["ref": ref(element), "role": orNull(AX.role(element)), "subrole": orNull(AX.value(element, kAXSubroleAttribute) as? String)]
     }
     if let move = message["move"] as? [String: Any] { try pointer(move, type: nil); return [:] }
     if let down = message["down"] as? [String: Any] {

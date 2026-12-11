@@ -515,6 +515,47 @@ test('after a page change the Director holds the next action the camera follows 
   } finally { await cleanup(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 60_000);
 
+test('a click returns before the page it loads commits, so a fast-forward after it covers a slow load and shortens the Final', async () => {
+  // The server takes 2 s to answer for /slow.
+  const server = createServer((request, response) => {
+    response.setHeader('content-type', 'text/html');
+    const body = request.url === '/slow' ? '<body style="margin:0;background:rgb(30,180,60)"><h1>Slow</h1></body>' : '<body style="margin:0"><a href="/slow" style="display:block;width:200px;height:100px">Slow</a></body>';
+    setTimeout(() => response.end(body), request.url === '/slow' ? 2000 : 0);
+  });
+  await new Promise(done => server.listen(0, done));
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-slow-load-'));
+  try {
+    const config = {
+      name: 'slow', url: `http://127.0.0.1:${server.address().port}/`, viewport: { width: 640, height: 400 }, capture: { fps: 30, resolutionScale: 1 },
+      output: { width: 640, height: 400 }, frame: { padding: 0, radius: 0, chrome: false, background: [], effects: [] }, camera: { endWide: 0 },
+    };
+    await fs.writeFile(join(dir, 'slow.mjs'), `export const config = ${JSON.stringify(config)};
+export async function run(d) {
+  await d.wait(300);
+  await d.click(d.page.getByRole('link'), { focus: false });
+  await d.fastForward(() => d.page.getByRole('heading').waitFor(), { rate: 4 });
+  await d.wait(300);
+}
+`);
+    const take = join(dir, 'take');
+    const { verification } = await recordScenario(join(dir, 'slow.mjs'), take);
+    const read = name => fs.readFile(join(take, name), 'utf8').then(JSON.parse);
+    const [timeline, edit] = await Promise.all(['timeline.json', 'edit.json'].map(read));
+    const load = timeline.events.find(event => event.type === 'navigate' && event.url.endsWith('/slow'));
+    const [click] = timeline.events.filter(event => event.type === 'click');
+    const [span] = edit.fastForward;
+    // The span starts after the click, not once the page commits, and lasts until the heading shows.
+    expect(load.commit - load.t).toBeGreaterThan(1.9);
+    expect(span.start).toBeGreaterThanOrEqual(click.end);
+    expect(span.start).toBeLessThan(load.t + 0.5);
+    expect(span.end).toBeGreaterThanOrEqual(load.commit);
+    // The Final plays the load faster, easing to 4 times and back (time-map.js), so it is shorter than the Timeline.
+    expect(span.end - span.start).toBeGreaterThan(1.5);
+    expect(verification.media.duration).toBeCloseTo(timeMap(edit.fastForward, timeline.duration).duration, 1);
+    expect(verification.media.duration).toBeLessThan(timeline.duration - 1);
+  } finally { await cleanup(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 120_000);
+
 test('Capture notes the same-document navigations that change the page, but not a replaceState', async () => {
   const page = '<body style="margin:0;height:3000px"><a id="pricing" href="#pricing" style="display:block;width:320px;height:240px">Pricing</a></body>';
   const server = await sites({ '/': page });
@@ -1003,20 +1044,24 @@ test('the Director starts the first click from where the cursor rests, never swe
   } finally { await browser.close(); }
 }, 30_000);
 
-test('the Director leaves a Cursor hidden from the start off the page until an action shows it', async () => {
+test('the Director leaves a Cursor hidden from the start off the page until an action shows it, and the Final fades it in where it rests', async () => {
   const browser = testBrowser();
   try {
     const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
     await page.setContent(`<body style="margin:0"><div style="height:5000px;position:relative">
       <h2 id="far" style="position:absolute;top:2500px;margin:0;height:40px">Far</h2></div></body>`);
     const moves = recordMoves(page), notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [] };
-    const d = createDirector(followTabs(page), { startedAt: Date.now(), fps: 60, speed: 4 }, notes);
+    const startedAt = Date.now(), d = createDirector(followTabs(page), { startedAt, fps: 60, speed: 4 }, notes);
     d.hideCursor();
     await d.wait(200);
     expect(moves).toEqual([]);
     expect(notes.pointer).toEqual([]);
-    // Shown again, the cursor rests on the page before the wheel turns, so the wheel turns where the Final draws it.
+    // Shown again, the Final draws the cursor where it rested all along, so it fades in there; the page's mouse stays put until an action.
     d.showCursor();
+    expect(notes.pointer).toEqual([[startedAt, expect.any(Number), expect.any(Number), expect.any(Number)]]);
+    expect(restsRight({ x: notes.pointer[0][1], y: notes.pointer[0][2] })).toBe(true);
+    expect(moves).toEqual([]);
+    // The cursor rests on the page before the wheel turns, so the wheel turns where the Final draws it.
     await d.scroll('#far');
     expect(moves).toHaveLength(1);
     expect(restsRight(moves[0])).toBe(true);
@@ -1095,6 +1140,29 @@ test('the Director types over what a field holds, never emptying it, and its Sel
     const timeline = timelineOf({ url: 'about:blank', viewport: { width: 640, height: 480 }, scale: 1 }, stopped, new Map([[0, await collectTimeline(page, startedAtMs)]]), notes, startedAtMs);
     const meta = process.platform === 'darwin' ? 'Meta' : 'Control';
     expect(timeline.events.filter(e => e.type === 'shortcut').map(e => e.keys)).toEqual([[meta, 'A']]);
+  } finally { await browser.close(); }
+}, 30_000);
+
+test('the Director types into the field that has focus without clicking it, as after a Shortcut opens a search', async () => {
+  const browser = testBrowser();
+  try {
+    const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
+    await page.setContent(`<input id="q" style="position:fixed;left:100px;top:100px;width:200px;height:30px">
+      <input id="other" style="position:fixed;left:100px;top:200px;width:200px;height:30px">
+      <script>window.downs = 0; addEventListener('mousedown', () => downs++);
+        addEventListener('keydown', e => { if (e.key.toLowerCase() === 'k' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); q.focus(); } })</script>`);
+    const d = createDirector(followTabs(page), { startedAt: Date.now(), fps: 60, speed: 4 }, { focus: [], wide: [], said: [], forwarded: [], pointer: [] });
+    await d.press('ControlOrMeta+K');
+    // The Cursor may stay hidden: typing where the caret already is moves no pointer.
+    d.hideCursor();
+    await d.type('#q', 'board');
+    await d.type('#q', 'Board', { replace: true });
+    expect(await page.inputValue('#q')).toBe('Board');
+    expect(await page.evaluate(() => window.downs)).toBe(0);
+    d.showCursor();
+    await d.type('#other', 'x');
+    expect(await page.inputValue('#other')).toBe('x');
+    expect(await page.evaluate(() => window.downs)).toBe(1);
   } finally { await browser.close(); }
 }, 30_000);
 

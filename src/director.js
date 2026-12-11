@@ -187,6 +187,8 @@ function focusedNotField(element, isTextField) {
 }
 // Built from source, so Playwright sends the page probe.js's textField with it.
 const focusedNotTextField = new Function('element', `return (${focusedNotField})(element, ${textField});`);
+// Whether an element has focus in its document or shadow root, or holds the element that has.
+const holdsFocus = element => { const active = element.getRootNode().activeElement; return !!active && (active === element || element.contains(active)); };
 
 /** How long after the voice said a word the Scenario may wait for it before `verify` warns. */
 const LATE_WORD_S = 0.2;
@@ -220,7 +222,8 @@ export const options = (value, key) => typeof value === 'number' ? { [key]: valu
  * waits, where the Cursor is hidden (`hidden`, { t, end? }) and where the Sound is heard (`heard`,
  * { t, end? }), timed from `startedAt` (epoch ms) and
  * noted in `notes`. `front()` is the Tab a focus target is in. `state.waited` turns true once the
- * Scenario first waits. `audible` names what is heard in its messages: the page, or the Apps (APPS).
+ * Scenario first waits or acts, as every action waits; until then `opening()` is true, and a span that
+ * hides something starts at 0, so it holds from the Take's first frame. `audible` names what is heard in its messages: the page, or the Apps (APPS).
  * `timelineSoFar()` gives a page Take's Timeline so far, as far as the camera needs it after a page
  * change (cameraFree), and `edit` the camera and Tabs settings the first Edit will hold.
  */
@@ -346,10 +349,12 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAU
   }
   /** The span the Cursor is hidden in now, if any. */
   const hiding = () => hidden.at(-1)?.end === undefined ? hidden.at(-1) : null;
-  /** Hides the Cursor in the Final from now until `showCursor`, or to the end. */
+  /** Whether the Scenario has yet to wait or act: the Director starts a moment into Capture, and what it hides now hides the Take from its first frame. */
+  const opening = () => !state.waited;
+  /** Hides the Cursor in the Final from now until `showCursor`, or to the end; while `opening()`, from 0, so the Take opens without it. */
   function hideCursor() {
     if (hiding()) throw new Error(`d.hideCursor was called while the Cursor is already hidden, since ${hiding().t.toFixed(2)} s; remove this call, or d.showCursor() before it`);
-    hidden.push({ t: time() });
+    hidden.push({ t: opening() ? 0 : time() });
   }
   /** Shows the Cursor again where it rests. */
   function showCursor() {
@@ -392,7 +397,7 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAU
     if (late > 0) await wait(late * 1000 * (state.forwarding?.rate ?? 1));
   }
   return {
-    state, wait, time, at, cameraFree, focus, fastForward, say, hideCursor, showCursor, assertCursorShown, cursorHidden: () => !!hiding(), unmute, mute, actionEnded,
+    state, opening, wait, time, at, cameraFree, focus, fastForward, say, hideCursor, showCursor, assertCursorShown, cursorHidden: () => !!hiding(), unmute, mute, actionEnded,
     /** Before a scroll: the camera is wide `response` before the page moves (camera.js), so it heads out only once the action is seen. */
     beforeScroll: () => actionSeen(edit.camera.response),
     /** Before the Take ends: the camera heads back wide `endWide` before it, only once the last action is seen. */
@@ -441,7 +446,7 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
       ],
     };
   };
-  const clock = clockOf({ startedAt, voiced, edit, timelineSoFar }, notes, () => tabs.front.id), { wait, time, fastForward, say, hideCursor, showCursor } = clock;
+  const clock = clockOf({ startedAt, voiced, edit, timelineSoFar }, notes, () => tabs.front.id), { wait, time, fastForward, say, hideCursor } = clock;
   const pause = name => wait(pauseMs(name, speed, rand));
   /** Moves the front Tab's mouse; where its page cannot see the pointer, the Director notes the path itself. */
   async function point(front, x, y) {
@@ -462,12 +467,28 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
   // runs, a moment into Capture, so the Director notes it from Capture's start, where the Final draws it
   // from its first frame. A Cursor hidden from the start rests once an action shows it, so the page
   // reacts to no hover the viewer can't see.
+  let restNoted = false;
+  /** Notes that the cursor rests where the seed put it from Capture's start, so the Final draws it there from its first frame. */
+  const noteRest = ({ x, y }) => {
+    if (restNoted) return;
+    restNoted = true;
+    pointer.push([startedAt, x, y, first.id]);
+  };
   const firstRest = tabs.ready(first.page).then(async () => {
     if (clock.cursorHidden()) return;
-    const { x, y } = cursor;
+    const at = cursor;
     await rest(first);
-    pointer.push([startedAt, x, y, first.id]);
+    noteRest(at);
   }).catch(() => {});
+  /**
+   * Shows the Cursor again where it rests. One hidden before the cursor first rested has rested there all
+   * along in the Final, so it fades in there rather than appearing as the next action starts; the page's
+   * mouse is put there by that action.
+   */
+  function showCursor() {
+    clock.showCursor();
+    if (!placed) noteRest(cursor);
+  }
   /**
    * The Tab in front, once it records and the cursor rests on the page. The cursor follows a change of
    * Tab: it stays where it was over the window, so the new page's mouse is moved there, as converted
@@ -563,8 +584,15 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
       const { target, position, share } = await approach(locator, duration, 'Click');
       await pause('beforePress');
       if (share) await unblocked(target, share, 'Click');
-      // A person holds the button for a moment, so the Cursor's press shows. A popup may close itself on the click.
-      await target.click({ position, button, delay: pauseMs('press', speed, rand), force: !!share }).catch(error => { if (!target.page().isClosed()) throw error; });
+      else await target.click({ position, button, trial: true });
+      // The mouse, already where the Cursor landed, presses there, so the click returns without waiting for a
+      // page it loads, as Playwright's click would: a d.fastForward after it covers the load, and the next
+      // action the camera follows waits for the load anyway (cameraFree). A person holds the button for a
+      // moment, so the Cursor's press shows. A popup may close itself on the click.
+      const page = target.page();
+      await page.mouse.down({ button });
+      await wait(pauseMs('press', speed, rand));
+      await page.mouse.up({ button }).catch(error => { if (!page.isClosed()) throw error; });
       await pause('afterRelease');
     });
   }
@@ -583,18 +611,21 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
     await approach(locator, duration, 'Hover');
   }
   /**
-   * Clicks a field and types into it. `replace: true` first selects what the field holds, as a person
-   * does with Select All, so the first character replaces it and the field never shows empty; with no
-   * text, it empties the field. That Select All is typing, not a Shortcut (`replaced`).
+   * Types into a field, clicking it first unless it has focus already, or holds what has, as a person
+   * types on where the caret is, such as in a search a Shortcut opened. `replace: true` first selects
+   * what the field holds, as a person does with Select All, so the first character replaces it and the
+   * field never shows empty; with no text, it empties the field. That Select All is typing, not a
+   * Shortcut (`replaced`).
    */
   function type(locator, text, opts) {
     const { msPerChar = 70 / speed, replace = false, ...rest } = options(opts, 'msPerChar');
     return act(rest, async () => {
-      await click(locator, rest);
+      const focused = await (await located(locator, 'Type')).evaluate(holdsFocus);
+      if (!focused) await click(locator, rest);
       const { page } = await inFront(), chars = [...text], delays = typingDelays(text, msPerChar, rand);
       if (replace) {
-        const target = await located(locator, 'Type'), focused = await target.evaluate(focusedNotTextField);
-        if (focused) throw new Error(`d.type(${target}, { replace: true }) needs a text field, but after the click ${focused} has focus`);
+        const target = await located(locator, 'Type'), other = await target.evaluate(focusedNotTextField);
+        if (other) throw new Error(`d.type(${target}, { replace: true }) needs a text field, but ${focused ? '' : 'after the click '}${other} has focus`);
         await pause('beforeKey');
         const start = time();
         await page.keyboard.press('ControlOrMeta+A', { delay: pauseMs('press', speed, rand) });
@@ -635,7 +666,7 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
     const { effect, params, text } = maskOptions(opts);
     const target = typeof locator === 'string' ? tabs.front.page.locator(locator) : locator, tab = tabs.of(target.page());
     if (!tab) throw new Error('d.mask target is on a page Capture does not follow; mask on d.page, or on a page the demo opened');
-    const t = hides(effect) && !clock.state.waited ? 0 : time();
+    const t = hides(effect) && clock.opening() ? 0 : time();
     await tabs.ready(tab.page);
     const id = elements.length;
     const watch = () => target.evaluateAll((found, [id, text]) => window.__cuetakeProbe?.watch(id, found, text) ?? false, [id, passageToJson(text)]);
@@ -762,6 +793,8 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
   }
   /** Brings a Tab back in front, such as the one a closed tab's demo continues in; the cursor stays where it was. */
   async function switchTo(page) {
+    // A switch of Tab is an action the viewer sees, though it need not wait.
+    clock.state.waited = true;
     await tabs.switchTo(page);
     await inFront();
   }

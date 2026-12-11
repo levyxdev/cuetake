@@ -45,7 +45,7 @@ const NO_SOUND = 'has nothing to hear: this Mac records no Sound of Apps, since 
  *   { up: { x, y, button } }                 releases there
  *   { key: { keyCode, modifiers, down } }    presses or releases a key with modifiers held
  *   { text: char }                           types one character
- *   { focused: {} }                          the focused element's { role, subrole }
+ *   { focused: {} }                          the focused element's { ref, role, subrole }, ref null where none has focus
  *   { fontSize: { ref, location } }          the point size of the element's text, at its `location` character when
  *                                            given (UTF-16), or of its first static text: { size }, null where neither gives one
  *   { watch: { id, refs, passages } }        reads the frames of these elements, and the line boxes of these passages
@@ -203,18 +203,33 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     await act(rest, () => approach(target, duration, 'hover'), { targeted: false });
   }
   /**
-   * Clicks a field and types into it. `replace: true` first selects what the field holds with Select All,
-   * as on a page, so the first character replaces it; with no text, it empties the field. That Select All
-   * is typing, so it notes no Shortcut.
+   * Whether the element an App locator names has focus, or holds the one that has, so typing goes there
+   * as it is, without a click. A passage, or a point, names where the caret should go, so it is clicked.
+   */
+  async function hasFocus(target) {
+    if (!isAppLocator(target)) return false;
+    const found = await resolveOne(target), { ref } = await helper.request({ focused: {} }) ?? {};
+    if (isPassage(found) || ref == null) return false;
+    const own = elementRef(found);
+    return ref === own || (await helper.request({ ancestors: { ref } }) ?? []).some(holder => holder.ref === own);
+  }
+  /**
+   * Types into a field, clicking it first unless it has focus already (hasFocus), as a person types on
+   * where the caret is. `replace: true` first selects what the field holds with Select All, as on a page,
+   * so the first character replaces it; with no text, it empties the field. That Select All is typing,
+   * so it notes no Shortcut.
    */
   function type(target, text, opts) {
     const { msPerChar = 70 / speed, replace = false, ...rest } = options(opts, 'msPerChar');
     return act(rest, async () => {
-      await click(target, rest);
-      const { box, fontSize } = notes.events.at(-1), chars = [...text], delays = typingDelays(text, msPerChar, rand);
+      const focused = await hasFocus(target);
+      if (!focused) await click(target, rest);
+      // The typing is noted on the field's box: the one the click just noted, or the focused field's own.
+      const { box, fontSize } = focused ? await boxOf(target, 'type').then(({ box, text }) => ({ box, ...text })) : notes.events.at(-1);
+      const chars = [...text], delays = typingDelays(text, msPerChar, rand);
       if (replace) {
-        const focused = await helper.request({ focused: {} }) ?? {};
-        if (!isField(focused)) throw new Error(`d.type(${isAppLocator(target) ? target : `{ x: ${target.x}, y: ${target.y} }`}, { replace: true }) needs a text field, but after the click ${focused.role ?? 'nothing'} has focus`);
+        const has = await helper.request({ focused: {} }) ?? {};
+        if (!isField(has)) throw new Error(`d.type(${isAppLocator(target) ? target : `{ x: ${target.x}, y: ${target.y} }`}, { replace: true }) needs a text field, but ${focused ? '' : 'after the click '}${has.role ?? 'nothing'} has focus`);
         await pause('beforeKey');
         await key('Meta+A', pauseMs('press', speed, rand));
         await pause('afterKey');
@@ -258,7 +273,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
   async function mask(locator, opts) {
     const { effect, params, text } = maskOptions(opts);
     if (!isAppLocator(locator)) throw new Error("d.mask needs a locator of the App, such as d.page.getByRole('button', { name: 'Save' })");
-    const t = hides(effect) && !clock.state.waited ? 0 : now(), id = elements.length, target = text === undefined ? locator : locator.getByText(text);
+    const t = hides(effect) && clock.opening() ? 0 : now(), id = elements.length, target = text === undefined ? locator : locator.getByText(text);
     const watch = async () => {
       const found = await resolveAll(target);
       const passages = found.filter(isPassage).map(({ element, range }) => ({ ref: element.ref, ...range }));
