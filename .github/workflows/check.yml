@@ -1,5 +1,12 @@
 name: Check
-on: [push, pull_request]
+# Runs on a pull request, and when started by hand, as a release does for dev's head. A push alone runs nothing.
+on:
+  pull_request:
+  workflow_dispatch:
+# A newer push to the same pull request cancels the run still going.
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   check:
     runs-on: ubuntu-latest

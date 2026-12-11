@@ -8,7 +8,7 @@ metadata:
 
 A release moves `main`, which users install the skill from, to `dev`. The skill pins `npx -y cuetake@<version>`, so the package must be on npm before `main` moves: a `main` that pins an unpublished version breaks every new install.
 
-1. **Start from a clean `dev`.** `git status` is clean and `dev` matches `origin/dev`. `origin/main` is an ancestor of `origin/dev`; if not, stop and show the user the commits only on `main`. CI (`Check`) is green on `dev`'s head.
+1. **Start from a clean `dev`.** `git status` is clean and `dev` matches `origin/dev`. `origin/main` is an ancestor of `origin/dev`; if not, stop and show the user the commits only on `main`. CI (`Check`) is green on `dev`'s head: a push does not run it, so start it with `gh workflow run check.yml --ref dev` and wait with `gh run watch`.
 
 2. **Account for every issue going out.** List the commits in `origin/main..origin/dev` and the open issues labelled `on-dev`. GitHub closes an issue when a commit saying `Closes`, `Fixes` or `Resolves #N` reaches `main`. Done when each `on-dev` issue either has such a commit, or the user has said it is done (close it by hand in step 8) or unfinished (swap `on-dev` back to its triage label). Also list closing commits whose issue lacks `on-dev`.
 
