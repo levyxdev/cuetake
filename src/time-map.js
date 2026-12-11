@@ -33,17 +33,20 @@ export function fastForwardProblems(spans = []) {
 }
 
 /**
- * The map for a Source `duration` seconds long: the Final's `duration`, `sourceAt(t)` for a moment of
- * the Final, `outputAt(s)` for a moment of the Source, and each span's place in the Final as
- * `spans: [{ start, end, rate, badge? }]`, with the span's `badge` when it names one. Spans are clipped to the Source; invalid ones stop it.
+ * The map for a Source `duration` seconds long, whose Final opens with `lead` seconds that hold the Source's
+ * first moment, the Start card's (cards.js): the Final second the Take `start`s at and the one it ends at
+ * (`duration`), `sourceAt(t)` for a moment of the Final, `outputAt(s)` for a moment of the Source, and each
+ * span's place in the Final as `spans: [{ start, end, rate, badge? }]`, with the span's `badge` when it names
+ * one. Spans are clipped to the Source; invalid ones stop it.
  */
-export function timeMap(spans = [], duration) {
+export function timeMap(spans = [], duration, lead = 0) {
   const problems = fastForwardProblems(spans);
   if (problems.length) throw new Error(`The fast-forward spans do not fit: ${problems.join('; ')}`);
   // Pieces of the Final in order, each `seconds` long from Final time `t` and Source time `s`.
   const pieces = [];
   let t = 0, s = 0;
   const add = (seconds, source, at, rate = 1) => { if (seconds > 0) pieces.push({ t, s, seconds, at, rate }); t += seconds; s += source; };
+  add(lead, 0, () => 0);
   const shown = [];
   const clipped = spans.map(span => ({ ...span, start: Math.max(0, span.start), end: Math.min(duration, span.end) })).filter(span => span.end > span.start);
   for (const { start, end, rate, badge } of clipped.sort((a, b) => a.start - b.start)) {
@@ -59,6 +62,7 @@ export function timeMap(spans = [], duration) {
   if (!pieces.length) pieces.push({ t: 0, s: 0, seconds: 0, at: u => u, rate: 1 });
   const last = (list, key, value) => list.findLast(piece => piece[key] <= value) ?? list[0];
   return {
+    start: lead,
     duration: t,
     spans: shown,
     sourceAt(time) {

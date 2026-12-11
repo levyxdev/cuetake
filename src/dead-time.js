@@ -37,8 +37,8 @@ const cursorMoves = pointer => pointer.slice(1).flatMap(([t, x, y, tab], i) => {
 });
 
 /**
- * The Dead time of a Take, from its Timeline, its Edit (with defaults), its time map and its Lines
- * placed in the Final (`{ start, duration }`): each span of at least DEAD_TIME_MIN of the Final with no
+ * The Dead time of a Take, from its Timeline, its Edit (with defaults), the Final's time map and the Take's
+ * Lines placed in the Final (`{ start, duration }`): each span of at least DEAD_TIME_MIN of the Take in the Final with no
  * Line, no Sound heard, the Cursor still (no move, press, typing or Shortcut), the camera still as Render
  * moved it (final-camera.js, with the `textScale` Render reported), and no `d.focus` shot the camera frames, spotlight, highlight or Fast-forward. Each span
  * is `final` and `source` `{ start, end }`, to the hundredth.
@@ -60,7 +60,7 @@ export function deadTime(timeline, edit, map, lines, textScale) {
     ...map.spans,
   ];
   const spans = [];
-  let from = 0;
+  let from = map.start;
   for (const { start, end } of busy.toSorted((a, b) => a.start - b.start)) {
     if (start - from >= DEAD_TIME_MIN) spans.push({ start: from, end: start });
     from = Math.max(from, end);

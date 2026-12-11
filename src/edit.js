@@ -36,7 +36,7 @@ export const DEFAULT_STYLE = {
   // `lead` before an action or a focus; after the last click, typing or drag within `chainGap` of each
   // other it holds `hold`, while a focus holds no longer than it lasts. Within a segment it stays still
   // while each later target has `margin` CSS px to the view's edge, and follows the cursor once the cursor
-  // comes within `margin` of the target. It settles in about `response`, and returns wide `endWide` before the end.
+  // comes within `margin` of the target. It settles in about `response`, and returns wide `endWide` before the Take ends, before any End card.
   // After a page change it rests wide `rest` once it is wide and the page has loaded.
   // With `inWindow` the camera zooms inside the window's box at zoom 1 instead of across the Final (stage.js).
   camera: { maxZoom: 3, minZoom: 1.2, textSize: 40, appTextSize: 13, padding: 36, margin: 48, lead: 0.6, hold: 1.5, chainGap: 2, response: 0.6, rest: 0.3, follow: true, endWide: 1.5, inWindow: false },
@@ -50,10 +50,23 @@ export const DEFAULT_STYLE = {
   // (at most 16 in Chinese, 42 otherwise; narration.js), `maxRows` (1) to a cue, each shown at least
   // `minDuration`.
   subtitles: { draw: 'subtitles', burn: true },
-  // The Title: the Take's words (`html`, the Scenario's `title`) drawn above the window for the whole
-  // Final, outside the camera, by `{ css }`, a stylesheet or the built-in `title` (styles.js). Without
-  // `css` no Title shows, even when the Take has words; a Look holds only the styling, or `false`.
+  // The Title: the Take's words (`html`, the Scenario's `title`) drawn above the window throughout the
+  // Take, outside the camera, laid out by `{ css }`, a stylesheet or the built-in `title`, and animated by
+  // its `shader`, the built-in `rise` unless it names one (styles.js). Without `css` no Title shows, even
+  // when the Take has words; a Look holds only the styling, or `false`.
   title: false,
+  // The Start card (cards.js): the Take's words (`html`) and `logo` (an image file), which only the Edit
+  // holds, laid out over the whole Final before the Take by `{ css }`, a stylesheet or the built-in
+  // `start-card`, and animated by its `shader`, the built-in `overture` unless it names one, which hands
+  // over to the Take's first frame; for `seconds` (3) or until its own Lines end. Without `css` none shows;
+  // a Look holds only the styling, or `false`.
+  startCard: false,
+  // The End card (cards.js): the Take's words (`html`) and `logo` (an image file), which only the Edit
+  // holds, laid out over the whole Final after the Take by `{ css }`, a stylesheet or the built-in
+  // `end-card`, and animated by its `shader`, the built-in `finale` unless it names one, which takes the
+  // Take's held last frame away; for `seconds` (3) or until its own Lines end. Without `css` none shows; a
+  // Look holds only the styling, or `false`.
+  endCard: false,
   // Drawn over the Final, outside the camera, while a span that lasts at least `minSeconds` (3) of the Final
   // fast-forwards, or one with `badge: true`, never in one with `badge: false`; `false` shows none.
   fastForwardBadge: { draw: 'fast-forward' },
@@ -76,23 +89,30 @@ export function merge(base, over) {
   return merged;
 }
 
+// What an item shows of the Take, as opposed to how it is styled: the Title's and each card's words, and a card's logo.
+const CONTENT = ['html', 'logo'];
+
 /**
- * The Title with the Take's `words` around the styling `title` names, kept apart from it as the address
- * bar's url is from the frame's styling: words in `title` are dropped, and without words the Title is
- * its styling, or `false` when nothing draws it.
+ * The Title, Start card or End card with the Take's `content` (`{ html, logo }`) around the styling `item` names, kept
+ * apart from it as the address bar's url is from the frame's styling: content in `item` is dropped, and
+ * without content the item is its styling, or `false` when nothing draws it.
  */
-export function titleWith(title, words) {
-  const { html, ...styling } = isObject(title) ? title : {};
-  if (words !== undefined) return { ...('css' in styling ? styling : {}), html: words };
+export function withContent(item, content = {}) {
+  const styling = Object.fromEntries(Object.entries(isObject(item) ? item : {}).filter(([key]) => !CONTENT.includes(key)));
+  const own = Object.fromEntries(Object.entries(content).filter(([key, value]) => CONTENT.includes(key) && value !== undefined));
+  if (Object.keys(own).length) return { ...('css' in styling ? styling : {}), ...own };
   return 'css' in styling ? styling : false;
 }
+
+/** What the Title, Start card or End card `item` shows of the Take: its `html` and `logo`. */
+export const contentOf = item => Object.fromEntries(Object.entries(isObject(item) ? item : {}).filter(([key]) => CONTENT.includes(key)));
 
 /** The Timeline's events of `type`, each lasting from `t` to `end` or to the end of the Take, as the Edit's spans `{ start, end? }`. */
 const spansOf = (timeline, type) => timeline.events.filter(event => event.type === type).map(({ t, end }) => ({ start: t, ...(end !== undefined && { end }) }));
 
 /** A complete Edit: the defaults under whatever `edit` names. */
 export function withDefaults(edit) {
-  return merge({ schemaVersion: EDIT_VERSION, ...DEFAULT_STYLE, output: { ...DEFAULT_STYLE.output, fps: 60 }, camera: { ...DEFAULT_STYLE.camera, targets: [], scrolls: [] }, tabs: { ...DEFAULT_STYLE.tabs, placement: [] }, shortcuts: [], fastForward: [], masks: [], cursorHidden: [], sound: { volume: 1, heard: [] }, narration: { volume: 1, lines: [] } }, edit);
+  return merge({ schemaVersion: EDIT_VERSION, ...DEFAULT_STYLE, output: { ...DEFAULT_STYLE.output, fps: 60 }, camera: { ...DEFAULT_STYLE.camera, targets: [], scrolls: [] }, tabs: { ...DEFAULT_STYLE.tabs, placement: [] }, shortcuts: [], fastForward: [], masks: [], cursorHidden: [], sound: { volume: 1, heard: [] }, narration: { volume: 1, lines: [] }, loop: false }, edit);
 }
 
 // Seconds after a click within which the App's focus moving to what holds its target counts as the click's.
@@ -165,7 +185,8 @@ export function addressBar(config, timeline) {
  * so are the waits the Scenario fast-forwarded (`d.fastForward`), so one can be retimed (time-map.js),
  * the elements it masked (`d.mask`), so a mask can be retimed, restyled or removed (masks.js), and
  * where it hid the Cursor (`d.hideCursor`), so a span can be retimed or removed (cursor.js), and where
- * the viewer hears the Sound (`d.unmute`), so a span can be retimed, removed or added (sound.js).
+ * the viewer hears the Sound (`d.unmute`), so a span can be retimed, removed or added (sound.js). The
+ * Scenario's `loop` seeds the Loop written beside the Final (loop.js), which a Look never holds.
  */
 export function createEdit(config, timeline, focus, wide = []) {
   return withDefaults({
@@ -180,6 +201,6 @@ export function createEdit(config, timeline, focus, wide = []) {
     sound: { heard: spansOf(timeline, 'soundHeard') },
     masks: timeline.events.filter(event => event.type === 'mask').map(({ type, t, end, effect, element, ...params }) => ({ effect, element, start: t, ...(end !== null && end !== undefined && { end }), ...params })),
     narration: { lines: timeline.events.filter(event => event.type === 'say').map(event => ({ id: event.id, start: event.t })) },
-    title: config.title,
+    title: config.title, startCard: withContent(config.startCard), endCard: withContent(config.endCard), loop: config.loop,
   });
 }

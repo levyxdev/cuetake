@@ -11,7 +11,8 @@ import { maskWarnings } from '../src/masks.js';
 import { createDirector } from '../src/director.js';
 import { followTabs } from '../src/follow-tabs.js';
 import { timelineOf, recordScenario, renderTake, verifyTake } from '../src/pipeline.js';
-import { renderFinal, inspectFinal, extractFrame, composePreview, closeRenderBrowser } from '../src/render.js';
+import { renderFinal, renderLoop, inspectFinal, inspectLoop, extractFrame, composePreview, closeRenderBrowser } from '../src/render.js';
+import { loopPlan, loopFileProblems } from '../src/loop.js';
 import { merge, withDefaults } from '../src/edit.js';
 import { timeMap } from '../src/time-map.js';
 import { easeOutSeconds } from '../src/camera.js';
@@ -1828,7 +1829,7 @@ test('a Preview draws the Title in the band above the window, styled by its styl
   } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 60_000);
 
-test('Render draws the Title from the Edit\'s words outside the camera, the same in every frame, and refuses what its stylesheet fetches', async () => {
+test('Render draws the Title from the Edit\'s words outside the camera, rising into place and then still, and refuses what its stylesheet fetches', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-title-render-'));
   const browser = testBrowser();
   try {
@@ -1839,17 +1840,20 @@ test('Render draws the Title from the Edit\'s words outside the camera, the same
     // The built-in centers the words between 240 1080p pixels down and the window, 480 down: 180 output px. Sample the row through them.
     const row = Array.from({ length: 220 }, (_, i) => [160 + i, 180]);
     const inkAt = async t => (await pixelsAt(browser, await extractFrame(outputPath, t), row)).map(rgb => Math.min(...rgb) > 200);
-    await renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline, ...forRender(merge(titled({ css: 'title', html: 'Record <b>demos</b>' }), { camera: zooming }), dir) });
-    const [wide, zoomed] = [await inkAt(0.1), await inkAt(1.2)];
+    await renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline, ...forRender(merge(titled({ css: 'title', html: 'Record <b>demos</b>', sweep: 0 }), { camera: zooming }), dir) });
+    // The built-in rise brings the words in from 0.15 s, over 0.6 s; once landed they hold still while the camera zooms.
+    const [before, rising, wide, zoomed] = [await inkAt(0.05), await inkAt(0.3), await inkAt(0.9), await inkAt(1.2)];
+    expect(before.filter(Boolean)).toEqual([]);
     expect(wide.filter(Boolean).length).toBeGreaterThan(10);
+    expect(rising).not.toEqual(wide);
     expect(zoomed).toEqual(wide);
     // The camera did zoom: the red square it framed moved to the middle of the Final.
-    const [middleWide] = await pixelsAt(browser, await extractFrame(outputPath, 0.1), [[270, 480]]);
+    const [middleWide] = await pixelsAt(browser, await extractFrame(outputPath, 0.05), [[270, 480]]);
     const [middleZoomed] = await pixelsAt(browser, await extractFrame(outputPath, 1.2), [[270, 480]]);
     expect(middleWide[0]).toBeLessThan(60); expect(middleZoomed[0]).toBeGreaterThan(120);
     // Other words in the Edit render other pixels.
-    await renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline, ...forRender(titled({ css: 'title', html: 'Ship' }), dir) });
-    expect(await inkAt(0.1)).not.toEqual(wide);
+    await renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline, ...forRender(titled({ css: 'title', html: 'Ship', sweep: 0 }), dir) });
+    expect(await inkAt(0.9)).not.toEqual(wide);
     await fs.writeFile(join(dir, 'remote.css'), '@import url(https://example.com/title.css);');
     await expect(renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline, ...forRender(titled({ css: 'remote.css', html: 'Words' }), dir) })).rejects.toThrow('no network and refused https://example.com/title.css');
   } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
@@ -1983,6 +1987,252 @@ test('Render mixes each Line in at its start, as long as the video, and burns in
     const [before] = await pixelsAt(browser, await extractFrame(outputPath, 0.1), [band]);
     expect(during[0]).toBeGreaterThan(200); expect(during[1]).toBeLessThan(60);
     expect(Math.max(...before)).toBeLessThan(40);
+  } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 60_000);
+
+/**
+ * A Take a second long whose Edit closes on an End card over a white Background: a green logo laid out by `card.css` in the middle of the Final,
+ * a layer of its own, from 53 to 187 output pixels down, above the band it leaves to the Subtitles of the End card's Lines.
+ */
+async function endCardTake(dir, browser) {
+  const sourcePath = join(dir, 'source.webm');
+  await fs.writeFile(sourcePath, await syntheticSource(browser, 0.6));
+  await fs.writeFile(join(dir, 'paper.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="9"><rect width="16" height="9" fill="#ffffff"/></svg>');
+  await fs.writeFile(join(dir, 'logo.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="#00ff00"/></svg>');
+  await fs.writeFile(join(dir, 'card.css'), 'html, body { margin: 0; height: 100%; } body { box-sizing: border-box; display: flex; align-items: center; justify-content: center; padding-bottom: calc(var(--subtitleBand) * 1px); } .logo { --layer: 1; height: calc(var(--size) * 1px); } .words { display: none; }');
+  const timeline = { viewport: { width: 320, height: 240 }, duration: 1 };
+  const closing = card => bare({ frame: { background: [{ image: 'paper.svg' }] }, endCard: { css: 'card.css', size: 600, html: 'Try it free', logo: 'logo.svg', seconds: 1, ...card } });
+  return { sourcePath, timeline, closing };
+}
+
+test('Render closes the Final on the End card after the Take, its shader composing the Background, the Take\'s held last frame and the layers over time', async () => {
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-end-card-'));
+  const browser = testBrowser();
+  try {
+    const { sourcePath, timeline, closing } = await endCardTake(dir, browser), outputPath = join(dir, 'final.mp4');
+    // Crossfades from the Take over the Background to the logo, its only layer, over half a second.
+    await fs.writeFile(join(dir, 'crossfade.glsl'), `void main() {
+  vec2 px = pixel();
+  if (LAYERS != 1) { color = vec4(1.0, 0.0, 1.0, 1.0); return; }
+  float k = clamp(uTime / 0.5, 0.0, 1.0);
+  vec4 take = takeAt(px, 0.0) * (1.0 - k), logo = layerAt(0, px, 0.0) * k;
+  vec3 c = take.rgb + backgroundAt(px, 0.0).rgb * (1.0 - take.a);
+  color = vec4(logo.rgb + c * (1.0 - logo.a), 1.0);
+}`);
+    const render = card => renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline, ...forRender(closing(card), dir) });
+    // The middle of the Final, where the logo sits; a corner, where the page sits during the Take and the Background shows after; the red square.
+    const at = async t => pixelsAt(browser, await extractFrame(outputPath, t), [[160, 120], [6, 6], [250, 110]]);
+    const faded = await render({ shader: 'crossfade.glsl' });
+    expect(faded).toMatchObject({ frames: 60, endCard: { start: 1, end: 2, frames: [30, 59] } });
+    expect((await inspectFinal(outputPath)).decodedFrames).toBe(60);
+    const [take, first, half, full] = [await at(0.5), await at(1), await at(1.25), await at(1.8)];
+    expect(Math.max(...take[0], ...take[1])).toBeLessThan(40); expect(take[2][0]).toBeGreaterThan(200);
+    // As the End card appears it shows the Take held; halfway, the logo is half over a page half gone to the white Background.
+    expect(Math.max(...first[0], ...first[1])).toBeLessThan(40); expect(first[2][0]).toBeGreaterThan(200);
+    expect(half[0][0]).toBeGreaterThan(40); expect(half[0][0]).toBeLessThan(100);
+    expect(half[0][1]).toBeGreaterThan(160); expect(half[0][1]).toBeLessThan(220);
+    expect(half[1][0]).toBeGreaterThan(80); expect(half[1][0]).toBeLessThan(180);
+    expect(full[0][1]).toBeGreaterThan(220); expect(full[0][0]).toBeLessThan(40);
+    expect(Math.min(...full[1], ...full[2])).toBeGreaterThan(220);
+    // The built-in finale: the Take leaves at once with no exit, and without the Background the End card is black around the logo, which rises in.
+    await render({ background: false, exit: 0 });
+    const [cut, landed] = [await at(1), await at(1.9)];
+    expect(Math.max(...cut[1], ...cut[2])).toBeLessThan(40);
+    expect(landed[0][1]).toBeGreaterThan(200); expect(landed[0][0]).toBeLessThan(80);
+    expect(Math.max(...landed[1])).toBeLessThan(40);
+    const [lowEdge] = await pixelsAt(browser, await extractFrame(outputPath, 1.9), [[160, 182]]);
+    expect(lowEdge[1]).toBeGreaterThan(150);
+    // With the Background it stays behind, dimmed.
+    await render({});
+    const [dimmed] = [await at(1.9)];
+    expect(Math.min(...dimmed[1])).toBeGreaterThan(110); expect(Math.max(...dimmed[1])).toBeLessThan(200);
+    expect(dimmed[0][1]).toBeGreaterThan(200);
+    await fs.writeFile(join(dir, 'broken.glsl'), 'void main() { color = nothing; }');
+    await expect(render({ shader: 'broken.glsl' })).rejects.toThrow('broken.glsl');
+  } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 180_000);
+
+test('an End card holds until its own Lines end, spoken and subtitled over it, while a Line of the Take must end with the Take', async () => {
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-end-card-lines-'));
+  const browser = testBrowser();
+  try {
+    const { sourcePath, timeline, closing } = await endCardTake(dir, browser), outputPath = join(dir, 'final.mp4');
+    await fs.writeFile(join(dir, 'a.wav'), toneWav(0.5));
+    await fs.writeFile(join(dir, 'outro.wav'), toneWav(0.4));
+    const lines = take => withRows([
+      { id: 'a', start: take, text: 'Open the editor.', path: join(dir, 'a.wav') },
+      { id: 'outro', endCard: 0.3, text: 'Try it free.', path: join(dir, 'outro.wav') },
+    ], 'en');
+    const render = await renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline, ...forRender(closing({ background: false }), dir), narration: { volume: 1, lines: lines(0.2) } });
+    // 0.3 s into the End card, 0.4 s long, and a second's beat: 1.7 s after the Take's 30 frames.
+    expect(render.frames).toBe(81);
+    expect(render.endCard).toEqual({ start: 1, end: 2.7, frames: [30, 80] });
+    expect(render.lines).toEqual([{ id: 'a', start: 0.2, duration: 0.5 }, { id: 'outro', endCard: 0.3, start: 1.3, duration: 0.4 }]);
+    const outro = render.subtitles.find(cue => cue.id === 'outro');
+    expect(outro).toMatchObject({ start: 1.3, rows: ['Try it free.'] });
+    expect(outro.frames[0]).toBe(39);
+    // The logo moves up out of the band its stylesheet leaves to the Subtitles.
+    const [lowEdge] = await pixelsAt(browser, await extractFrame(outputPath, 2.5), [[160, 182]]);
+    expect(Math.max(...lowEdge)).toBeLessThan(40);
+    const [onset] = await audioOnsets(browser, outputPath, [1]);
+    expect(Math.abs(onset - 1.3)).toBeLessThan(0.005);
+    expect((await inspectFinal(outputPath)).audio.duration).toBeGreaterThanOrEqual(2.7);
+    await expect(renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline, ...forRender(closing({}), dir), narration: { volume: 1, lines: lines(0.8) } }))
+      .rejects.toThrow("The Narration does not fit: Line 'a' runs 0.30 s past the end of the Take");
+  } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 120_000);
+
+test('Render writes a muted Loop beside the Final as an MP4 and a GIF, whose Cursor heads back to where it started as it ends', async () => {
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-loop-'));
+  const browser = testBrowser();
+  try {
+    const sourcePath = join(dir, 'source.webm');
+    await fs.writeFile(sourcePath, await syntheticSource(browser, 3.1));
+    // The pointer sweeps right at 80 CSS px a second, clicking on the way, which the Final would play a click sound for.
+    const timeline = { viewport: { width: 320, height: 240 }, duration: 3, pointer: [[0, 40, 200], [3, 280, 200]], events: [{ type: 'click', t: 1, end: 1.1, x: 120, y: 200 }] };
+    const edit = bare({ loop: { back: 1, mp4: { width: 320, fps: 30 }, gif: { width: 320, fps: 25 } } });
+    const paths = { mp4: join(dir, 'loop.mp4'), gif: join(dir, 'loop.gif') };
+    const plan = loopPlan({ loop: edit.loop, map: timeMap([], 3), output: outputSize(edit) });
+    const written = await renderLoop({ sources: [sourcePath], timeline, ...forRender(edit, dir), plan, paths });
+    expect(written.map(({ format, width, height, fps, frames }) => ({ format, width, height, fps, frames }))).toEqual([
+      { format: 'mp4', width: 320, height: 240, fps: 30, frames: 90 },
+      { format: 'gif', width: 320, height: 240, fps: 25, frames: 75 },
+    ]);
+    for (const [i, output] of plan.outputs.entries()) {
+      expect(written[i].bytes).toBe((await fs.stat(paths[output.format])).size);
+      expect(loopFileProblems(output, await inspectLoop(paths[output.format]))).toEqual([]);
+    }
+    // Halfway the Cursor is where the pointer is; on the last frame it is back near where it started, not at the right.
+    const [middle] = await pixelsAt(browser, await extractFrame(paths.mp4, 1.5), [[167, 207]]);
+    expect(Math.min(...middle)).toBeGreaterThan(180);
+    const [home, away] = await pixelsAt(browser, await extractFrame(paths.mp4, 89 / 30), [[47, 207], [284, 207]]);
+    expect(Math.min(...home)).toBeGreaterThan(180);
+    expect(Math.max(...away)).toBeLessThan(40);
+  } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 120_000);
+
+test('a Preview shows the End card at a moment of the Final after the Take, and refuses one past its end', async () => {
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-end-card-preview-'));
+  const browser = testBrowser();
+  try {
+    const { sourcePath, timeline, closing } = await endCardTake(dir, browser);
+    const preview = (at, card = {}) => composePreview({ sources: [sourcePath], timeline, at, ...previewOf(dir, [['current', closing(card)]]) });
+    const [card] = await pixelsAt(browser, await preview(1.8), [[160, 120]]);
+    expect(card[1]).toBeGreaterThan(220);
+    // Without --at the Preview shows the Take's last moment, never the End card.
+    const [last] = await pixelsAt(browser, await preview(null, { exit: 0 }), [[160, 120]]);
+    expect(Math.max(...last)).toBeLessThan(40);
+    await expect(preview(2.5)).rejects.toThrow('--at must be between 0 and 2 seconds of the Final');
+  } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 60_000);
+
+/**
+ * A Take a second long whose square is red for its first half and green after, and whose Edit opens on a Start card over a white
+ * Background: the green logo endCardTake lays out, a layer of its own, in the middle of the Final.
+ */
+async function startCardTake(dir, browser) {
+  const { timeline, closing } = await endCardTake(dir, browser), sourcePath = join(dir, 'turning.webm');
+  await fs.writeFile(sourcePath, await syntheticSource(browser, 1, 0.5));
+  const opening = card => { const { endCard, ...edit } = closing(); return { ...edit, startCard: { ...endCard, ...card } }; };
+  return { sourcePath, timeline, opening };
+}
+
+test('Render opens the Final on the Start card, its shader handing over from the layers to the Take\'s held first frame, and plays the Take after it', async () => {
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-start-card-'));
+  const browser = testBrowser();
+  try {
+    const { sourcePath, timeline, opening } = await startCardTake(dir, browser), outputPath = join(dir, 'final.mp4');
+    // The logo over the Background for half a second, then a crossfade to the Take over the Background.
+    await fs.writeFile(join(dir, 'handover.glsl'), `void main() {
+  vec2 px = pixel();
+  float k = clamp((uTime - 0.5) / (uDuration - 0.5), 0.0, 1.0);
+  vec4 bg = backgroundAt(px, 0.0), logo = layerAt(0, px, 0.0), take = takeAt(px, 0.0);
+  color = vec4(mix(logo.rgb + bg.rgb * (1.0 - logo.a), take.rgb + bg.rgb * (1.0 - take.a), k), 1.0);
+}`);
+    const render = card => renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline, ...forRender(opening(card), dir) });
+    // The middle of the Final, where the logo sits; a corner, where the Background shows on the card and the page in the Take; the square.
+    const at = async t => pixelsAt(browser, await extractFrame(outputPath, t), [[160, 120], [6, 6], [250, 110]]);
+    const handed = await render({ shader: 'handover.glsl' });
+    expect(handed).toMatchObject({ frames: 60, startCard: { start: 0, end: 1, frames: [0, 29] } });
+    expect(handed.endCard).toBeUndefined();
+    expect((await inspectFinal(outputPath)).decodedFrames).toBe(60);
+    const [card, handing, started, later] = [await at(0.25), await at(0.97), await at(1.05), await at(1.8)];
+    expect(card[0][1]).toBeGreaterThan(220); expect(card[0][0]).toBeLessThan(40);
+    expect(Math.min(...card[1], ...card[2])).toBeGreaterThan(220);
+    // As it hands over, the card shows the Take's first frame, its square still red, which the Take then plays on from.
+    expect(Math.max(...handing[0], ...handing[1])).toBeLessThan(60); expect(handing[2][0]).toBeGreaterThan(180);
+    expect(Math.max(...started[0], ...started[1])).toBeLessThan(40); expect(started[2][0]).toBeGreaterThan(200);
+    expect(later[2][1]).toBeGreaterThan(200); expect(later[2][0]).toBeLessThan(80);
+    // The built-in overture: black without the Background, the logo landed, and no Take until the card ends when it cuts.
+    await render({ seconds: 2, background: false, enter: 0 });
+    const [landed, last, cut] = [await at(1.5), await at(1.95), await at(2.05)];
+    expect(landed[0][1]).toBeGreaterThan(200); expect(Math.max(...landed[1], ...landed[2])).toBeLessThan(40);
+    expect(Math.max(...last[1], ...last[2])).toBeLessThan(40);
+    expect(cut[2][0]).toBeGreaterThan(200); expect(Math.max(...cut[0])).toBeLessThan(40);
+    // Handing over, its last frame is all but the Take's first.
+    await render({ seconds: 2 });
+    const [arrived] = [await at(1.95)];
+    expect(Math.max(...arrived[0], ...arrived[1])).toBeLessThan(60); expect(arrived[2][0]).toBeGreaterThan(160);
+  } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 180_000);
+
+test('a Start card holds until its own Lines end, spoken and subtitled over it, and the Take\'s Lines come after it', async () => {
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-start-card-lines-'));
+  const browser = testBrowser();
+  try {
+    const { sourcePath, timeline, opening } = await startCardTake(dir, browser), outputPath = join(dir, 'final.mp4');
+    await fs.writeFile(join(dir, 'hello.wav'), toneWav(0.4));
+    await fs.writeFile(join(dir, 'a.wav'), toneWav(0.5));
+    const lines = withRows([
+      { id: 'hello', startCard: 0.2, text: 'Meet CueTake.', path: join(dir, 'hello.wav') },
+      { id: 'a', start: 0.2, text: 'Open the editor.', path: join(dir, 'a.wav') },
+    ], 'en');
+    const render = await renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline, ...forRender(opening({ background: false }), dir), narration: { volume: 1, lines } });
+    // 0.2 s into the Start card, 0.4 s long, and a second's beat: 1.6 s, 48 frames, before the Take's 30.
+    expect(render.frames).toBe(78);
+    expect(render.startCard).toEqual({ start: 0, end: 1.6, frames: [0, 47] });
+    expect(render.lines).toEqual([{ id: 'hello', startCard: 0.2, start: 0.2, duration: 0.4 }, { id: 'a', start: 1.8, duration: 0.5 }]);
+    expect(render.subtitles.find(cue => cue.id === 'hello')).toMatchObject({ start: 0.2, rows: ['Meet CueTake.'], frames: [6, expect.any(Number)] });
+    expect(render.subtitles.find(cue => cue.id === 'a').frames[0]).toBe(54);
+    const onsets = await audioOnsets(browser, outputPath, [0, 1]);
+    expect(Math.abs(onsets[0] - 0.2)).toBeLessThan(0.005); expect(Math.abs(onsets[1] - 1.8)).toBeLessThan(0.005);
+  } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 120_000);
+
+test('a Preview shows the Start card at a moment before the Take, and the Take at the moments after it', async () => {
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-start-card-preview-'));
+  const browser = testBrowser();
+  try {
+    const { sourcePath, timeline, opening } = await startCardTake(dir, browser);
+    const preview = (at, card = {}) => composePreview({ sources: [sourcePath], timeline, at, ...previewOf(dir, [['current', opening(card)]]) });
+    const [card] = await pixelsAt(browser, await preview(0.9, { seconds: 2 }), [[160, 120]]);
+    expect(card[1]).toBeGreaterThan(220);
+    // 0.1 s into the Take its square is red; without --at the Preview shows its last moment, the square green.
+    const [, early] = await pixelsAt(browser, await preview(2.1, { seconds: 2 }), [[160, 120], [250, 110]]);
+    expect(early[0]).toBeGreaterThan(200);
+    const [, end] = await pixelsAt(browser, await preview(null, { seconds: 2 }), [[160, 120], [250, 110]]);
+    expect(end[1]).toBeGreaterThan(200); expect(end[0]).toBeLessThan(80);
+    await expect(preview(3.5, { seconds: 2 })).rejects.toThrow('--at must be between 0 and 3 seconds of the Final');
+  } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 60_000);
+
+test('an End card\'s layers are the elements its stylesheet gives --layer or its words mark data-layer, a layer inside another part of it, in document order, and its shader receives them with its accent', async () => {
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-end-card-layers-'));
+  const browser = testBrowser();
+  try {
+    const { sourcePath, timeline, closing } = await endCardTake(dir, browser);
+    await fs.writeFile(join(dir, 'layers.css'), 'html, body { margin: 0; height: 100%; } body { display: flex; align-items: center; justify-content: center; font: 30px sans-serif; color: white; } .end-card { display: flex; flex-direction: column; align-items: center; } .logo { --layer: 1; height: 40px; } .words p { margin: 4px; width: fit-content; } .words p:first-child, .inner { --layer: 1; }');
+    // A font of the stylesheet's is no texture of the shader's.
+    await fs.writeFile(join(dir, 'brand.woff2'), 'not read unless used');
+    // Green, the item's accent, when the shader receives the logo and the two paragraphs, top to bottom, the second wider than the first with its bold word; magenta otherwise.
+    await fs.writeFile(join(dir, 'check.glsl'), `void main() {
+  bool ok = LAYERS == 3 && uLayerBox[0].y < uLayerBox[1].y && uLayerBox[1].y < uLayerBox[2].y && uLayerBox[2].z > uLayerBox[1].z;
+  color = ok ? vec4(uAccent, 1.0) : vec4(1.0, 0.0, 1.0, 1.0);
+}`);
+    const card = { css: 'layers.css', shader: 'check.glsl', accent: '#00ff00', files: { brand: 'brand.woff2' }, html: '<p>One</p><p data-layer>Two <b class="inner">x</b></p>' };
+    const png = await composePreview({ sources: [sourcePath], timeline, at: 1.5, ...previewOf(dir, [['current', closing(card)]]) });
+    const [middle] = await pixelsAt(browser, png, [[160, 120]]);
+    expect(middle[1]).toBeGreaterThan(220); expect(middle[0]).toBeLessThan(40); expect(middle[2]).toBeLessThan(40);
   } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 60_000);
 
@@ -2168,7 +2418,7 @@ export async function run(d) {
     const clicking = { ...edit, sound: { volume: 1, heard: [] }, clickSound: { volume: 0.25 } };
     await fs.writeFile(join(take, 'edit.json'), JSON.stringify(clicking));
     await renderTake(take);
-    expect((await read('render.json')).clickSound).toEqual({ volume: 0.25, plays: [{ at: first, ducked: false }, { at: second, ducked: false }] });
+    expect((await read('render.json')).clickSound).toEqual({ volume: 0.25, plays: clicks.flatMap(({ t, end }) => [{ at: t, release: false, ducked: false }, { at: end, release: true, ducked: false }]) });
     expect((await verifyTake(take)).media.audio).toMatchObject({ channels: 1, sampleRate: 48000 });
     const clicked = await audioOnsets(browser, final, [first - 0.15, second - 0.15]);
     for (const [i, onset] of clicked.entries()) expect(Math.abs(onset - clicks[i].t)).toBeLessThan(0.005);
@@ -2177,10 +2427,27 @@ export async function run(d) {
     expect((await inspectFinal(final)).audio).toBeNull();
     await fs.writeFile(join(take, 'edit.json'), JSON.stringify(clicking));
     await expect(verifyTake(take)).rejects.toThrow('no audio track, though the Edit plays click sounds');
-  } finally { await browser.close(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
-}, 120_000);
 
-test('Render plays a click sound as each press goes down, lower under a Line, none in a fast-forward, and a file of the Edit\'s own', async () => {
+    // An End card, the built-in laying out words written into the Edit, runs the Final on past the Take, a second
+    // here; verify counts its frames, and refuses a Final rendered without it.
+    const plain = { ...edit, sound: { volume: 1, heard: [] } }, closing = { ...plain, endCard: { css: 'end-card', html: 'Try it free at <b>example.com</b>', seconds: 1 } };
+    await fs.writeFile(join(take, 'edit.json'), JSON.stringify(plain));
+    await renderTake(take);
+    const without = (await verifyTake(take)).media.packets;
+    await fs.writeFile(join(take, 'edit.json'), JSON.stringify(closing));
+    await renderTake(take);
+    const closed = await verifyTake(take), fps = edit.output.fps;
+    expect(closed.media.packets).toBe(without + fps);
+    expect(closed.endCard).toEqual({ start: without / fps, end: without / fps + 1 });
+    expect((await read('render.json')).endCard).toEqual({ start: without / fps, end: without / fps + 1, frames: [without, without + fps - 1] });
+    await fs.writeFile(join(take, 'edit.json'), JSON.stringify(plain));
+    await renderTake(take);
+    await fs.writeFile(join(take, 'edit.json'), JSON.stringify(closing));
+    await expect(verifyTake(take)).rejects.toThrow(`${without} frames, expected ${without + fps}; the End card was not drawn from frame ${without} to the last; render again`);
+  } finally { await browser.close(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 240_000);
+
+test('Render plays a click sound as each press goes down and a lighter one as it comes up, lower under a Line, none in a fast-forward, and a file of the Edit\'s own', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-click-sound-'));
   const browser = testBrowser();
   try {
@@ -2194,24 +2461,27 @@ test('Render plays a click sound as each press goes down, lower under a Line, no
     ];
     const timeline = { viewport: { width: 320, height: 240 }, duration: 3, pointer: [[0, 60, 60], [1, 60, 60], [1.3, 200, 60], [3, 200, 60]], events };
     const render = (over, narration) => renderFinal({ sources: [sourcePath], finalPath, timeline, ...forRender(bare({ fastForward: [{ start: 2, end: 2.5, rate: 2 }], ...over }), dir), narration });
-    const plays = [{ at: 0.4, ducked: false }, { at: 1, ducked: false }];
+    const plays = [[0.4, false], [0.5, true], [1, false], [1.3, true]].map(([at, release]) => ({ at, release, ducked: false }));
     const rendered = await render({});
     expect(rendered.clickSound).toEqual({ volume: 0.25, plays });
     const [clickStarts, dragStarts] = await audioOnsets(browser, finalPath, [0.3, 0.9]);
     expect(Math.abs(clickStarts - 0.4)).toBeLessThan(0.005);
     expect(Math.abs(dragStarts - 1)).toBeLessThan(0.005);
-    // Short and quiet: gone 50 ms after the press, and nothing while the Final fast-forwards.
+    // Short and quiet: gone 50 ms after the press, the release about half as loud, and nothing while the Final fast-forwards.
     const forwarded = rendered.fastForwards[0];
-    const [click, after, fast] = await audioLevels(browser, finalPath, [[0.4, 0.43], [0.45, 0.95], [forwarded.start, forwarded.end]]);
+    const [click, held, release, after, fast] = await audioLevels(browser, finalPath, [[0.4, 0.43], [0.45, 0.5], [0.5, 0.53], [0.55, 0.95], [forwarded.start, forwarded.end]]);
     expect(click).toBeGreaterThan(0.01);
     expect(click).toBeLessThan(0.1);
+    expect(held).toBeLessThan(0.001);
+    expect(release / click).toBeGreaterThan(0.3);
+    expect(release / click).toBeLessThan(0.7);
     expect(after).toBeLessThan(0.001);
     expect(fast).toBeLessThan(0.001);
-    // While a Line speaks, here a silent one, the drag's click plays at half the click's level.
+    // While a Line speaks, here a silent one, the drag's grab plays at half the click's level.
     const silent = toneWav(0.4).fill(0, 44);
     await fs.writeFile(join(dir, 'silent.wav'), silent);
     const ducked = await render({}, { lines: withRows([{ id: 'quiet', start: 0.8, text: 'Hush.', path: join(dir, 'silent.wav') }], 'en') });
-    expect(ducked.clickSound.plays).toEqual([{ at: 0.4, ducked: false }, { at: 1, ducked: true }]);
+    expect(ducked.clickSound.plays.map(play => play.ducked)).toEqual([false, false, true, false]);
     const [loud, quiet] = await audioLevels(browser, finalPath, [[0.4, 0.43], [1, 1.03]]);
     expect(quiet / loud).toBeGreaterThan(0.4);
     expect(quiet / loud).toBeLessThan(0.6);

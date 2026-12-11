@@ -2,7 +2,7 @@ import { test, expect } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import pkg from '../package.json' with { type: 'json' };
-import { scenarioSchema, summarizeFrames, captureWarnings, timelineWarnings, captureScale, narrationSchema, timelineOf, desktopTimelineOf, appReport, recordScenario, atScenario, scenarioOverLook, scenarioLook, saveLookFromTake, applyLookToTake } from '../src/pipeline.js';
+import { scenarioSchema, summarizeFrames, captureWarnings, timelineWarnings, captureScale, narrationSchema, timelineOf, desktopTimelineOf, appReport, recordScenario, atScenario, scenarioOverLook, scenarioLook, saveLookFromTake, applyLookToTake, placeLines } from '../src/pipeline.js';
 import { placeRecords } from '../src/probe.js';
 import { captureSeconds } from '../src/tab-capture.js';
 import { drawsWithGpu } from '../src/environment.js';
@@ -10,7 +10,7 @@ import { fitZoom, cropAround, zoomSegments, cameraTrack } from '../src/camera.js
 import { cameraTargets, createEdit, DEFAULT_STYLE, withDefaults, addressBar, addressOf, merge } from '../src/edit.js';
 import { pointerAt, presses, sparksAt, heldSpans, pressScale, shapeAt, drawnShape, cursorTrack, cursorHiddenSpans, cursorHiddenAt } from '../src/cursor.js';
 import { random, reachMs, reach, landing, pauseMs, typingDelays, scrollMs } from '../src/motion.js';
-import { atShortSide, layout, windowBox, cameraView, onScreen, cueOnTop, brandHue, brandColor, previewSheet } from '../src/stage.js';
+import { atShortSide, layout, windowBox, cameraView, onScreen, cueOnTop, brandHue, brandColor, accentColor, previewSheet } from '../src/stage.js';
 import { draw as drawSubtitles } from '../src/styles/subtitles.js';
 import { draw as drawKeycaps } from '../src/styles/keycaps.js';
 import { exposure, moments, cropAt, shutterOf } from '../src/shutter.js';
@@ -25,8 +25,11 @@ import { timeMap, fastForwardProblems, retimed, linesInFinal, badgeAt } from '..
 import { windowMaps, tabTrack, inWindow, carried, seenBy } from '../src/tabs.js';
 import { maskTrack, maskProblems, maskWarnings, mergedPast } from '../src/masks.js';
 import { soundProblems, heardInFinal, audioPowers, soundWarnings } from '../src/sound.js';
-import { clickPlays, clickSamples, clickSoundProblems, CLICK_LENGTH, UNDER_LINE } from '../src/click-sound.js';
+import { clickPlays, clickSamples, clickSoundProblems, CLICK_LENGTH, RELEASE, UNDER_LINE } from '../src/click-sound.js';
 import { deadTime } from '../src/dead-time.js';
+import { finalTiming, finalCues, cardProblems, CARD_BEAT } from '../src/cards.js';
+import { loopPlan, loopCrop, loopCursor, loopHidden, loopFileProblems } from '../src/loop.js';
+import { gifWriter } from '../src/gif.js';
 import { finalCamera } from '../src/final-camera.js';
 import { windowsAt, drawnWindows, desktopWarnings, titleBarSpot, desktopFor } from '../src/desktop.js';
 import { createAppDirector } from '../src/app-director.js';
@@ -481,6 +484,31 @@ test('while a page is still loading, a focus waits for it to load, then for the 
   expect(notes.focus[0].t).toBeLessThan(navigation.end + 0.4);
 });
 
+test('a scroll, or the end of the Take, right after a click waits until the camera has seen the whole click, zoomed in', async () => {
+  const edit = withDefaults({ camera: { lead: 0.2, response: 0.2, rest: 0.1, endWide: 0.3 } }), notes = { focus: [], said: [], forwarded: [] };
+  const clock = clockOf({ startedAt: Date.now() - 2000, edit }, notes, () => 0);
+  // Before any action, nothing to wait for.
+  let started = clock.time();
+  await clock.beforeScroll();
+  expect(clock.time() - started).toBeLessThan(0.05);
+  // The camera stays on the click `response` past it, then takes `response` to head wide before the page moves.
+  clock.actionEnded();
+  const clicked = clock.time();
+  await clock.beforeScroll();
+  const scrolled = clock.time();
+  expect(scrolled - clicked).toBeGreaterThanOrEqual(0.4 - 1e-9);
+  expect(scrolled - clicked).toBeLessThan(0.45);
+  // Render's camera, given the scroll then, frames the click until it is seen whole.
+  const [segment] = zoomSegments([{ t: clicked, box: small(0, 100) }], viewport, edit.camera, 10, { scrolls: [{ start: scrolled, end: scrolled + 1 }] });
+  expect(segment.end - clicked).toBeGreaterThanOrEqual(edit.camera.response - 1e-9);
+  // The Take ends once the camera, `response` past the last action, has had `endWide` to head back wide.
+  clock.actionEnded();
+  started = clock.time();
+  await clock.ending();
+  expect(clock.time() - started).toBeGreaterThanOrEqual(0.5 - 1e-9);
+  expect(clock.time() - started).toBeLessThan(0.55);
+});
+
 test('the camera is wide before a scroll starts and stays wide until it ends', () => {
   // A focus held right up to the scroll, and one on what the scroll reached: one segment each, none across it.
   const scrolls = [{ start: 4, end: 5 }];
@@ -516,15 +544,29 @@ test('a shot with no end stays until the next target takes the camera, which mov
   expect(centerAt(track, 6.5).x).toBeCloseTo(200, 0);
 });
 
-test('a shot replaces the clicks from lead before it to its end, so its until can be retimed in the Edit', () => {
+test('a shot replaces the clicks from when it was called to its end, so its until can be retimed in the Edit', () => {
   const far = { x: 280, y: 10, width: 10, height: 10 };
-  const clicks = [{ t: 1.5, box: far }, { t: 4, box: far }, { t: 7, box: far }];
+  const clicks = [{ t: 2.5, box: far }, { t: 4, box: far }, { t: 7, box: far }];
   const spans = until => zoomSegments([...clicks, { t: 2, box: small(20, 110), still: true, ...(until !== undefined && { until }) }], viewport, camera, 12).map(s => [s.start, s.end, s.still ?? false]);
   expect(spans(6)).toEqual([[1.4, 6, true], [6.4, 8.5, false]]);
   // Retimed shorter, the click at 4 takes the camera again, once the shot ends.
   expect(spans(3)).toEqual([[1.4, 3, true], [3.4, 8.5, false]]);
-  // Open, the shot replaces only what comes from lead before it to the moment it was called.
-  expect(spans(undefined)).toEqual([[1.4, 3.4, true], [3.4, 8.5, false]]);
+  // Open, the shot replaces only what comes as it is called; the next click takes the camera from then.
+  expect(spans(undefined)).toEqual([[1.4, 2, true], [2, 8.5, false]]);
+});
+
+test('a shot called on what an action revealed takes the camera only once the action is done, which the camera has zoomed in on', () => {
+  // The click's box fits at 1.6×, the reveal's at 2×; the reveal shows, and is focused, 0.3 s after the click.
+  const click = { t: 2, box: { x: 100, y: 100, width: 200, height: 20 } }, reveal = { t: 2.3, box: small(200, 150), still: true, until: 5 };
+  expect(zoomSegments([click, reveal], viewport, camera, 10).map(s => [s.start, s.end, s.zoom])).toEqual([[1.4, 2.6, 1.6], [2.6, 5, 2]]);
+  const track = cameraTrack({ targets: [click, reveal], viewport, camera, duration: 10, fps: 60 });
+  expect(zoomAt(track, 2)).toBeGreaterThan(1.5);               // in place as the click lands
+  expect(zoomAt(track, 2.55)).toBeCloseTo(1.6, 2);             // and settled on it, `response` after
+  expect(centerAt(track, 2.55).x).toBeCloseTo(200, 0);
+  expect(zoomAt(track, 3.5)).toBeCloseTo(2, 2);
+  // Typing is done when its last key is: a shot called as it ends waits `response` past that.
+  const typing = { t: 1, box: { x: 100, y: 100, width: 200, height: 20 }, until: 3 };
+  expect(zoomSegments([typing, { ...reveal, t: 3.1 }], viewport, camera, 10).map(s => [s.start, s.end])).toEqual([[0.4, 3.6], [3.6, 5]]);
 });
 
 test('a shot is taken by the next shot, a scroll, a navigation, a Tab switch or the end of the Final, and never shares a segment', () => {
@@ -548,7 +590,7 @@ test('a shot is taken by the next shot, a scroll, a navigation, a Tab switch or 
 test('each shot names the span the camera frames it, up to where the next one takes the camera', () => {
   const targets = [{ t: 1, box: small(0, 100) }, { t: 2.5, box: small(40, 100) }, { t: 3.5, box: small(200, 100), still: true }];
   const shots = zoomSegments(targets, viewport, camera, 12).flatMap(segment => segment.targets);
-  expect(shots.map(shot => [shot.t, shot.start, shot.end])).toEqual([[1, 0.4, 2.5], [2.5, 1.9, 2.9], [3.5, 2.9, 10.5]]);
+  expect(shots.map(shot => [shot.t, shot.start, shot.end])).toEqual([[1, 0.4, 2.5], [2.5, 1.9, 3.1], [3.5, 3.1, 10.5]]);
 });
 
 test('typing keeps the zoom for the whole burst', () => {
@@ -912,6 +954,300 @@ test('Lines move to Final time, and one spoken while the Final fast-forwards is 
   expect(linesInFinal([{ id: 'inside', start: 4, duration: 0.1 }], map).problems).toHaveLength(1);
 });
 
+const card = { css: 'end-card', html: 'Try it free at <b>example.com</b>' };
+const opening = { css: 'start-card', html: '<h1>CueTake</h1><p>Record a demo in one command</p>' };
+const timed = (options = {}) => finalTiming({ duration: 10, fps: 30, ...options });
+
+test('without cards the Final is the Take, and a Line running past it is named', () => {
+  const timing = timed({ lines: [{ id: 'a', start: 9.5, duration: 1 }] });
+  expect(timing).toMatchObject({ startCard: null, take: { start: 0, end: 10 }, endCard: null, frames: 300, seconds: 10 });
+  expect(timing.map.start).toBe(0);
+  expect(timing.problems).toEqual(["Line 'a' runs 0.50 s past the end of the Final"]);
+  // Words without a stylesheet, or a stylesheet without words or a logo, show none.
+  for (const item of [{ html: 'Words' }, { css: 'end-card' }]) {
+    expect(timed({ startCard: item, endCard: item })).toMatchObject({ startCard: null, endCard: null });
+  }
+});
+
+test('an End card follows the Take for its own seconds', () => {
+  const timing = timed({ fastForward: [{ start: 2, end: 6, rate: 4 }], endCard: card }), takeFrames = Math.round(timing.map.duration * 30);
+  expect(timing.problems).toEqual([]);
+  expect(timing.take).toEqual({ start: 0, end: takeFrames / 30 });
+  expect(timing.endCard).toEqual({ start: takeFrames / 30, end: (takeFrames + 90) / 30, frames: 90 });
+  expect(timing.frames).toBe(takeFrames + 90);
+  // A logo alone shows one.
+  expect(timed({ endCard: { css: 'end-card', logo: 'logo.svg', seconds: 2 } }).endCard).toMatchObject({ frames: 60 });
+});
+
+test('a Start card opens the Final for its own seconds, and every Final time after it counts from it', () => {
+  const timing = timed({ fastForward: [{ start: 2, end: 6, rate: 4 }], startCard: opening, endCard: card, lines: [{ id: 'a', start: 1, duration: 0.5 }] });
+  const take = timeMap([{ start: 2, end: 6, rate: 4 }], 10);
+  expect(timing.problems).toEqual([]);
+  expect(timing.startCard).toEqual({ start: 0, end: 3, frames: 90 });
+  expect(timing.take.start).toBe(3);
+  expect(timing.take.end).toBeCloseTo(3 + Math.round(take.duration * 30) / 30, 9);
+  expect(timing.endCard.start).toBe(timing.take.end);
+  expect(timing.frames).toBe(90 + Math.round(take.duration * 30) + 90);
+  // The map holds the Take's first moment through the Start card, then plays it as the Take's own map does, 3 s later.
+  expect(timing.map.start).toBe(3);
+  expect(timing.map.sourceAt(1)).toBe(0);
+  expect(timing.map.outputAt(0)).toBe(3);
+  expect(timing.map.outputAt(7)).toBeCloseTo(3 + take.outputAt(7), 9);
+  expect(timing.map.sourceAt(3 + take.outputAt(4))).toBeCloseTo(4, 6);
+  expect(timing.map.spans).toEqual(take.spans.map(span => ({ ...span, start: span.start + 3, end: span.end + 3 })));
+  expect(timing.lines).toEqual([{ id: 'a', start: 4, duration: 0.5 }]);
+  // A logo alone shows one, held for whole frames.
+  expect(timed({ fps: 24, startCard: { css: 'start-card', logo: 'logo.svg', seconds: 1.01 } }).startCard).toMatchObject({ frames: 25 });
+});
+
+test('a card with Lines of its own holds until the last ends, plus a beat, and the Take\'s Lines must end with the Take', () => {
+  const lines = [{ id: 'hello', startCard: 0.4, duration: 1.5 }, { id: 'intro', start: 1, duration: 2 }, { id: 'outro', endCard: 0.5, duration: 2 }, { id: 'thanks', endCard: 3, duration: 1.2 }];
+  const timing = timed({ startCard: { ...opening, seconds: 10 }, endCard: { ...card, seconds: 1 }, lines });
+  const lead = Math.ceil((1.9 + CARD_BEAT) * 30 - 1e-6) / 30;
+  expect(timing.problems).toEqual([]);
+  expect(timing.startCard.end).toBeCloseTo(lead, 9);
+  expect(timing.lines).toEqual([
+    { id: 'hello', startCard: 0.4, start: 0.4, duration: 1.5 },
+    { id: 'intro', start: lead + 1, duration: 2 },
+    { id: 'outro', endCard: 0.5, start: lead + 10.5, duration: 2 },
+    { id: 'thanks', endCard: 3, start: lead + 13, duration: 1.2 },
+  ]);
+  expect(timing.endCard.end).toBeCloseTo(lead + 14.2 + CARD_BEAT, 6);
+  expect(timing.frames).toBe(Math.round(lead * 30) + 300 + Math.ceil((4.2 + CARD_BEAT) * 30 - 1e-6));
+  expect(timed({ endCard: card, lines: [{ id: 'long', start: 9, duration: 1.5 }, { id: 'outro', endCard: 0, duration: 1 }] }).problems)
+    .toEqual(["Line 'long' runs 0.50 s past the end of the Take"]);
+  expect(timed({ startCard: opening, lines: [{ id: 'a', startCard: 0, duration: 2 }, { id: 'b', startCard: 1, duration: 1 }] }).problems).toEqual(["Line 'a' overlaps 'b' by 1.00 s"]);
+  expect(timed({ endCard: card, lines: [{ id: 'a', endCard: 0, duration: 2 }, { id: 'b', endCard: 1, duration: 1 }] }).problems).toEqual(["Line 'a' overlaps 'b' by 1.00 s"]);
+});
+
+test('each card\'s cues end with it, so none stays over the Take or a card, and the End card\'s run on over the end', () => {
+  const lines = [{ id: 'hello', startCard: 0.2, duration: 0.3, text: 'Hi.' }, { id: 'last', start: 9.6, duration: 0.3, text: 'Done.' }, { id: 'outro', endCard: 0.2, duration: 0.3, text: 'Try it.' }];
+  const timing = timed({ startCard: opening, endCard: card, lines }), lead = timing.take.start;
+  const cues = finalCues(withRows(timing.lines, 'en'), {}, timing);
+  expect(cues.map(({ id, start, end }) => ({ id, start, end }))).toEqual([
+    { id: 'hello', start: 0.2, end: expect.closeTo(1.2, 9) },
+    { id: 'last', start: expect.closeTo(lead + 9.6, 9), end: expect.closeTo(lead + 10, 9) },
+    { id: 'outro', start: expect.closeTo(lead + 10.2, 9), end: expect.closeTo(lead + 11.2, 9) },
+  ]);
+  // A Start card cue shorter than its minimum stays only until the Take starts.
+  const short = timed({ startCard: opening, lines: [{ id: 'hi', startCard: 0, duration: 0.1, text: 'Hi.' }] });
+  expect(short.take.start).toBeCloseTo(1.1, 9);
+  expect(finalCues(withRows(short.lines, 'en'), { minDuration: 2 }, short)[0].end).toBeCloseTo(1.1, 9);
+});
+
+test('a card\'s Line without the card, or placed in two places, and a card CueTake cannot read are named', () => {
+  expect(timed({ lines: [{ id: 'hello', startCard: 0.5, duration: 1 }, { id: 'outro', endCard: 0.5, duration: 1 }] }).problems).toEqual([
+    "Line 'hello' is placed on the Start card, but the Edit shows none: give startCard a stylesheet and words, or place the Line in the Take",
+    "Line 'outro' is placed on the End card, but the Edit shows none: give endCard a stylesheet and words, or place the Line in the Take",
+  ]);
+  expect(timed({ startCard: opening, endCard: card, lines: [{ id: 'both', start: 2, endCard: 0.5, duration: 1 }, { id: 'all', startCard: 0, start: 2, endCard: 0, duration: 1 }, { id: 'early', startCard: -1, duration: 1 }] }).problems).toEqual([
+    "Line 'both' has a start in the Take and one on the End card; keep one",
+    "Line 'all' has a start in the Take and one on the Start card and one on the End card; keep one",
+    "Line 'early' has startCard -1; use the seconds after the Start card appears that it starts, 0 or more",
+  ]);
+  expect(cardProblems({ ...opening, seconds: 0 }, 'startCard')).toEqual(['startCard.seconds is 0; use the seconds of the Final it holds, more than 0']);
+  expect(cardProblems({ seconds: 0 }, 'endCard')).toEqual([]);
+  const timing = timed({ startCard: { ...opening, seconds: -1 }, endCard: { ...card, seconds: -1 } });
+  expect(timing).toMatchObject({ startCard: null, endCard: null, take: { start: 0 } });
+  expect(timing.problems).toHaveLength(2);
+});
+
+test('without a loop the Edit makes no Loop; an empty one loops the whole Take as a GIF for a README and an MP4 for a page, in the Final\'s proportions', () => {
+  const map = timeMap([{ start: 2, end: 6, rate: 4 }], 10), output = { width: 3840, height: 2160 };
+  expect(loopPlan({ loop: false, map, output })).toBeNull();
+  const plan = loopPlan({ loop: {}, map, output });
+  expect(plan.problems).toEqual([]);
+  expect(plan).toMatchObject({ start: 0, end: map.duration, back: 1.5 });
+  expect(plan.outputs).toEqual([
+    { format: 'mp4', file: 'loop.mp4', width: 1280, height: 720, fps: 30, frames: Math.round(map.duration * 30) },
+    { format: 'gif', file: 'loop.gif', width: 800, height: 450, fps: 25, frames: Math.round(map.duration * 25) },
+  ]);
+  // A vertical Final makes a vertical Loop, its height rounded to an even pixel count.
+  expect(loopPlan({ loop: {}, map, output: { width: 1800, height: 3900 } }).outputs.map(({ width, height }) => [width, height])).toEqual([[1280, 2774], [800, 1734]]);
+});
+
+test('a Loop of a span shows it in Final seconds, past any fast-forward, in the formats it names at their own size and rate', () => {
+  const map = timeMap([{ start: 2, end: 6, rate: 4 }], 10), output = { width: 3840, height: 2160 };
+  const plan = loopPlan({ loop: { start: 7, end: 9.5, back: 1, mp4: false, gif: { width: 640, fps: 20 } }, map, output });
+  expect(plan.problems).toEqual([]);
+  expect(plan).toMatchObject({ start: expect.closeTo(map.outputAt(7), 9), end: expect.closeTo(map.outputAt(9.5), 9), back: 1 });
+  expect(plan.outputs).toEqual([{ format: 'gif', file: 'loop.gif', width: 640, height: 360, fps: 20, frames: 50 }]);
+  // A field a format leaves out keeps its default.
+  expect(loopPlan({ loop: { start: 1, gif: { fps: 10 } }, map, output }).outputs.at(-1)).toMatchObject({ width: 800, fps: 10, frames: Math.round((map.duration - 1) * 10) });
+  // A Loop shorter than twice `back` heads back over its second half.
+  expect(loopPlan({ loop: { start: 7, end: 8 }, map, output }).back).toBe(0.5);
+});
+
+test('a Loop CueTake cannot write is named, field by field', () => {
+  const map = timeMap([], 10), output = { width: 3840, height: 2160 }, problems = loop => loopPlan({ loop, map, output }).problems;
+  expect(problems({ start: 6, end: 4 })).toEqual(['loop.start and loop.end are 6 and 4; give a start before the end, in Source seconds from 0 to 10.00']);
+  expect(problems({ end: 12 })).toEqual(['loop.start and loop.end are 0 and 12; give a start before the end, in Source seconds from 0 to 10.00']);
+  expect(problems({ start: '2' })).toHaveLength(1);
+  expect(problems({ back: 0 })).toEqual(['loop.back is 0; use the seconds of the Final the Cursor and camera take to head back to the start, more than 0']);
+  expect(problems({ mp4: { width: 1281 }, gif: { fps: 60 } })).toEqual([
+    'loop.mp4.width is 1281; use an even number of pixels, at least 16',
+    'loop.gif.fps is 60; use a whole number of frames per second from 1 to 50, since a GIF holds each frame at least 2 hundredths of a second',
+  ]);
+  expect(problems({ mp4: { fps: 0 } })).toEqual(['loop.mp4.fps is 0; use a whole number of frames per second from 1 to 120']);
+  expect(problems({ mp4: { fps: 29.97 } })).toEqual(['loop.mp4.fps is 29.97; use a whole number of frames per second from 1 to 120']);
+  expect(problems(true)).toEqual(['loop is true; use {} for the whole Take, or { start, end } in Source seconds']);
+  expect(problems({ mp4: false, gif: false })).toEqual(['loop writes no file: give mp4 or gif a { width, fps }, or remove loop']);
+  expect(problems({ webp: {} })).toEqual(['loop.webp is not a format CueTake writes; use mp4 or gif']);
+  expect(problems('whole')).toEqual(['loop is "whole"; use {} for the whole Take, or { start, end } in Source seconds']);
+  expect(loopPlan({ loop: { start: 6, end: 4 }, map, output }).outputs).toEqual([]);
+});
+
+test('over a Loop\'s last seconds the camera heads back to where it was at its start, easing in and out, its zoom changing evenly', () => {
+  const plan = loopPlan({ loop: {}, map: timeMap([], 10), output: { width: 3840, height: 2160 } });
+  const wide = { x: 0, y: 0, w: 1440, h: 900 }, zoomed = { x: 100, y: 100, w: 720, h: 450 };
+  const crop = loopCrop(plan, t => (t < 5 ? wide : zoomed));
+  expect(crop(0)).toEqual(wide);
+  expect(crop(8.5)).toEqual(zoomed);
+  // Halfway back the camera is halfway between the centers, at the zoom halfway between in steps: √2.
+  const half = crop(9.25), w = 1440 / Math.SQRT2, h = 900 / Math.SQRT2;
+  expect(half).toEqual({ x: expect.closeTo(590 - w / 2, 6), y: expect.closeTo(387.5 - h / 2, 6), w: expect.closeTo(w, 6), h: expect.closeTo(h, 6) });
+  // It eases: slow as it leaves, slow as it arrives, so the Loop's last frame flows into its first.
+  const moved = t => (crop(t).w - zoomed.w) / (wide.w - zoomed.w);
+  expect(moved(8.65)).toBeLessThan(0.05);
+  expect(moved(9.95)).toBeGreaterThan(0.99);
+});
+
+test('over a Loop\'s last seconds the Cursor glides back to its point, size and shape at the start, and shows or hides as it did there', () => {
+  const plan = loopPlan({ loop: { start: 2, end: 8, back: 1 }, map: timeMap([], 10), output: { width: 3840, height: 2160 } });
+  const at = t => (t < 5 ? { x: 10, y: 20, scale: 1, shape: 'default' } : { x: 410, y: 320, scale: 0.8, shape: 'pointer' });
+  const cursor = loopCursor(plan, at);
+  expect(cursor(2)).toEqual(at(2));
+  expect(cursor(7)).toEqual(at(7));
+  expect(cursor(7.5)).toEqual({ x: expect.closeTo(210, 6), y: expect.closeTo(170, 6), scale: expect.closeTo(0.9, 6), shape: 'default' });
+  expect(cursor(7.4).shape).toBe('pointer');
+  // Where the Cursor is hidden at the start, it fades out as the Loop ends, and in where it shows.
+  expect(loopHidden(plan, t => (t < 5 ? 1 : 0), at)(7.5)).toBeCloseTo(0.5, 9);
+  expect(loopHidden(plan, t => (t < 5 ? 0 : 1), at)(7.99)).toBeLessThan(0.01);
+  // A Loop that starts before the Cursor first shows ends with it gone.
+  const before = t => (t < 3 ? null : at(t));
+  expect(loopCursor(plan, before)(7.5)).toEqual(at(7.5));
+  expect(loopHidden(plan, () => 0, before)(7.99)).toBeGreaterThan(0.99);
+});
+
+test('verify passes a Loop file only when it decodes whole at its size, frames and length, an MP4 without audio and a GIF that repeats forever', () => {
+  const plan = loopPlan({ loop: {}, map: timeMap([], 10), output: { width: 3840, height: 2160 } }), [mp4, gif] = plan.outputs;
+  const video = { width: 1280, height: 720, fps: 30, packets: 300, decodedFrames: 300, audio: null };
+  expect(loopFileProblems(mp4, video)).toEqual([]);
+  expect(loopFileProblems(mp4, { ...video, width: 1920, packets: 299, decodedFrames: 298, audio: { codec: 'mp4a.40.2' } })).toEqual([
+    'loop.mp4 is 1920×720, expected 1280×720',
+    'loop.mp4 has 299 frames, expected 300',
+    'loop.mp4 decoded only 298 of 299 frames',
+    'loop.mp4 has an audio track; a Loop is muted',
+  ]);
+  const image = { width: 800, height: 450, frames: 12, duration: 10, repeats: 'forever' };
+  expect(loopFileProblems(gif, image)).toEqual([]);
+  expect(loopFileProblems(gif, { ...image, duration: 9.5, repeats: 1 })).toEqual(['loop.gif lasts 9.50 s, expected 10.00 s', 'loop.gif repeats 1 times, expected forever']);
+  expect(loopFileProblems(gif, null)).toEqual(['loop.gif is missing; render again']);
+});
+
+/**
+ * A GIF as a viewer sees it: its size, how often it repeats (0 forever) and each frame composited over
+ * the ones before (`rgba`), with its delay in hundredths of a second and how many of its pixels it left
+ * transparent, showing the frame before. Handles only what a GIF writer needs to be checked against.
+ */
+function decodeGif(bytes) {
+  let at = 6;
+  const u16 = () => bytes[at++] | (bytes[at++] << 8);
+  const table = size => Array.from({ length: size }, () => [bytes[at++], bytes[at++], bytes[at++]]);
+  const blocks = () => { const parts = []; for (let n; (n = bytes[at++]);) { parts.push(...bytes.subarray(at, at + n)); at += n; } return parts; };
+  const width = u16(), height = u16(), packed = bytes[at++];
+  at += 2;
+  const global = packed & 0x80 ? table(2 << (packed & 7)) : null;
+  const shown = new Uint8Array(width * height * 4), frames = [];
+  let repeat = null, control = {};
+  while (at < bytes.length) {
+    const kind = bytes[at++];
+    if (kind === 0x3b) break;
+    if (kind === 0x21) {
+      const label = bytes[at++], data = blocks();
+      if (label === 0xf9) control = { disposal: (data[0] >> 2) & 7, transparent: data[0] & 1 ? data[3] : null, delay: data[1] | (data[2] << 8) };
+      if (label === 0xff && String.fromCharCode(...data.slice(0, 11)) === 'NETSCAPE2.0') repeat = data[12] | (data[13] << 8);
+      continue;
+    }
+    const left = u16(), top = u16(), w = u16(), h = u16(), flags = bytes[at++];
+    const palette = flags & 0x80 ? table(2 << (flags & 7)) : global;
+    const minSize = bytes[at++], data = blocks(), indexes = [];
+    // LZW: codes grow from minSize + 1 bits; a clear code resets the dictionary.
+    const clear = 1 << minSize, stop = clear + 1;
+    let size = minSize + 1, dict = [], previous = null, bit = 0;
+    const reset = () => { dict = Array.from({ length: clear + 2 }, (_, i) => [i]); size = minSize + 1; previous = null; };
+    reset();
+    while (bit + size <= data.length * 8) {
+      let code = 0;
+      for (let i = 0; i < size; i++, bit++) code |= ((data[bit >> 3] >> (bit & 7)) & 1) << i;
+      if (code === clear) { reset(); continue; }
+      if (code === stop) break;
+      const entry = code < dict.length ? dict[code] : [...previous, previous[0]];
+      indexes.push(...entry);
+      if (previous) dict.push([...previous, entry[0]]);
+      previous = entry;
+      if (dict.length === 1 << size && size < 12) size++;
+    }
+    let left0 = 0;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const index = indexes[y * w + x];
+      if (index === control.transparent) { left0++; continue; }
+      const o = ((top + y) * width + left + x) * 4, [r, g, b] = palette[index];
+      shown.set([r, g, b, 255], o);
+    }
+    frames.push({ delay: control.delay, transparentPixels: left0, disposal: control.disposal, rgba: shown.slice() });
+    control = {};
+  }
+  return { width, height, repeat, frames };
+}
+
+/** A `width` × `height` RGBA frame of `color`, with `block` ({ x, y, w, h, color }) painted over it. */
+function solidFrame(width, height, color, block) {
+  const rgba = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const inside = block && x >= block.x && x < block.x + block.w && y >= block.y && y < block.y + block.h;
+    rgba.set([...(inside ? block.color : color), 255], (y * width + x) * 4);
+  }
+  return rgba;
+}
+
+test('a GIF Loop repeats forever, holds a frame that repeats the one before instead of writing it again, and writes only the pixels that changed', () => {
+  const gif = gifWriter({ width: 20, height: 10, fps: 25 });
+  const plain = solidFrame(20, 10, [30, 60, 90]), marked = solidFrame(20, 10, [30, 60, 90], { x: 4, y: 2, w: 4, h: 4, color: [250, 200, 0] });
+  gif.add(plain); gif.add(plain); gif.add(marked);
+  const decoded = decodeGif(gif.finish());
+  expect(decoded).toMatchObject({ width: 20, height: 10, repeat: 0 });
+  expect(decoded.frames.map(({ delay, transparentPixels }) => ({ delay, transparentPixels }))).toEqual([{ delay: 8, transparentPixels: 0 }, { delay: 4, transparentPixels: 200 - 16 }]);
+  expect(decoded.frames[0].rgba).toEqual(plain);
+  expect(decoded.frames[1].rgba).toEqual(marked);
+});
+
+test('a GIF Loop\'s frames last whole hundredths of a second that add up to its length, never drifting from the frame rate', () => {
+  const gif = gifWriter({ width: 4, height: 4, fps: 30 });
+  for (let i = 0; i < 30; i++) gif.add(solidFrame(4, 4, [i * 8, 0, 0]));
+  const delays = decodeGif(gif.finish()).frames.map(frame => frame.delay);
+  expect(delays).toHaveLength(30);
+  expect(delays.reduce((a, b) => a + b, 0)).toBe(100);
+  expect(new Set(delays)).toEqual(new Set([3, 4]));
+});
+
+test('a GIF Loop shows a photo-like frame close to its colors, and leaves alone pixels that change less than a codec\'s noise', () => {
+  const width = 64, height = 32, gradient = new Uint8Array(width * height * 4), noisy = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const o = (y * width + x) * 4;
+    gradient.set([x * 4, y * 8, 255 - x * 2, 255], o);
+    noisy.set([x * 4 + (x % 2), y * 8, 255 - x * 2 - (y % 2), 255], o);
+  }
+  const gif = gifWriter({ width, height, fps: 25 });
+  gif.add(gradient); gif.add(noisy);
+  const [first, ...rest] = decodeGif(gif.finish()).frames;
+  let worst = 0;
+  for (let i = 0; i < gradient.length; i++) if (i % 4 !== 3) worst = Math.max(worst, Math.abs(first.rgba[i] - gradient[i]));
+  expect(worst).toBeLessThanOrEqual(12);
+  expect(rest).toEqual([]);
+  expect(first.delay).toBe(8);
+});
+
 test('a fast-forward badge shows only while the Final fast-forwards, fading in and out with its span', () => {
   const map = timeMap([{ start: 2, end: 18, rate: 4 }], 20), [span] = map.spans;
   expect(badgeAt(map, 1.9)).toBeNull();
@@ -977,6 +1313,11 @@ test('Dead time is each span of at least 0.8 s of the Final where no Line is sai
 
 test('Dead time includes the opening and the ending of the Final, for the user to decide on like any span', () => {
   expect(deadIn(stillTake(), {}, [{ id: 'one', start: 4, duration: 2 }])).toEqual([[0, 4], [6, 12]]);
+});
+
+test('Dead time is only in the Take, never on the Start card before it, and counts in Final seconds from the Final\'s start', () => {
+  const full = withDefaults({});
+  expect(deadTime(stillTake(), full, timeMap([], 12, 3), [{ start: 7, duration: 2 }]).map(({ final, source }) => [final.start, final.end, source.start, source.end])).toEqual([[3, 7, 0, 4], [9, 15, 6, 12]]);
 });
 
 test('Dead time needs the Cursor still: not moving, pressing, typing, or showing a Shortcut', () => {
@@ -1513,6 +1854,17 @@ test('the brand color comes from the brand hue among neutral pixels, or is a neu
   expect(brandColor([250, 250, 250, 255])).toEqual([0.55, 0.56, 0.6]);
 });
 
+test('the accent of the Title and End card is the Background\'s brightest saturated hue, or the page\'s brand color under a colorless Background', () => {
+  const lit = [];
+  for (let i = 0; i < 80; i++) lit.push(12, 14, 12, 255);
+  for (let i = 0; i < 20; i++) lit.push(20, 160, 90, 255);
+  const [r, g, b] = accentColor(lit, [1, 0, 0]);
+  expect(g).toBeGreaterThan(b); expect(b).toBeGreaterThan(r);
+  // Bright enough to read as a glow over a dimmed Background.
+  expect(Math.max(r, g, b)).toBeGreaterThan(0.8);
+  expect(accentColor([30, 30, 30, 255, 240, 240, 240, 255], [1, 0, 0])).toEqual([1, 0, 0]);
+});
+
 const takeEdit = () => createEdit(scenarioSchema.parse({ name: 'demo', url: 'https://app.example.com/editor', capture: { fps: 30 } }), { events: [{ type: 'click', t: 1, x: 0, y: 0, box }] }, []);
 
 test('a Look keeps only the choices that do not depend on one Take', () => {
@@ -1564,6 +1916,26 @@ test('a Scenario\'s Title reaches the Edit kept apart from the Look\'s Title sty
   expect(editOf({ ...page, title: words }, (await loadLook('vertical')).look).title).toEqual({ css: 'title', top: 301, html: words });
   // A Look's Title is styling only: words written into one never reach a Take.
   expect(editOf(page, { title: { css: 'brand.css', html: 'Other words' } }).title).toEqual({ css: 'brand.css' });
+});
+
+test('a Look\'s card styling reaches a new Take without its words or logo, which the Edit holds, and the default styling shows none', () => {
+  const page = { name: 'demo', url: 'https://example.com', capture: { fps: 30 } };
+  const editOf = (config, look) => createEdit(scenarioSchema.parse(scenarioOverLook(config, look)), { events: [] }, []);
+  for (const [key, css] of [['startCard', 'start-card'], ['endCard', 'end-card']]) {
+    expect(editOf(page, null)[key]).toBe(false);
+    expect(editOf(page, { [key]: { css, seconds: 4, html: 'Other words', logo: 'other.svg' } })[key]).toEqual({ css, seconds: 4 });
+    expect(editOf(page, { [key]: { html: 'Other words' } })[key]).toBe(false);
+  }
+});
+
+test('a Scenario that asks for a Loop seeds the first Edit with it, while a Look never holds one, since its span belongs to one Take', () => {
+  const page = { name: 'demo', url: 'https://example.com', capture: { fps: 30 } };
+  const editOf = config => createEdit(scenarioSchema.parse(config), { events: [] }, []);
+  expect(editOf(page).loop).toBe(false);
+  expect(editOf({ ...page, loop: { start: 2, gif: { width: 640 } } }).loop).toEqual({ start: 2, gif: { width: 640 } });
+  const edit = withDefaults({ loop: { start: 2, end: 6 } });
+  expect(lookFromEdit(edit)).not.toHaveProperty('loop');
+  expect(applyLook(edit, { name: 'dark', frame: { padding: 0.05 } }, 'example.com').loop).toEqual({ start: 2, end: 6 });
 });
 
 test('a Look names the viewport a page is captured at, or an App\'s Desktop, unless the Scenario names its own', () => {
@@ -1653,8 +2025,46 @@ test('the Title\'s stylesheet and the files it names are copied into the Take an
     const builtin = forRender(withDefaults({ title: { css: 'title', color: '#ffcc00', html: 'Words' } }), to, files).edit.title;
     expect(builtin).toMatchObject({ kind: 'css', color: '#ffcc00', fontSize: 56 });
     expect(served(builtin.url)).toBe(join(BUILTIN_DIR, 'title.css'));
+    // A shader animates the laid-out Title: the built-in rise, with its parameters, unless the item names its own.
+    expect(builtin).toMatchObject({ shader: 'rise', rise: BUILTINS.rise.params.rise });
+    expect(served(builtin.shaderUrl)).toBe(join(BUILTIN_DIR, 'rise.glsl'));
+    await fs.writeFile(join(to, 'drift.glsl'), 'void main() { color = layerAt(0, pixel(), 0.0); }');
+    const own = { title: { css: 'title', shader: 'drift.glsl', html: 'Words' } };
+    expect(codeRefs(own)).toEqual(['drift.glsl']);
+    const drifting = forRender(withDefaults(own), to, files).edit.title;
+    expect(served(drifting.shaderUrl)).toBe(join(to, 'drift.glsl'));
+    expect(drifting).not.toHaveProperty('rise');
+    expect(() => forRender(withDefaults({ title: { css: 'title', shader: 'wipe', html: 'Words' } }), to)).toThrow("No built-in named 'wipe'");
     // Words with nothing to draw them are no item.
     expect(forRender(withDefaults({ title: { html: 'Words' } }), to).edit.title).toEqual({ html: 'Words' });
+  } finally { await fs.rm(from, { recursive: true, force: true }); await fs.rm(to, { recursive: true, force: true }); }
+});
+
+test('the End card\'s stylesheet, files and logo are copied into the Take and served to Render, the built-in with its parameters', async () => {
+  const from = await tmp('cuetake-from-'), to = await tmp('cuetake-to-');
+  try {
+    await fs.writeFile(join(from, 'card.css'), '.end-card { color: white; }');
+    await fs.writeFile(join(from, 'paper.png'), 'png');
+    await fs.writeFile(join(from, 'logo.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+    const copied = await bundle({ endCard: { css: 'card.css', files: { paper: 'paper.png' }, html: 'Words', logo: 'logo.svg' } }, from, join(to, 'styles'), 'styles/');
+    expect(copied.endCard).toEqual({ css: 'styles/card.css', files: { paper: 'styles/paper.png' }, html: 'Words', logo: 'styles/logo.svg' });
+    const files = {}, { edit } = forRender(withDefaults(copied), to, files), served = url => files[url.slice('/files/'.length)];
+    expect(edit.endCard).toMatchObject({ kind: 'css', html: 'Words' });
+    expect(served(edit.endCard.url)).toBe(join(to, 'styles', 'card.css'));
+    expect(served(edit.endCard.logo)).toBe(join(to, 'styles', 'logo.svg'));
+    const builtin = forRender(withDefaults({ endCard: { css: 'end-card', color: '#ffcc00', html: 'Words' } }), to, files).edit.endCard;
+    expect(builtin).toMatchObject({ kind: 'css', color: '#ffcc00', fontSize: BUILTINS['end-card'].params.fontSize });
+    expect(served(builtin.url)).toBe(join(BUILTIN_DIR, 'end-card.css'));
+    expect(builtin).toMatchObject({ shader: 'finale', exit: BUILTINS.finale.params.exit, background: true });
+    expect(served(builtin.shaderUrl)).toBe(join(BUILTIN_DIR, 'finale.glsl'));
+    // The Start card's the same way, with its own built-ins.
+    const opened = await bundle({ startCard: { css: 'card.css', html: 'Words', logo: 'logo.svg' } }, from, join(to, 'styles'), 'styles/');
+    expect(opened.startCard).toEqual({ css: 'styles/card.css', html: 'Words', logo: 'styles/logo.svg' });
+    expect(served(forRender(withDefaults(opened), to, files).edit.startCard.logo)).toBe(join(to, 'styles', 'logo.svg'));
+    const start = forRender(withDefaults({ startCard: { css: 'start-card', html: 'Words' } }), to, files).edit.startCard;
+    expect(start).toMatchObject({ kind: 'css', fontSize: BUILTINS['start-card'].params.fontSize, shader: 'overture', enter: BUILTINS.overture.params.enter });
+    expect(served(start.url)).toBe(join(BUILTIN_DIR, 'start-card.css'));
+    expect(served(start.shaderUrl)).toBe(join(BUILTIN_DIR, 'overture.glsl'));
   } finally { await fs.rm(from, { recursive: true, force: true }); await fs.rm(to, { recursive: true, force: true }); }
 });
 
@@ -1762,6 +2172,34 @@ test('look save and look apply carry the Title\'s styling and leave its words wi
       await applyLookToTake('plain', other);
       expect(JSON.parse(await fs.readFile(join(other, 'edit.json'), 'utf8')).title).toEqual({ html: 'Ship <i>faster</i>' });
       expect(lookFromEdit(withDefaults({ title: { html: 'Words' } })).title).toBe(false);
+    });
+  } finally { for (const dir of [project, user, styled, other]) await fs.rm(dir, { recursive: true, force: true }); }
+});
+
+test('look save and look apply carry each card\'s styling and leave its words and logo with each Take', async () => {
+  const project = await tmp('cuetake-project-'), user = await tmp('cuetake-user-'), styled = await tmp('cuetake-take-'), other = await tmp('cuetake-take-');
+  const writeTake = async (dir, endCard, startCard = false) => {
+    await fs.writeFile(join(dir, 'project.json'), JSON.stringify({ schemaVersion: 7, config: { name: 'demo', url: 'https://example.com' } }));
+    await fs.writeFile(join(dir, 'timeline.json'), JSON.stringify({ schemaVersion: 7, viewport: { width: 1280, height: 960 }, scale: 2, duration: 3, events: [] }));
+    await fs.writeFile(join(dir, 'edit.json'), JSON.stringify({ ...takeEdit(), startCard, endCard }));
+  };
+  try {
+    await withEnv({ CUETAKE_HOME: join(project, '.cuetake'), HOME: user }, async () => {
+      await fs.mkdir(join(other, 'styles'));
+      await fs.writeFile(join(other, 'styles', 'logo.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+      await writeTake(styled, { css: 'end-card', color: '#ffcc00', seconds: 4, shader: 'finale', exit: 0, html: 'Try it free at <b>example.com</b>', logo: 'styles/logo.svg' }, { css: 'start-card', enter: 0, html: '<h1>CueTake</h1>' });
+      await writeTake(other, { html: 'Ship <i>faster</i>', logo: 'styles/logo.svg' }, { html: '<h1>Other</h1>' });
+      await saveLookFromTake('closing', styled);
+      expect((await loadLook('closing')).look.endCard).toEqual({ css: 'end-card', color: '#ffcc00', seconds: 4, shader: 'finale', exit: 0 });
+      await applyLookToTake('closing', other);
+      expect((await loadLook('closing')).look.startCard).toEqual({ css: 'start-card', enter: 0 });
+      expect(JSON.parse(await fs.readFile(join(other, 'edit.json'), 'utf8')).endCard).toEqual({ css: 'end-card', color: '#ffcc00', seconds: 4, shader: 'finale', exit: 0, html: 'Ship <i>faster</i>', logo: 'styles/logo.svg' });
+      expect(JSON.parse(await fs.readFile(join(other, 'edit.json'), 'utf8')).startCard).toEqual({ css: 'start-card', enter: 0, html: '<h1>Other</h1>' });
+      // A Look without an End card hides it and keeps the words and logo for the next Look that shows one.
+      await saveLook('plain', { endCard: false });
+      await applyLookToTake('plain', other);
+      expect(JSON.parse(await fs.readFile(join(other, 'edit.json'), 'utf8')).endCard).toEqual({ html: 'Ship <i>faster</i>', logo: 'styles/logo.svg' });
+      expect(lookFromEdit(withDefaults({ endCard: { logo: 'logo.svg' } })).endCard).toBe(false);
     });
   } finally { for (const dir of [project, user, styled, other]) await fs.rm(dir, { recursive: true, force: true }); }
 });
@@ -2122,6 +2560,23 @@ test('a Narration file needs unique Line ids, text and audio, and its stated dur
   expect(narrationSchema.safeParse({ language: 'en', lines: [line, line] }).success).toBe(false);
   expect(narrationSchema.safeParse({ language: 'en', lines: [{ ...line, id: '../x' }] }).success).toBe(false);
   expect(narrationSchema.safeParse({ language: 'en', lines: [{ ...line, audio: '' }] }).success).toBe(false);
+});
+
+test('a Narration Line starts on the Start card, in the Take or on the End card, in one only, and import places each where the file says', () => {
+  const line = { id: 'outro', text: 'Try it free.', audio: 'outro.wav' };
+  expect(narrationSchema.parse({ language: 'en', lines: [{ ...line, endCard: 0.5 }] }).lines[0]).toEqual({ ...line, endCard: 0.5 });
+  expect(narrationSchema.parse({ language: 'en', lines: [{ ...line, startCard: 0 }] }).lines[0]).toEqual({ ...line, startCard: 0 });
+  expect(narrationSchema.safeParse({ language: 'en', lines: [{ ...line, endCard: -1 }] }).success).toBe(false);
+  for (const two of [{ start: 2, endCard: 0.5 }, { startCard: 0, start: 2 }]) {
+    const both = narrationSchema.safeParse({ language: 'en', lines: [{ ...line, ...two }] });
+    expect(both.error.issues.map(issue => issue.message)).toEqual(['A Line starts on the Start card (startCard), in the Take (start) or on the End card (endCard): give one']);
+  }
+  const edit = withDefaults({ narration: { lines: [{ id: 'said', start: 4 }] } });
+  const narration = { lines: [{ id: 'said' }, { id: 'outro', endCard: 0.5 }, { id: 'early', start: 1 }, { id: 'loose' }, { id: 'hello', startCard: 0.2 }] };
+  // A card's Line waits until the Edit shows that card, which only words or a logo written into it after recording do.
+  expect(placeLines(edit, narration)).toEqual({ edit: { ...edit, narration: { ...edit.narration, lines: [{ id: 'early', start: 1 }, { id: 'said', start: 4 }] } }, unplaced: ['loose'], waiting: { startCard: ['hello'], endCard: ['outro'] } });
+  const carded = { ...edit, startCard: opening, endCard: { css: 'end-card', html: 'Try it free' } };
+  expect(placeLines(carded, narration)).toEqual({ edit: { ...carded, narration: { ...carded.narration, lines: [{ id: 'hello', startCard: 0.2 }, { id: 'early', start: 1 }, { id: 'said', start: 4 }, { id: 'outro', endCard: 0.5 }] } }, unplaced: ['loose'], waiting: {} });
 });
 
 test('a Narration keeps the Phrases of a Line and refuses Phrases that do not join to its text', () => {
@@ -2664,38 +3119,45 @@ test('a click sound is refused when it is neither false nor an object, with a ba
   for (const src of ['tick', 3, '']) expect(clickSoundProblems({ volume: 1, src })).toEqual([`clickSound.src is ${JSON.stringify(src)}; name a sound file with its extension, relative to the Look or Take`]);
 });
 
-test('a click sound plays once per press as it goes down, a drag at its start, in Final time, and none inside a fast-forward', () => {
+test('a click sound plays as each press goes down and comes up, a drag\'s at its grab and drop, in Final time, and none inside a fast-forward', () => {
   const events = [
     { type: 'click', t: 1, end: 1.1, x: 5, y: 6 }, { type: 'type', t: 2, end: 3 },
     { type: 'drag', t: 4, end: 5, from: { x: 1, y: 2 }, to: { x: 3, y: 4 } }, { type: 'shortcut', t: 6, keys: 'Meta+S' }, { type: 'click', t: 0.5, end: 0.6, x: 1, y: 1 },
   ];
-  const at = (...times) => times.map(t => ({ at: t, ducked: false }));
-  expect(clickPlays(events, timeMap([], 10))).toEqual(at(0.5, 1, 4));
-  // After a fast-forward, a press plays where the Final shows it; inside one, its ramps included, none plays.
+  const play = (at, release = false) => ({ at, release, ducked: false });
+  expect(clickPlays(events, timeMap([], 10))).toEqual([play(0.5), play(0.6, true), play(1), play(1.1, true), play(4), play(5, true)]);
+  // After a fast-forward, each plays where the Final shows it; inside one, its ramps included, none plays,
+  // so a press just before one plays without its release.
   const map = timeMap([{ start: 2, end: 3.5, rate: 4 }], 10);
-  expect(clickPlays(events, map)).toEqual(at(0.5, 1, map.outputAt(4)));
+  expect(clickPlays(events, map)).toEqual([play(0.5), play(0.6, true), play(1), play(1.1, true), play(map.outputAt(4)), play(map.outputAt(5), true)]);
   const click = t => ({ type: 'click', t, end: t + 0.1, x: 0, y: 0 });
-  expect(clickPlays([click(2.01), click(3), click(3.49)], map)).toEqual([]);
+  expect(clickPlays([click(2.01), click(3), click(3.39)], map)).toEqual([]);
+  expect(clickPlays([click(1.95)], map)).toEqual([play(1.95)]);
 });
 
 test('a click sound is lowered while a Line speaks, and only then', () => {
-  const click = t => ({ type: 'click', t, end: t + 0.1, x: 0, y: 0 });
+  const click = t => ({ type: 'click', t, end: t + 0.05, x: 0, y: 0 });
   const lines = [{ start: 1, duration: 2 }];
-  expect(clickPlays([click(0.99), click(1), click(2.99), click(3)], timeMap([], 10), lines).map(play => play.ducked)).toEqual([false, true, true, false]);
+  expect(clickPlays([click(0.9), click(1), click(2.95)], timeMap([], 10), lines).map(({ release, ducked }) => [release, ducked]))
+    .toEqual([[false, false], [true, false], [false, true], [true, true], [false, true], [true, false]]);
   expect(UNDER_LINE).toBe(0.5);
+  expect(RELEASE).toBe(0.5);
 });
 
-test('CueTake\'s own click is short and the same every time, starts and ends on silence, and peaks at 0.8', () => {
-  const samples = clickSamples(48000);
-  expect(samples.length).toBe(Math.round(CLICK_LENGTH * 48000));
-  expect(CLICK_LENGTH).toBeLessThanOrEqual(0.05);
-  expect(clickSamples(48000)).toEqual(samples);
-  expect(Math.max(...samples.map(Math.abs))).toBeCloseTo(0.8, 6);
-  expect(Math.abs(samples[0])).toBeLessThan(0.05);
-  expect(Math.abs(samples.at(-1))).toBeLessThan(0.01);
-  // Most of its energy is in its first 10 ms, so it reads as a click, not a tone.
+test('CueTake\'s own click and its release are short and the same every time, start and end on silence, and peak at 0.8', () => {
   const energy = list => list.reduce((sum, v) => sum + v * v, 0);
-  expect(energy(samples.subarray(0, 480)) / energy(samples)).toBeGreaterThan(0.9);
+  for (const release of [false, true]) {
+    const samples = clickSamples(48000, release);
+    expect(samples.length).toBe(Math.round(CLICK_LENGTH * 48000));
+    expect(CLICK_LENGTH).toBeLessThanOrEqual(0.05);
+    expect(clickSamples(48000, release)).toEqual(samples);
+    expect(Math.max(...samples.map(Math.abs))).toBeCloseTo(0.8, 6);
+    expect(Math.abs(samples[0])).toBeLessThan(0.05);
+    expect(Math.abs(samples.at(-1))).toBeLessThan(0.01);
+    // Most of its energy is in its first 15 ms, so it reads as a tap, not a tone.
+    expect(energy(samples.subarray(0, 720)) / energy(samples)).toBeGreaterThan(0.9);
+  }
+  expect(clickSamples(48000, true)).not.toEqual(clickSamples(48000));
 });
 
 test('a click sound\'s own file is copied beside its Take or Look and served to Render by URL', async () => {
@@ -2875,10 +3337,10 @@ test('a Take of Apps draws the Cursor in the shape the helper saw, and the camer
   expect(timeline.shapes).toEqual(stopped.shapes);
   expect(shapeAt(timeline.shapes, 2)).toBe('text');
   expect(timeline.events).toEqual([{ type: 'focused', t: 2, box: findField, role: 'AXTextField', tab: 0 }]);
-  // The focused element is an automatic camera target, as a click is: a d.focus target replaces it within its span.
+  // The focused element is an automatic camera target, as a click is: a d.focus shot replaces it within its span.
   const app = scenarioSchema.parse({ name: 'notes', app: { path: 'com.apple.TextEdit' } });
   expect(createEdit(app, timeline, []).camera.targets).toEqual([{ t: 2, box: findField, tab: 0 }]);
-  const chosen = { t: 2.2, box: { x: 0, y: 0, width: 400, height: 300 }, tab: 0 };
+  const chosen = { t: 1.8, until: 3, box: { x: 0, y: 0, width: 400, height: 300 }, tab: 0 };
   const { camera } = createEdit(app, timeline, [chosen]);
   expect(zoomSegments(camera.targets, { width: 1440, height: 900 }, camera, 10).map(segment => segment.targets.map(shot => shot.box))).toEqual([[chosen.box]]);
   // A click that focuses what holds it, such as the text area around a link, already framed the camera there; the

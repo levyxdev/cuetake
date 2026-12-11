@@ -56,7 +56,8 @@ narrate import copies a Narration and its audio into a recorded Take, replacing 
   their start in edit.json; a new Line takes the start the file gives it. Render plays and subtitles them.
 preview writes preview.png in the take: the current Edit beside each Look, at --at seconds of the
   Final or at the end with the camera wide. It never changes edit.json or final.mp4.
-render reuses the Sources, timeline.json and edit.json, replacing final.mp4 only on success.
+render reuses the Sources, timeline.json and edit.json, replacing final.mp4 only on success, and writes the Loop,
+  loop.mp4 and loop.gif, beside it when edit.json names a loop.
 verify checks final.mp4 and prints the verification report, as record and render do. Its deadTime lists every span
   of Dead time, the opening and ending included, in Final and Source seconds, each for the user to decide on as a
   fast-forward; none is applied.
@@ -96,7 +97,7 @@ try {
   else if (command === 'look' && target === 'save' && positionals[3]) print(await saveLookFromTake(positionals[2], positionals[3], { global: values.global, replace: values.replace }));
   else if (command === 'look' && target === 'apply' && positionals[3]) print(await applyLookToTake(positionals[2], positionals[3]));
   else if (command === 'look' && target === 'rm' && positionals[2]) print(await removeLook(positionals[2], { global: values.global }));
-  else if (command === 'styles') print(Object.entries(BUILTINS).map(([name, { file, params }]) => ({ name, kind: file.endsWith('.glsl') ? 'shader' : 'draw', path: join(BUILTIN_DIR, file), params })));
+  else if (command === 'styles') print(Object.entries(BUILTINS).map(([name, { file, params }]) => ({ name, kind: file.endsWith('.glsl') ? 'shader' : file.endsWith('.css') ? 'css' : 'draw', path: join(BUILTIN_DIR, file), params })));
   else throw new Error(`Unknown or incomplete command.\n${help}`);
 } catch (error) { console.error(`CueTake: ${error.message}`); process.exitCode = 1; }
 finally { await closeRenderBrowser(); }

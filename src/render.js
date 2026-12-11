@@ -12,10 +12,13 @@ import { contentType } from './styles.js';
  * agent-written code (ADR 0005), and anything that code tries to fetch from elsewhere is refused.
  */
 const ORIGIN = 'https://render.cuetake.invalid';
-// The bundled build is a single file the page can import; the package's own entry is many modules.
-const mediabunnyBundle = join(dirname(createRequire(import.meta.url).resolve('mediabunny')), 'mediabunny.min.mjs');
+// The bundled builds are single files the page can import; the packages' own entries are many modules, or CommonJS.
+const require = createRequire(import.meta.url);
+const mediabunnyBundle = join(dirname(require.resolve('mediabunny')), 'mediabunny.min.mjs');
+const gifencBundle = join(dirname(require.resolve('gifenc')), 'gifenc.esm.js');
 const pageFiles = {
-  '/render.html': { body: '<!doctype html><meta charset="utf-8"><script type="module" src="/render-page.js"></script>', type: 'text/html' },
+  // gif.js imports gifenc by its package name, which the page maps to the package's ES module bundle.
+  '/render.html': { body: '<!doctype html><meta charset="utf-8"><script type="importmap">{ "imports": { "gifenc": "/gifenc.js" } }</script><script type="module" src="/render-page.js"></script>', type: 'text/html' },
   '/render-page.js': { path: fileURLToPath(new URL('./render-page.js', import.meta.url)), type: 'text/javascript' },
   '/camera.js': { path: fileURLToPath(new URL('./camera.js', import.meta.url)), type: 'text/javascript' },
   '/final-camera.js': { path: fileURLToPath(new URL('./final-camera.js', import.meta.url)), type: 'text/javascript' },
@@ -30,8 +33,12 @@ const pageFiles = {
   '/desktop.js': { path: fileURLToPath(new URL('./desktop.js', import.meta.url)), type: 'text/javascript' },
   '/sound.js': { path: fileURLToPath(new URL('./sound.js', import.meta.url)), type: 'text/javascript' },
   '/click-sound.js': { path: fileURLToPath(new URL('./click-sound.js', import.meta.url)), type: 'text/javascript' },
+  '/cards.js': { path: fileURLToPath(new URL('./cards.js', import.meta.url)), type: 'text/javascript' },
   '/encoders.js': { path: fileURLToPath(new URL('./encoders.js', import.meta.url)), type: 'text/javascript' },
+  '/loop.js': { path: fileURLToPath(new URL('./loop.js', import.meta.url)), type: 'text/javascript' },
+  '/gif.js': { path: fileURLToPath(new URL('./gif.js', import.meta.url)), type: 'text/javascript' },
   '/mediabunny.js': { path: mediabunnyBundle, type: 'text/javascript' },
+  '/gifenc.js': { path: gifencBundle, type: 'text/javascript' },
 };
 
 // A range reader such as Mediabunny's UrlSource asks for `bytes=N-`; answering with the rest of a long
@@ -107,10 +114,10 @@ async function withRenderPage({ files = {}, writable = {}, what }, task) {
     page.on('pageerror', error => errors.push(error.message));
     page.on('crash', () => { crashed = true; });
     await page.route('**/*', serve());
-    await page.exposeFunction('cuetakeTitle', async (item, size) => {
-      const png = await rasterizeTitle(browser, serve, item, size);
+    await page.exposeFunction('cuetakeStylesheet', async (item, size, what) => {
+      const layers = await rasterizeSheet(browser, serve, item, size, what);
       if (blocked.length) throw offline(null, blocked);
-      return png.toString('base64');
+      return layers;
     });
     await page.goto(`${ORIGIN}/render.html`);
     await page.waitForFunction(() => window.cuetakeRender, null, { timeout: 15_000 }).catch(() => { throw new Error(`Render page failed to load: ${errors.join('; ')}`); });
@@ -124,31 +131,64 @@ async function withRenderPage({ files = {}, writable = {}, what }, task) {
 }
 
 const FONT = /\.(woff2?|ttf|otf)$/i;
-// Keys of a Title item CueTake reads itself; every other key is a custom property for its stylesheet.
-// The render page's OWN_KEYS (render-page.js) lists the same for every item; neither module can import the other.
-const TITLE_KEYS = new Set(['css', 'html', 'files', 'ref', 'kind', 'url']);
+// Each stylesheet's keys CueTake reads itself, and what it lays out: the Title's words in `.title`; a card's
+// logo in `img.logo` over its words in `.words`, inside `.start-card` or `.end-card`. Every other key is a custom property
+// for its stylesheet. The render page's OWN_KEYS (render-page.js) lists the keys every item shares; neither
+// module can import the other.
+const ITEM_KEYS = ['css', 'shader', 'html', 'files', 'ref', 'kind', 'url', 'shaderUrl'];
+const CARD_KEYS = new Set([...ITEM_KEYS, 'logo', 'seconds']);
+const cardMarkup = (name, item) => `<div class="${name}">${item.logo ? `<img class="logo" src="${item.logo}">` : ''}${item.html !== undefined ? `<div class="words">${item.html}</div>` : ''}</div>`;
+const SHEETS = {
+  title: { keys: new Set(ITEM_KEYS), markup: item => `<div class="title">${item.html}</div>` },
+  startCard: { keys: CARD_KEYS, markup: item => cardMarkup('start-card', item) },
+  endCard: { keys: CARD_KEYS, markup: item => cardMarkup('end-card', item) },
+};
+// An element its stylesheet gives `--layer`, or its words mark `data-layer`, is a layer of its own; its children do not inherit it.
+const LAYER_PROPERTY = '@property --layer { syntax: "*"; inherits: false; } [data-layer] { --layer: 1; }';
+const HIDE_LAYERS = '[data-cuetake-layer], [data-cuetake-layer] * { visibility: hidden !important; }';
+const ONLY_LAYER = i => `html, body { background: transparent !important; } html, body, body * { visibility: hidden !important; } [data-cuetake-layer="${i}"], [data-cuetake-layer="${i}"] * { visibility: visible !important; }`;
 
 /**
- * The Title (a `{ css, html, files, ... }` item as forRender serves it) as a transparent PNG of the band
- * above the window, `size` { width, height, scale }: the band in 1080p pixels and output pixels per one.
- * A page of its own in the render page's browser lays the words out in `.title` inside the band's body,
- * styled by the stylesheet, with each font in `files` a font family named by its key, each other file a
- * custom property holding its url(), and each parameter a custom property, all served like the render page.
+ * The Title, Start card or End card (`what`; a `{ css, html, logo?, files, ... }` item as forRender serves it) laid out at
+ * `size` { width, height, scale }: its box in 1080p pixels, the band above the window or the whole Final, and
+ * output pixels per one. A page of its own in the render page's browser lays it out (SHEETS) in the box's body,
+ * styled by the stylesheet, with each font in `files` a font family named by its key, each other file a custom
+ * property holding its url(), and each parameter a custom property, all served like the render page.
+ *
+ * Returns its layers, each a transparent PNG of the whole box with its `box` in 1080p pixels: first the base,
+ * what no layer holds, with no box, then each element its stylesheet gives `--layer` or its words mark
+ * `data-layer`, in document order. A
+ * layer inside another is part of it.
  */
-async function rasterizeTitle(browser, serve, item, { width, height, scale }) {
+async function rasterizeSheet(browser, serve, item, { width, height, scale }, what) {
   const page = await browser.newPage({ viewport: { width: Math.max(1, Math.round(width)), height: Math.max(1, Math.round(height)) }, deviceScaleFactor: scale });
   try {
     const files = Object.entries(item.files ?? {});
     const fonts = files.filter(([, url]) => FONT.test(url)).map(([name, url]) => `@font-face { font-family: ${JSON.stringify(name)}; src: url(${url}); }`);
     const properties = [
       ...files.filter(([, url]) => !FONT.test(url)).map(([name, url]) => `--${name}: url(${url});`),
-      ...Object.entries(item).filter(([key]) => !TITLE_KEYS.has(key)).map(([key, value]) => `--${key}: ${value};`),
+      ...Object.entries(item).filter(([key]) => !SHEETS[what].keys.has(key)).map(([key, value]) => `--${key}: ${value};`),
     ];
-    const body = `<!doctype html><meta charset="utf-8"><style>${fonts.join('\n')}\n:root { ${properties.join(' ')} }</style><link rel="stylesheet" href="${item.url}"><body><div class="title">${item.html}</div></body>`;
-    await page.route('**/*', serve({ '/title.html': { body, type: 'text/html' } }));
-    await page.goto(`${ORIGIN}/title.html`);
-    await page.evaluate(() => document.fonts.ready);
-    return await page.screenshot({ omitBackground: true, type: 'png' });
+    const body = `<!doctype html><meta charset="utf-8"><style>${LAYER_PROPERTY}\n${fonts.join('\n')}\n:root { ${properties.join(' ')} }</style><link rel="stylesheet" href="${item.url}"><style id="cuetake-only"></style><body>${SHEETS[what].markup(item)}</body>`;
+    await page.route('**/*', serve({ '/sheet.html': { body, type: 'text/html' } }));
+    await page.goto(`${ORIGIN}/sheet.html`);
+    await page.evaluate(() => Promise.all([document.fonts.ready, ...[...document.images].map(image => image.decode().catch(() => { throw new Error(`${image.src.split('/').pop()} is not an image the browser can open; use an SVG, PNG, JPEG or WebP file`); }))]));
+    const boxes = await page.evaluate(() => {
+      const marked = [...document.querySelectorAll('body *')].filter(element => getComputedStyle(element).getPropertyValue('--layer').trim() !== '');
+      const layers = marked.filter(element => !marked.some(other => other !== element && other.contains(element)));
+      return layers.map((element, i) => {
+        element.dataset.cuetakeLayer = i;
+        const { x, y, width, height } = element.getBoundingClientRect();
+        return { x, y, width, height };
+      });
+    });
+    const shot = async css => {
+      await page.evaluate(css => { document.getElementById('cuetake-only').textContent = css; }, css);
+      return (await page.screenshot({ omitBackground: true, type: 'png' })).toString('base64');
+    };
+    const layers = [{ png: await shot(HIDE_LAYERS), box: null }];
+    for (const [i, box] of boxes.entries()) layers.push({ png: await shot(ONLY_LAYER(i)), box });
+    return layers;
   } finally { await page.context().close(); }
 }
 
@@ -227,6 +267,36 @@ export async function composePreview({ sources, timeline, tiles, at, files = {} 
   const take = forPage(timeline, sources, served);
   const png = await withRenderPage({ files: served, what: 'composing a Preview' }, page => page.evaluate(options => window.cuetakePreview(options), { ...take, tiles: spoken, at: at ?? null }));
   return Buffer.from(png, 'base64');
+}
+
+/**
+ * Writes the Take's Loop, `plan` (loop.js loopPlan's, without problems): each of its outputs to the path
+ * `paths` gives its format, composed from each Tab's Source (`sources`, paths by Tab id), the Timeline and
+ * the Edit as renderFinal does, one after the other in one browser. Returns what the render page reports of
+ * each file, with its size in bytes and its `path`.
+ */
+export async function renderLoop({ sources, timeline, edit, files = {}, plan, paths }) {
+  const handles = Object.fromEntries(await Promise.all(plan.outputs.map(async ({ format }) => [`loop-${format}`, await fs.open(paths[format], 'w')])));
+  const served = { ...files }, take = forPage(timeline, sources, served);
+  try {
+    return await withRenderPage({ files: served, writable: handles, what: `composing the Loop` }, async page => {
+      const written = [];
+      for (const { format } of plan.outputs) {
+        const report = await page.evaluate(options => window.cuetakeLoop(options), { ...take, url: `${ORIGIN}/files/loop-${format}`, edit, plan, format });
+        written.push({ ...report, bytes: (await handles[`loop-${format}`].stat()).size, path: paths[format] });
+      }
+      return written;
+    });
+  } finally { await Promise.all(Object.values(handles).map(handle => handle.close())); }
+}
+
+/**
+ * What a Loop file holds as a viewer's browser decodes it whole: an MP4's container metadata and decode
+ * (cuetakeInspect), or a GIF's size, frames, how long they last together and how often it repeats.
+ */
+export function inspectLoop(path) {
+  const gif = extname(path) === '.gif';
+  return withRenderPage({ files: { loop: path }, what: `inspecting ${basename(path)}` }, page => page.evaluate(([url, gif]) => (gif ? window.cuetakeInspectGif(url) : window.cuetakeInspect(url)), [`${ORIGIN}/files/loop`, gif]));
 }
 
 /** Container metadata of a Final plus a full decode of its video and audio, and of each Line's audio (`lines`: [{ id, path }]). */

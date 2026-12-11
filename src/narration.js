@@ -230,16 +230,16 @@ export const cuesFor = (lines, subtitles, end) => subtitleCues(lines, { maxRows:
 
 /**
  * What stops Lines from playing as placed: a Line overlapping the next one, starting before the
- * Take, or running past the end of the Final (`end` seconds). Each problem names its Line.
+ * Take, or running past `end` seconds, the end of what `what` names. Each problem names its Line.
  */
-export function lineProblems(lines, end) {
+export function lineProblems(lines, end, what = 'the Final') {
   const sorted = [...lines].sort((a, b) => a.start - b.start), problems = [];
   const seconds = s => `${s.toFixed(2)} s`;
   for (const [i, line] of sorted.entries()) {
     const next = sorted[i + 1], stops = line.start + line.duration;
     if (line.start < 0) problems.push(`Line '${line.id}' starts ${seconds(-line.start)} before the Take`);
     if (next && stops > next.start + 0.005) problems.push(`Line '${line.id}' overlaps '${next.id}' by ${seconds(stops - next.start)}`);
-    if (stops > end + 0.005) problems.push(`Line '${line.id}' runs ${seconds(stops - end)} past the end of the Final`);
+    if (stops > end + 0.005) problems.push(`Line '${line.id}' runs ${seconds(stops - end)} past the end of ${what}`);
   }
   return problems;
 }

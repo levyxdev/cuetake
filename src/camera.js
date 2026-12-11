@@ -46,10 +46,12 @@ export function cropAround(x, y, zoom, viewport) {
  * A shot (`still`), a target the Scenario focused with `d.focus`, is a segment of its own, at its own
  * zoom, the one it was given or the one that frames its box: the camera heads to its box `lead` before its `t`, so it is there when the Scenario asked, and
  * leaves at once at its `until`, or, with none, when something else takes the camera. It replaces the
- * automatic targets (clicks, typing, drags) from `lead` before it to its end, or, open, to its `t`,
- * unless a break ends it first. A shot takes the camera from what came before it, though not
- * before the moment an earlier shot was called; one that would barely zoom (below `minZoom`) holds the
- * camera at zoom 1.
+ * automatic targets (clicks, typing, drags) from its `t` to its end, unless a break ends it first. A
+ * shot takes the camera from what came before it, though not before the moment an earlier shot was
+ * called, nor before the actions before it are done and seen done, `response` after a click or after
+ * typing ends, the time the camera takes to settle: a shot on what an action revealed comes late rather
+ * than cutting the action short. One
+ * that would barely zoom (below `minZoom`) holds the camera at zoom 1.
  *
  * An automatic target zooms no further than its text needs (actionZoom, with `textScale`), unless it
  * was given a zoom. It wants the camera from `lead` before it until `hold` after it (or after its typing
@@ -58,7 +60,7 @@ export function cropAround(x, y, zoom, viewport) {
  * it ends, or from the moment an open one was called; one that would barely zoom stays wide.
  *
  * A segment taken ends where the next starts, so the camera moves straight there, and each target's
- * `start` and `end` say when the camera frames it. Segments stop `endWide` before the Final ends. None
+ * `start` and `end` say when the camera frames it. Segments stop `endWide` before the Take ends. None
  * spans a break, where the camera is wide, so the page never moves or changes under a zoom: one of the
  * `cuts` (times), where the window shows another Tab and the camera cuts to wide; one of the
  * `navigations` ({ start, end }), which the camera leaves as it starts, easing out as it leaves a shot,
@@ -81,7 +83,9 @@ export function zoomSegments(targets, viewport, camera, duration, { cuts = [], n
   // Targets between the same breaks may share a segment, or a shot and the targets it replaces.
   const period = t => started(t).length;
   const shots = targets.filter(target => target.still);
-  const replaced = target => shots.some(shot => target.t >= shot.t - lead && target.t <= (shot.until ?? shot.t) && period(target.t) === period(shot.t));
+  const replaced = target => shots.some(shot => target.t >= shot.t && target.t <= (shot.until ?? shot.t) && period(target.t) === period(shot.t));
+  // A shot called on what an action revealed takes the camera only once the action is done, and the camera settled on it.
+  const done = segment => Math.max(...segment.targets.map(target => target.until ?? target.t)) + response;
   // What each kind of target asks of the camera: the zoom that fits it, its zoom from that or from the
   // one it was given (null to stay wide), when it may take the camera from a shot's segment before it
   // (`after`), and when it leaves.
@@ -105,7 +109,9 @@ export function zoomSegments(targets, viewport, camera, duration, { cuts = [], n
     const zoom = kind.zoom(Math.min(maxZoom, target.zoom ?? kind.fit(target)));
     if (zoom === null || target.t - lead >= last) continue;
     const previous = segments.at(-1);
-    const start = Math.max(0, target.t - lead, wideUntil(target.t), previous?.still ? kind.after(previous) : -Infinity);
+    // When it may take the camera from the segment before it: a shot's, once it was called; an action's, for a shot, once it is done.
+    const handedOver = !previous ? -Infinity : previous.still ? kind.after(previous) : target.still ? done(previous) : -Infinity;
+    const start = Math.max(0, target.t - lead, wideUntil(target.t), handedOver);
     const end = Math.min(last, nextBreak(target.t), kind.leaves(target));
     if (end <= start) continue;
     const framed = { t: target.t, box: target.box, zoom, start, end, ...(target.until !== undefined && { until: target.until }), ...(target.still && { still: true }) };

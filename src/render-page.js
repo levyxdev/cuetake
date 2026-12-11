@@ -5,7 +5,8 @@
  * Each output frame is the Background (drawn once, still in output pixels), the window effects (drawn
  * every frame around the window as the camera moves it), the page, then the chrome; each popup window
  * over it the same way; then click effects and the Cursor, and outside the camera the Subtitles and
- * keycaps. Masks (masks.js) blur, cover or highlight parts of a page as it is drawn, and spotlights dim the windows
+ * keycaps, under them the Title; before the Take, the Start card, and after it, the End card (cards.js), over
+ * the whole Final. The Title and cards are laid out by a stylesheet in layers and animated by a shader that composes them (loadSheet). Masks (masks.js) blur, cover or highlight parts of a page as it is drawn, and spotlights dim the windows
  * and the Background around parts of them, all in one pass after the last window. Everything but the pages and masks is agent-written shaders, drawing code or images (ADR 0005). Each
  * Tab has its own Source (ADR 0008); tabs.js says which show at each moment. A Take of Apps has one Tab,
  * its Desktop, drawn once per App window showing (desktop.js), each clipped to its frame with its own
@@ -16,22 +17,25 @@
  * "stage" is the Final's pixels at camera zoom 1, laid out by stage.js.
  *
  * Times: the Timeline and the Edit are in Source time, the Final in its own, and time-map.js maps
- * between them. The page's own motion (the Source, the Cursor, click effects) plays at the Final
+ * between them, the Final counting from its Start card. The page's own motion (the Source, the Cursor, click effects) plays at the Final
  * moment's Source time, so it fast-forwards with the page; the camera, keycaps, Subtitles and audio
  * keep their pace in Final time.
  */
 import * as MB from '/mediabunny.js';
 import { finalCamera } from '/final-camera.js';
 import { cursorHiddenAt, cursorHiddenSpans, cursorTrack, drawnShape, presses, sparksAt } from '/cursor.js';
-import { layout, windowBox, pageBox, unitOf, textScale, outputSize, cameraView, onScreen as screenAt, cueOnTop, previewSheet, brandColor } from '/stage.js';
-import { burnsIn, cuesFor, lineProblems } from '/narration.js';
+import { layout, windowBox, pageBox, unitOf, textScale, outputSize, cameraView, onScreen as screenAt, cueOnTop, previewSheet, brandColor, accentColor } from '/stage.js';
+import { burnsIn } from '/narration.js';
 import { keycapTrack } from '/shortcuts.js';
-import { badgeAt, linesInFinal, retimed, timeMap } from '/time-map.js';
+import { badgeAt, retimed } from '/time-map.js';
+import { CARDS, cardProblems, finalCues, finalTiming, lineReport } from '/cards.js';
+import { loopCrop, loopCursor, loopHidden } from '/loop.js';
+import { gifWriter } from '/gif.js';
 import { cropAt, exposure, moments, shutterOf } from '/shutter.js';
 import { mergedPast, maskProblems, maskTrack } from '/masks.js';
 import { drawnWindows, windowsAt } from '/desktop.js';
 import { SOUND_FADE, SOUND_LAG, audioPowers, heardInFinal, soundProblems } from '/sound.js';
-import { clickPlays, clickSamples, clickSoundProblems, UNDER_LINE } from '/click-sound.js';
+import { RELEASE, UNDER_LINE, clickPlays, clickSamples, clickSoundProblems } from '/click-sound.js';
 import { firstEncoder } from '/encoders.js';
 
 const VERTEX = `#version 300 es
@@ -62,6 +66,39 @@ const SHADER_FOOTER = `
 #undef main
 uniform float uOpacity;
 void main() { cuetakeMain(); color *= uOpacity; }`;
+/** The most layers a Title or card lays out, what no layer holds included: each is a texture of its shader's. */
+const MAX_LAYERS = 8;
+/** What a Title's or card's shader is given besides SHADER_HEADER, for its `count` layers. */
+const SHEET_UNIFORMS = ['uTime', 'uDuration', 'uAccent', 'uRegion', 'uBackground', 'uTake', 'uLayerRect', 'uLayerBox', 'LAYERS'];
+const sheetHeader = count => `uniform float uTime;           // seconds since it appeared
+uniform float uDuration;       // seconds it shows
+uniform vec3 uAccent;          // the accent: the Background's hue, lit, RGB 0–1
+uniform vec4 uRegion;          // its box in output pixels: left, top, width, height
+uniform sampler2D uBackground; // the Background
+uniform sampler2D uTake;       // a card: the Take's first frame (Start card) or last (End card), without the Background; the Title: nothing
+#define LAYERS ${count}
+uniform vec4 uLayerRect[${Math.max(count, 1)}];   // each layer's texture in output pixels
+uniform vec4 uLayerBox[${Math.max(count, 1)}];    // each layer's element as laid out, in output pixels
+${Array.from({ length: count }, (_, i) => `uniform sampler2D uLayer${i};`).join('\n')}
+// A tent of nine samples about \`blur\` texels across, from the mip level that leaves no blocks between them.
+vec4 blurred(sampler2D t, vec2 uv, float blur) {
+  if (blur <= 1.0) return textureLod(t, uv, 0.0);
+  vec2 d = 0.5 * blur / vec2(textureSize(t, 0));
+  float lod = max(log2(blur) - 1.5, 0.0);
+  vec4 edges = textureLod(t, uv + vec2(d.x, 0.0), lod) + textureLod(t, uv - vec2(d.x, 0.0), lod) + textureLod(t, uv + vec2(0.0, d.y), lod) + textureLod(t, uv - vec2(0.0, d.y), lod);
+  vec4 corners = textureLod(t, uv + d, lod) + textureLod(t, uv - d, lod) + textureLod(t, uv + vec2(d.x, -d.y), lod) + textureLod(t, uv + vec2(-d.x, d.y), lod);
+  return (4.0 * textureLod(t, uv, lod) + 2.0 * edges + corners) / 16.0;
+}
+vec4 layerAt(int i, vec2 px, float blur) {
+  vec4 r = uLayerRect[i];
+  vec2 uv = (px - r.xy) / r.zw;
+  if (!(uv.x >= 0.0 && uv.y >= 0.0 && uv.x <= 1.0 && uv.y <= 1.0)) return vec4(0.0);
+${Array.from({ length: count }, (_, i) => `  if (i == ${i}) return blurred(uLayer${i}, uv, blur);`).join('\n')}
+  return vec4(0.0);
+}
+vec4 backgroundAt(vec2 px, float blur) { return blurred(uBackground, vec2(px.x, uResolution.y - px.y) / uResolution, blur); }
+vec4 takeAt(vec2 px, float blur) { return blurred(uTake, vec2(px.x, uResolution.y - px.y) / uResolution, blur); }
+`;
 // An image layer is drawn over the layers below it.
 const IMAGE_LAYER = `uniform sampler2D image;
 void main() { vec4 top = texture(image, pixel() / uResolution); color = top + previous(pixel()) * (1.0 - top.a); }`;
@@ -189,9 +226,9 @@ in vec2 uv; out vec4 color;
 void main() { color = texture(uSprite, uv) * uAlpha; }`;
 
 // Item keys CueTake reads itself; every other key is a parameter for the item's shader or drawing code.
-// render.js keeps the Title's share of them as TITLE_KEYS; neither module can import the other.
-const OWN_KEYS = new Set(['shader', 'draw', 'image', 'css', 'html', 'files', 'ref', 'kind', 'url']);
-const SLOT_KEYS = new Set(['size', 'hotspot', 'press', 'duration', 'singleKeys', 'reach', 'height', 'burn', 'maxChars', 'maxRows', 'minDuration', 'minSeconds']);
+// render.js keeps those a stylesheet shares as ITEM_KEYS; neither module can import the other.
+const OWN_KEYS = new Set(['shader', 'draw', 'image', 'css', 'html', 'logo', 'files', 'ref', 'kind', 'url', 'shaderUrl']);
+const SLOT_KEYS = new Set(['size', 'hotspot', 'press', 'duration', 'singleKeys', 'reach', 'height', 'burn', 'maxChars', 'maxRows', 'minDuration', 'minSeconds', 'seconds']);
 const paramsOf = item => Object.fromEntries(Object.entries(item).filter(([key]) => !OWN_KEYS.has(key) && (item.kind === 'shader' || !SLOT_KEYS.has(key))));
 const fail = (item, error) => new Error(`${item.ref}: ${error?.message ?? error}`);
 
@@ -284,11 +321,15 @@ function createCompositor(stage, brand) {
   gl.uniform4f(clipProgram.uniform('uBox'), stage.zoomBox.x, stage.zoomBox.y, stage.zoomBox.w, stage.zoomBox.h); gl.uniform1f(clipProgram.uniform('uRadius'), stage.radius);
   const spriteProgram = program(SPRITE_VERTEX, SPRITE_FRAGMENT), spriteRect = spriteProgram.uniform('uRect'), spriteAlpha = spriteProgram.uniform('uAlpha');
 
-  /** An agent shader with its parameters declared and set, and its `files` bound from texture unit 2. */
-  async function agentProgram(item, source) {
-    const params = Object.entries(paramsOf(item)).map(([name, value]) => [name, uniformOf(value)]).filter(([name, u]) => u && /^[A-Za-z_]\w*$/.test(name));
-    const images = await Promise.all(Object.entries(item.files ?? {}).map(async ([name, url]) => [name, await loadImage(item, url)]));
+  /**
+   * An agent shader with its parameters declared and set, and its `files` bound from texture unit 2; `header`
+   * declares more, and a parameter named like one of `taken` is not a uniform.
+   */
+  async function agentProgram(item, source, header = '', taken = new Set()) {
+    const params = Object.entries(paramsOf(item)).map(([name, value]) => [name, uniformOf(value)]).filter(([name, u]) => u && /^[A-Za-z_]\w*$/.test(name) && !taken.has(name));
+    const images = await Promise.all(Object.entries(item.files ?? {}).filter(([name]) => !taken.has(name)).map(async ([name, url]) => [name, await loadImage(item, url)]));
     const declarations = [
+      header,
       ...params.filter(([name]) => !HEADER_UNIFORMS.has(name)).map(([name, [type]]) => `uniform ${type} ${name};`),
       ...images.flatMap(([name]) => [`uniform sampler2D ${name};`, `uniform vec2 ${name}Size;`]),
     ].join('\n');
@@ -319,15 +360,19 @@ function createCompositor(stage, brand) {
   const checkGpu = what => { if (gl.isContextLost()) throw new Error(`${what} stopped the GPU; simplify the shader`); };
 
   const target = (format = gl.RGBA8) => { const t = texture(gl.LINEAR); gl.texStorage2D(gl.TEXTURE_2D, 1, format, width, height); return t; };
-  const framebuffer = gl.createFramebuffer();
+  // A target a shader can sample blurred, by mip level, as the Title's and cards' do the Background and the held Take.
+  const mipTarget = () => { const t = texture(); gl.texStorage2D(gl.TEXTURE_2D, Math.floor(Math.log2(Math.max(width, height))) + 1, gl.RGBA8, width, height); return t; };
+  const mipmap = t => { gl.bindTexture(gl.TEXTURE_2D, t); gl.generateMipmap(gl.TEXTURE_2D); };
+  const framebuffer = gl.createFramebuffer(), heldBuffer = gl.createFramebuffer();
   let background = target(), effects = [];
   const restWindow = [stage.window.x, stage.window.y, stage.window.w, stage.window.h];
   const blit = (image, alpha = 1) => { gl.useProgram(blitProgram.p); gl.uniform1f(blitProgram.uniform('uAlpha'), alpha); bind(0, image); gl.bindVertexArray(fullScreen); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); };
   const drawInto = (buffer, image) => { gl.bindFramebuffer(gl.FRAMEBUFFER, buffer); if (buffer) gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, image, 0); };
-  // A frame draws into the canvas, or into `clipLayer` while what it draws is kept to one side of the camera's box (clipped).
+  // A frame draws into the canvas, or into `held` while a frame of the Take is held for a card (hold), or
+  // into `clipLayer` while what it draws is kept to one side of the camera's box (clipped).
   const clipBuffer = gl.createFramebuffer();
-  let clipLayer = null, clipping = false;
-  const drawIntoFrame = () => clipping ? drawInto(clipBuffer, clipLayer) : drawInto(null);
+  let clipLayer = null, clipping = false, held = null;
+  const drawIntoFrame = () => clipping ? drawInto(clipBuffer, clipLayer) : held ? drawInto(heldBuffer, held) : drawInto(null);
   /** Runs `draw` over a clear layer, then lays that over the frame inside the rounded box the camera zooms inside, or outside it. */
   const clipped = (draw, outside = false) => {
     clipLayer ??= target(); clipping = true; drawIntoFrame();
@@ -361,6 +406,26 @@ function createCompositor(stage, brand) {
       drawInto(sumBuffer, sum); gl.blendFunc(gl.ONE, gl.ONE); blit(layer, 1 / count);
     }
     drawIntoFrame(); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); blit(sum);
+    gl.disable(gl.SCISSOR_TEST);
+  };
+  const place = (t, rect, opacity = 1) => { gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform4f(spriteRect, ...rect); gl.uniform1f(spriteAlpha, opacity); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); };
+  const sprites = ({ x, y, zoom }) => { gl.useProgram(spriteProgram.p); gl.uniform3f(spriteProgram.camera, x, y, zoom); gl.bindVertexArray(unitQuad); };
+  // The Background with mip levels, for a Title's or card's shader to blur; made when the first draws.
+  let backgroundMips = null;
+  const empty = texture(gl.LINEAR); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, 1, 1);
+  /** Draws the Title's or a card's shader (`sheet`) at `time` of its `duration`, inside its region, over the frame so far. */
+  const drawSheet = (sheet, time, duration, take = empty) => {
+    if (!backgroundMips) {
+      backgroundMips = mipTarget(); drawInto(framebuffer, backgroundMips);
+      gl.disable(gl.BLEND); blit(background); gl.enable(gl.BLEND);
+      mipmap(backgroundMips); drawIntoFrame();
+    }
+    gl.useProgram(sheet.p); gl.uniform1f(sheet.uniform('uTime'), time); gl.uniform1f(sheet.uniform('uDuration'), duration);
+    sheet.layerTextures.forEach((t, i) => bind(sheet.first + i, t));
+    bind(sheet.first + sheet.layerTextures.length, backgroundMips); bind(sheet.first + sheet.layerTextures.length + 1, take);
+    const { x, y, w, h } = sheet.region;
+    gl.enable(gl.SCISSOR_TEST); gl.scissor(Math.floor(x), Math.floor(height - y - h), Math.ceil(w) + 1, Math.ceil(h) + 1);
+    run(sheet, backgroundMips, take, restWindow, stage.radius, 1);
     gl.disable(gl.SCISSOR_TEST);
   };
   return {
@@ -436,11 +501,10 @@ function createCompositor(stage, brand) {
      * the Cursor averages, within `cursorArea` in output pixels; and `screen` places sprites in output
      * pixels, outside the camera. Several views or cursors need `blurs`.
      */
-    frame(views, windows, overlay, cursors, cursorArea, screen) {
-      drawInto(null);
-      gl.disable(gl.BLEND); blit(background); gl.enable(gl.BLEND);
-      const place = (t, rect, opacity = 1) => { gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform4f(spriteRect, ...rect); gl.uniform1f(spriteAlpha, opacity); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); };
-      const sprites = ({ x, y, zoom }) => { gl.useProgram(spriteProgram.p); gl.uniform3f(spriteProgram.camera, x, y, zoom); gl.bindVertexArray(unitQuad); };
+    frame(views, windows, overlay, cursors, cursorArea, screen, title) {
+      drawIntoFrame();
+      if (held) { gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); } else { gl.disable(gl.BLEND); blit(background); }
+      gl.enable(gl.BLEND);
       const spotlight = spotlightPass(windows.flatMap(w => (w.spotlights ?? []).map(light => ({ ...light, opacity: light.opacity * w.opacity }))));
       // When the camera zooms inside the window's box, what it shows is kept to the box at every zoom, so
       // nothing is cut off only once it zooms. The effects of a window that fills the box, the page's or an
@@ -487,8 +551,55 @@ function createCompositor(stage, brand) {
         averaged(views.length, i => { drawWindows(views[i]); if (spotlight) drawSpotlight(views[i]); drawOverlay(views[i]); });
         drawCursors();
       }
+      if (title) drawSheet(title.sheet, title.time, title.duration);
       if (screen) { sprites({ x: width / 2, y: height / 2, zoom: 1 }); screen(place); }
       if (effects.length) checkGpu('A window effect');
+    },
+    /** A sample of the Background's pixels, RGBA, about 96 across, for its accent. */
+    backgroundSample() {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, background, 0);
+      const all = new Uint8Array(width * height * 4), step = Math.max(1, Math.floor(width / 96)), sample = [];
+      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, all);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      for (let y = 0; y < height; y += step) for (let x = 0; x < width; x += step) sample.push(...all.subarray((y * width + x) * 4, (y * width + x) * 4 + 4));
+      return sample;
+    },
+    /**
+     * The shader (`item.shaderUrl`) that composes the Title or a card `item` from its `layers` (loadSheet's),
+     * in `region` (output pixels), with `accent` as uAccent; drawSheet draws it.
+     */
+    async sheet(item, layers, region, accent) {
+      // The stylesheet's fonts are its own; the shader samples its images.
+      const shader = { ...item, ref: item.shader, files: Object.fromEntries(Object.entries(item.files ?? {}).filter(([, url]) => !FONT.test(url))) };
+      const p = await agentProgram(shader, await shaderSource({ ...shader, url: item.shaderUrl }), sheetHeader(layers.length), new Set(['color', ...SHEET_UNIFORMS]));
+      const first = 2 + p.textures.length, units = first + layers.length + 2;
+      if (units > gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS)) throw fail({ ref: item.shader }, `needs ${units} textures with its layers and files, more than the GPU binds; lay out fewer layers or name fewer files`);
+      const layerTextures = layers.map(layer => imageTexture(layer.canvas));
+      gl.useProgram(p.p);
+      layers.forEach((layer, i) => gl.uniform1i(p.uniform(`uLayer${i}`), first + i));
+      if (layers.length) { gl.uniform4fv(p.uniform('uLayerRect'), layers.flatMap(layer => layer.rect)); gl.uniform4fv(p.uniform('uLayerBox'), layers.flatMap(layer => layer.box)); }
+      gl.uniform3f(p.uniform('uAccent'), ...accent); gl.uniform4f(p.uniform('uRegion'), region.x, region.y, region.w, region.h);
+      gl.uniform1i(p.uniform('uBackground'), first + layers.length); gl.uniform1i(p.uniform('uTake'), first + layers.length + 1);
+      return { ...p, ref: item.shader, layerTextures, first, region };
+    },
+    /**
+     * Draws a frame of the Take without the Background, as `drawFrame` draws it with `frame`, into a texture
+     * a card's shader samples as uTake, blurred by mip level: its first for the Start card, its last for the End card.
+     */
+    hold(drawFrame) {
+      const take = held = mipTarget();
+      try { drawFrame(); } finally { held = null; gl.disable(gl.SCISSOR_TEST); }
+      mipmap(take); drawIntoFrame();
+      return take;
+    },
+    /** One frame of a card: its shader `sheet` at `time` of its `duration` over black, with `take` held, then `screen` sprites over it. */
+    card(sheet, time, duration, take, screen) {
+      drawInto(null);
+      gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.BLEND);
+      drawSheet(sheet, time, duration, take);
+      if (screen) { sprites({ x: width / 2, y: height / 2, zoom: 1 }); screen(place); }
+      checkGpu(sheet.ref);
     },
   };
 }
@@ -594,20 +705,59 @@ async function loadScreenDrawing(item, name, stage) {
   };
 }
 
+/** 1080p pixels kept around what a layer draws, room for its shader to blur it or light a halo around it. */
+const SHEET_PAD = 96;
+const hexOf = rgb => `#${rgb.map(v => Math.round(Math.min(1, Math.max(0, v)) * 255).toString(16).padStart(2, '0')).join('')}`;
+
 /**
- * The Title (`edit.title`) as a canvas the size of the band between the top of the Final and the window,
- * rasterized once by Node in a page of its own (render.js rasterizeTitle); null when nothing draws it.
+ * The layers of a stylesheet item (`what`: `title`, `startCard` or `endCard`) laid out by Node in a page of its own
+ * (render.js rasterizeSheet) over `region` of the stage, with `properties` ({ accent, ... }) under its own
+ * parameters: each layer that draws anything, the base first, as `{ canvas, rect, box }`, its texture cropped
+ * to what it draws and SHEET_PAD around it, at `rect`, and its element laid out at `box`, both [x, y, w, h] in
+ * output pixels (the base's box is the region).
  */
-async function loadTitle(item, stage) {
-  if (!item?.kind || item.html === undefined || stage.window.y < 1) return null;
-  if (item.kind !== 'css') throw fail(item, 'the Title is styled by a stylesheet, { css }');
+async function loadSheet(item, what, region, stage, properties) {
+  const name = CARDS[what] ? `the ${CARDS[what]}` : 'the Title';
+  if (item.kind !== 'css') throw fail(item, `${name} is laid out by a stylesheet, { css }`);
   const unit = unitOf(stage);
-  let png;
-  try { png = await window.cuetakeTitle(item, { width: stage.width / unit, height: windowBox(stage).y, scale: unit }); } catch (error) { throw fail(item, error); }
-  const image = await createImageBitmap(new Blob([Uint8Array.from(atob(png), c => c.charCodeAt(0))], { type: 'image/png' }));
-  const ctx = canvas2d(stage.width, stage.window.y);
-  ctx.drawImage(image, 0, 0, ctx.canvas.width, ctx.canvas.height);
-  return ctx.canvas;
+  let shots;
+  try { shots = await window.cuetakeStylesheet({ ...properties, ...item }, { width: region.w / unit, height: region.h / unit, scale: unit }, what); } catch (error) { throw fail(item, error); }
+  const pad = Math.ceil(SHEET_PAD * unit), layers = [];
+  for (const { png, box } of shots) {
+    const image = await createImageBitmap(new Blob([Uint8Array.from(atob(png), c => c.charCodeAt(0))], { type: 'image/png' }));
+    const whole = canvas2d(region.w, region.h);
+    whole.drawImage(image, 0, 0, whole.canvas.width, whole.canvas.height);
+    const area = drawnArea(whole.canvas);
+    if (!area) continue;
+    const [x, y, w, h] = area, crop = canvas2d(w + 2 * pad, h + 2 * pad);
+    crop.drawImage(whole.canvas, x, y, w, h, pad, pad, w, h);
+    layers.push({
+      canvas: crop.canvas, rect: [region.x + x - pad, region.y + y - pad, w + 2 * pad, h + 2 * pad],
+      box: box ? [region.x + box.x * unit, region.y + box.y * unit, box.width * unit, box.height * unit] : [region.x, region.y, region.w, region.h],
+    });
+  }
+  if (layers.length > MAX_LAYERS) throw fail(item, `${name} lays out ${layers.length} layers, what no layer holds included; give at most ${MAX_LAYERS - 1} elements --layer`);
+  return layers;
+}
+
+/** The accent a stylesheet item's shader and stylesheet receive: its own `accent` color, or the Background's (`accent`). */
+const accentFor = (item, accent) => uniformOf(item.accent)?.[1].slice(0, 3) ?? accent;
+
+/** The Title (`edit.title`) laid out in the band between the top of the Final and the window, and its shader, or null when nothing draws it. */
+async function loadTitle(item, stage, compositor, accent) {
+  if (!item?.kind || item.html === undefined || stage.window.y < 1) return null;
+  const region = { x: 0, y: 0, w: stage.width, h: stage.window.y }, own = accentFor(item, accent);
+  return compositor.sheet(item, await loadSheet(item, 'title', region, stage, { accent: hexOf(own) }), region, own);
+}
+
+/**
+ * A card (`key`, `startCard` or `endCard`: the Edit's `item`) laid out over the whole Final, `band` 1080p pixels
+ * at the bottom left to the Subtitles of its Lines, and its shader; null when the Final shows none (`card`, finalTiming's).
+ */
+async function loadCard(key, item, card, stage, compositor, accent, band) {
+  if (!card) return null;
+  const region = { x: 0, y: 0, w: stage.width, h: stage.height }, own = accentFor(item, accent);
+  return compositor.sheet(item, await loadSheet(item, key, region, stage, { accent: hexOf(own), subtitleBand: band }), region, own);
 }
 
 /** The part of a canvas that is drawn on, as [x, y, w, h], or null when nothing is. */
@@ -641,17 +791,21 @@ async function decodeLines(lines) {
 }
 
 /**
- * The Narration as Render plays it: each Line's decoded audio and measured duration, placed in Final
- * time by `map`, and its subtitle cues. Lines that overlap, run past `seconds`, the Final's length, or
- * speak while it fast-forwards stop the Render.
+ * The Final as Render plays it, under the Edit `edit` for a Take `duration` Source seconds long: its timing
+ * (cards.js finalTiming), its time map included, and the Narration's Lines (`voice`), each with its decoded
+ * audio, placed in Final time, and their subtitle cues, or null without Lines. A card CueTake cannot read, and
+ * Lines that overlap, run past the end of the Take or a card, or speak while it fast-forwards, stop the Render.
  */
-async function prepareNarration(narration, subtitles, seconds, map) {
-  if (!narration?.lines.length) return null;
-  const buffers = await decodeLines(narration.lines);
-  const { lines: placed, problems: forwarded } = linesInFinal(narration.lines.map((line, i) => ({ ...line, duration: buffers[i].duration })), map);
-  const problems = [...forwarded, ...lineProblems(placed, seconds)];
-  if (problems.length) throw new Error(`The Narration does not fit: ${problems.join('; ')}`);
-  return { placed, buffers, cues: cuesFor(placed, subtitles, seconds) };
+async function prepareFinal(edit, narration, duration) {
+  for (const [key, name] of Object.entries(CARDS)) {
+    const cardIssues = cardProblems(edit[key], key);
+    if (cardIssues.length) throw new Error(`The ${name} cannot be shown: ${cardIssues.join('; ')}`);
+  }
+  const lines = narration?.lines ?? [], buffers = await decodeLines(lines), byId = new Map(lines.map((line, i) => [line.id, buffers[i]]));
+  const timing = finalTiming({ fastForward: edit.fastForward, duration, fps: edit.output.fps, startCard: edit.startCard, endCard: edit.endCard, lines: lines.map((line, i) => ({ ...line, duration: buffers[i].duration })) });
+  if (timing.problems.length) throw new Error(`The Narration does not fit: ${timing.problems.join('; ')}`);
+  const voice = lines.length ? { placed: timing.lines, buffers: timing.lines.map(line => byId.get(line.id)), cues: finalCues(timing.lines, edit.subtitles, timing) } : null;
+  return { timing, voice };
 }
 
 /** Why a span of Sound cannot be heard in a Take whose Sources have no audio track. */
@@ -692,25 +846,32 @@ async function decodeSound(sources, heard, { lag, missing }) {
 }
 
 /**
- * The click sound (`clickSound`, its Edit item as forRender serves it) as one AudioBuffer at SAMPLE_RATE:
- * the file its `url` names, or CueTake's own click (clickSamples). The error names a file it cannot read.
+ * The click sound (`clickSound`, its Edit item as forRender serves it) as AudioBuffers at SAMPLE_RATE,
+ * `{ press, release }`: CueTake's own click and its release (clickSamples), or the file its `url` names for
+ * both. The error names a file it cannot read.
  */
 async function decodeClickSound(clickSound) {
   if (!clickSound.url) {
-    const samples = clickSamples(SAMPLE_RATE), buffer = new AudioBuffer({ length: samples.length, sampleRate: SAMPLE_RATE, numberOfChannels: 1 });
-    buffer.copyToChannel(samples, 0);
-    return buffer;
+    const buffer = samples => {
+      const made = new AudioBuffer({ length: samples.length, sampleRate: SAMPLE_RATE, numberOfChannels: 1 });
+      made.copyToChannel(samples, 0);
+      return made;
+    };
+    return { press: buffer(clickSamples(SAMPLE_RATE)), release: buffer(clickSamples(SAMPLE_RATE, true)) };
   }
   const response = await fetch(clickSound.url);
   if (!response.ok) throw new Error(`clickSound.src ${clickSound.src} could not be read (${response.status})`);
-  try { return await new OfflineAudioContext(1, 1, SAMPLE_RATE).decodeAudioData(await response.arrayBuffer()); }
+  let decoded;
+  try { decoded = await new OfflineAudioContext(1, 1, SAMPLE_RATE).decodeAudioData(await response.arrayBuffer()); }
   catch { throw new Error(`clickSound.src ${clickSound.src} is not a format the browser decodes; use WAV, MP3, M4A, Ogg or FLAC`); }
+  return { press: decoded, release: decoded };
 }
 
 /**
  * The Lines (`voice`, at `volume`), the Sound (`sound`: each Tab's from decodeSound, in the spans `heard`
- * in Final time, at `sound.volume`) and the click sounds (`clicks`: its `buffer` at `volume`, UNDER_LINE of
- * it where ducked, starting at each of `plays`, from clickPlays) mixed into one mono track `seconds` long.
+ * in Final time, at `sound.volume`) and the click sounds (`clicks`: its `press` or `release` buffer starting at
+ * each of `plays`, from clickPlays, at `volume`, a release at RELEASE of it, and either at UNDER_LINE of that
+ * where ducked) mixed into one mono track `seconds` long.
  * Each span of Sound plays the Tabs from its Source time `from`, fading in and out over SOUND_FADE.
  */
 function mixAudio({ voice, volume, sound, clicks }, seconds) {
@@ -733,9 +894,9 @@ function mixAudio({ voice, volume, sound, clicks }, seconds) {
       source.start(start + delay, offset + delay, end - start - delay);
     }
   }
-  for (const { at, ducked } of clicks?.plays ?? []) {
-    const source = new AudioBufferSourceNode(context, { buffer: clicks.buffer });
-    source.connect(new GainNode(context, { gain: clicks.volume * (ducked ? UNDER_LINE : 1) })).connect(context.destination);
+  for (const { at, release, ducked } of clicks?.plays ?? []) {
+    const source = new AudioBufferSourceNode(context, { buffer: release ? clicks.release : clicks.press });
+    source.connect(new GainNode(context, { gain: clicks.volume * (release ? RELEASE : 1) * (ducked ? UNDER_LINE : 1) })).connect(context.destination);
     source.start(at);
   }
   return context.startRendering();
@@ -840,10 +1001,15 @@ function frameReader(track, decoderConfig) {
 /**
  * Everything Render draws for one Edit (as forRender in styles.js serves it). `timeline` holds the
  * pointer path, cursor shapes, events, Tabs and the boxes of masked elements; `sizes` maps each Tab to its Source's size. `firstFrame`
- * is the first Tab's first frame: Background layers see it, and it picks the brand color. `map` is the
- * Take's time map. Each Tab's input is moved into the window's CSS pixels by where its popup sits.
+ * is the first Tab's first frame: Background layers see it, and it picks the brand color. `timing` is the
+ * Final's (cards.js finalTiming), its time map included: the Start card holds the Take's first frame
+ * until it hands over to the Take, and after the Take's last frame, which holds, the End card comes in. Each Tab's input is moved into the window's CSS pixels by where its popup sits.
+ * With `loop`, the Loop's plan (loop.js), the Cursor heads back to where it was at the Loop's start as it
+ * ends, and the Loop's first frame is sharp, as the Final's is; its Edit has the camera stay until the
+ * end (`endWide: 0`), so nothing heads back wide.
  */
-async function createScene(edit, viewport, { pointer, shapes, events, tabs, elements = [], windows = null }, sizes, firstFrame, cues, map) {
+async function createScene(edit, viewport, { pointer, shapes, events, tabs, elements = [], windows = null }, sizes, firstFrame, cues, timing, loop = null) {
+  const { map } = timing;
   const { cursor, clickEffect, keycaps, shortcuts, frame, subtitles, fastForwardBadge } = edit, { lead, hold, endWide, maxZoom } = edit.camera;
   // A mask Render cannot draw would show what it hides, so it stops the Render.
   const maskIssues = maskProblems(edit.masks, elements, tabs.map(tab => tab.id));
@@ -853,7 +1019,7 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
   const cursorHidden = cursorHiddenSpans(edit.cursorHidden, t => map.outputAt(t), { duration: map.duration, endWide });
   const chrome = frame.chrome ? await loadChrome(frame.chrome, viewport.width) : null;
   const stage = layout(edit, viewport, chrome?.height ?? 0);
-  const compositor = createCompositor(stage, brandOf(firstFrame));
+  const brand = brandOf(firstFrame), compositor = createCompositor(stage, brand);
   const pages = new Map();
   const upload = (tab, videoFrame) => {
     if (!pages.has(tab)) pages.set(tab, compositor.pageTexture(sizes.get(tab).width, sizes.get(tab).height));
@@ -862,7 +1028,10 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
   upload(tabs[0].id, firstFrame);
   await compositor.drawBackground(frame.background ?? [], pages.get(tabs[0].id));
   await compositor.loadEffects(frame.effects ?? []);
+  const accent = accentColor(compositor.backgroundSample(), brand);
   const camera = finalCamera({ viewport, tabs, pointer, events, windows }, edit, map, textScale(stage)), { maps, placed, shownTabs } = camera, byId = new Map(tabs.map(tab => [tab.id, tab]));
+  // Where a frame shows one sharp instant: where the camera cuts, and a Loop's first frame, as the Final's first.
+  const cuts = loop ? [...shownTabs.cuts, loop.start] : shownTabs.cuts;
   // What a cue must leave in view (cueOnTop): each shot while it holds the camera, and each action from
   // `lead` before it to `hold` after it, whether the camera zooms on it or stays wide: every automatic
   // target, and the point each click lands on, since a click's box is what holds its target and can be
@@ -946,7 +1115,19 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
   const minSeconds = fastForwardBadge?.minSeconds;
   if (minSeconds !== undefined && !(typeof minSeconds === 'number' && minSeconds >= 0)) throw new Error(`fastForwardBadge.minSeconds is the seconds of the Final a fast-forward lasts at least to show a badge, not ${JSON.stringify(minSeconds)}`);
   const badgeDrawing = fastForwardBadge && map.spans.length ? await loadScreenDrawing(fastForwardBadge, 'Fast-forward badges', stage) : null;
-  const title = await loadTitle(edit.title, stage), titleTexture = title && compositor.sprite(title, null, false);
+  const title = await loadTitle(edit.title, stage, compositor, accent);
+  // Each card: its span of the Final, its cues, laid out, and the frame of the Take it holds, once drawn. A card's
+  // Lines are subtitled where the Look places Subtitles; its layout leaves them the band from the top of the highest to the bottom.
+  const lastTake = timing.take.end - 1 / edit.output.fps;
+  const cards = await Promise.all(Object.keys(CARDS).filter(key => timing[key]).map(async key => {
+    const span = timing[key], own = cues.filter(cue => cue.start >= span.start - 1e-9 && cue.start < span.end), drawing = own.length ? subtitleDrawing : null;
+    const band = drawing ? Math.max(0, ...own.map(cue => drawnArea(drawing.canvas({ rows: cue.rows }))).filter(Boolean).map(([, y]) => (stage.height - y) / unitOf(stage))) : 0;
+    const sheet = await loadCard(key, edit[key], span, stage, compositor, accent, band);
+    const holds = key === 'startCard' ? { frame: 'first', at: timing.take.start } : { frame: 'last', at: lastTake };
+    return { key, span, cues: own, drawing, sheet, holds, take: null };
+  }));
+  // Before the Take, and from the End card on, the Take holds its first or last frame, which the card's shader receives.
+  const takeAt = time => Math.min(time, lastTake);
   const unit = unitOf(stage), spacing = 2 * unit; // on-screen pixels between the moments a frame averages
   /** Where stage point `p` shows on screen, in output pixels, under the camera `view`. */
   const onScreen = (p, view) => screenAt(p, view, stage);
@@ -954,9 +1135,13 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
   const corners = [[0, 0], [stage.width, 0], [0, stage.height], [stage.width, stage.height]];
   /** How far, in output pixels, what the camera shows at view `to` has moved on screen since view `from`: the most at any corner of the Final. */
   const cameraMoved = (from, to) => Math.max(...corners.map(c => apart(onScreen([(c[0] - stage.width / 2) / to.zoom + to.x, (c[1] - stage.height / 2) / to.zoom + to.y], from), c)));
+  /** The Cursor's point, scale and shape at Final time `time`, heading back to the Loop's start as it ends; null before the first pointer sample. */
+  const pointed = time => track && track.at(map.sourceAt(time)), pointerAt = loop ? loopCursor(loop, pointed) : pointed;
+  /** How hidden the Cursor is at Final time `t`, where the Scenario hid it and as the Final or the Loop ends. */
+  const hiddenAt = loop ? loopHidden(loop, t => cursorHiddenAt(cursorHidden, t), pointed) : t => cursorHiddenAt(cursorHidden, t);
   /** The Cursor at Final time `time` under `view`, as the compositor places it, with its tip in stage pixels; null before the first pointer sample. */
   const cursorAt = (time, view) => {
-    const now = track && track.at(map.sourceAt(time));
+    const now = pointerAt(time);
     if (!now) return null;
     // The Cursor scales around its hotspot, so a press keeps its tip on the target.
     const shape = drawnShape(now.shape, drawn), sprite = cursorSprites[shape], k = now.scale, frames = cursorTextures[shape];
@@ -969,11 +1154,66 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
     return [left, top, Math.max(0, Math.min(stage.width, Math.max(...points.map(p => p[0]))) - left), Math.max(0, Math.min(stage.height, Math.max(...points.map(p => p[1]))) - top)];
   };
   const effectTextures = [];
-  let subtitleTexture = null, shown = -1, top = false, raise = 0, keycapTexture = null, keycapsShown = null, badgeTexture = null, badgeShown = null;
+  let subtitleTexture = null, shown = -1, shownOnCard = null, top = false, raise = 0, keycapTexture = null, keycapsShown = null, badgeTexture = null, badgeShown = null;
+  /**
+   * Draws the Take at Final time `t` into the compositor's frame, with its Subtitles unless `held`: the frame
+   * a card holds, `first` for the Start card, without the Title, which comes in with the Take, or `last` for
+   * the End card. A card shows its own Subtitles.
+   */
+  const drawTake = (t, cropAt, held = null) => {
+    const viewAt = time => cameraView(cropAt(time), stage, viewport), view = viewAt(t), source = map.sourceAt(t);
+    const span = compositor.blurs ? exposure(t, edit.output.fps, edit.output.shutter, cuts) : null, startView = span && viewAt(span.start);
+    const views = moments(t, span, span ? cameraMoved(startView, view) : 0, spacing).map(time => time === t ? view : viewAt(time));
+    // The window's effects are drawn once, under the tab it shows first. Each window carries the masks on its Tab.
+    const maskedNow = masks.at(t);
+    // The Cursor fades out as a spotlight fades in, so nothing but the light draws the eye, and where it is hidden.
+    const gone = Math.max(hiddenAt(t), ...maskedNow.filter(mask => mask.drawn === 'light').map(mask => mask.opacity));
+    const cursorEnd = gone < 1 ? cursorAt(t, view) : null, cursorStart = span && cursorEnd && cursorAt(span.start, startView);
+    const cursors = moments(t, cursorStart ? span : null, cursorStart ? apart(onScreen(cursorStart.tip, startView), onScreen(cursorEnd.tip, view)) : 0, spacing)
+      .map(time => time === t ? cursorEnd : cursorAt(time, viewAt(time))).filter(Boolean).map(cursor => ({ ...cursor, opacity: 1 - gone }));
+    const shownNow = shownTabs.at(t).filter(({ tab }) => pages.has(tab)).flatMap((shownTab, i) => {
+      const w = windowOf(shownTab, source, i === 0 || shownTab.popup);
+      return (windows ? desktopWindows(w, source) : [w]).map(each => masked(each, shownTab.tab, maskedNow));
+    });
+    const cue = subtitleDrawing && !held ? cues.findIndex(c => t >= c.start && t < c.end) : -1;
+    if (cue >= 0 && cue !== shown) {
+      const canvas = subtitleDrawing.canvas({ rows: cues[cue].rows }), area = inView.length ? drawnArea(canvas) : null;
+      subtitleTexture = compositor.sprite(canvas, subtitleTexture, false);
+      // A cue that would cover what must stay in view while it shows moves up, as far from the top as it was from the bottom;
+      // one outside the window stays put.
+      top = Boolean(area) && cueOnTop(cues[cue], inView, area, { ...framing, cropAt });
+      raise = top ? stage.height - 2 * area[1] - area[3] : 0;
+    }
+    shown = cue;
+    // Each show is drawn once, and again when its count goes up; CueTake fades it and lifts it into place.
+    const keycap = keycapDrawing && keys.at(t), drawnAs = keycap && `${keycap.index}×${keycap.count}`;
+    if (keycap && drawnAs !== keycapsShown) keycapTexture = compositor.sprite(keycapDrawing.canvas({ keys: keycap.keys, count: keycap.count }), keycapTexture, false);
+    keycapsShown = drawnAs ?? keycapsShown;
+    // A badge is drawn once per rate; CueTake fades it in and out with its span.
+    const badge = badgeDrawing && badgeAt(map, t, fastForwardBadge.minSeconds);
+    if (badge && badge.rate !== badgeShown) badgeTexture = compositor.sprite(badgeDrawing.canvas({ rate: badge.rate }), badgeTexture, false);
+    badgeShown = badge ? badge.rate : badgeShown;
+    // Each click effect is drawn once a frame, at its on-screen scale so thin strokes stay crisp, then placed under each view.
+    const sparks = (effect ? sparksAt(pressList, clickEffect, source) : []).map((press, i) => {
+      const scale = stage.scale * view.zoom, ctx = canvas2d(2 * effect.reach * scale, 2 * effect.reach * scale);
+      ctx.scale(scale, scale); ctx.translate(effect.reach, effect.reach);
+      effect.paint(ctx, press.progress);
+      effectTextures[i] = compositor.sprite(ctx.canvas, effectTextures[i], false);
+      return [effectTextures[i], [...at(press.x - effect.reach, press.y - effect.reach), 2 * effect.reach * stage.scale, 2 * effect.reach * stage.scale]];
+    });
+    compositor.frame(views, shownNow, draw => { for (const [texture, rect] of sparks) draw(texture, rect); }, cursors, cursors.length > 1 ? areaOf(cursors) : null, cue >= 0 || keycap || badge ? draw => {
+      if (keycap) draw(keycapTexture, [0, keycap.rise * unit, stage.width, stage.height], keycap.opacity);
+      if (badge) draw(badgeTexture, [0, 0, stage.width, stage.height], badge.opacity);
+      if (cue >= 0) draw(subtitleTexture, [0, raise, stage.width, stage.height]);
+    } : null, title && held !== 'first' && { sheet: title, time: t - timing.take.start, duration: timing.take.end - timing.take.start });
+    return { cue, top: cue >= 0 && top, keycap, badge, masks: [...new Set(shownNow.flatMap(w => w.masks ?? []))], averaged: { camera: views.length, cursor: cursors.length }, card: null };
+  };
   return {
     stage, compositor, keycapShows: keys.shows,
-    /** The Tabs shown at Final time `t`, in drawing order. */
-    shown: t => shownTabs.at(t),
+    /** The Tabs shown at Final time `t`, in drawing order, those of the Take's first frame before it and its last from the End card on. */
+    shown: t => shownTabs.at(takeAt(t)),
+    /** The Source time the Final shows at `t`, held at the Take's first frame before it and its last from the End card on. */
+    sourceAt: t => map.sourceAt(takeAt(t)),
     /** Fills a Tab's page with a frame of its Source. */
     upload,
     /** The camera's crop for every frame of the Final (final-camera.js). */
@@ -981,64 +1221,30 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
       return camera.crops(edit.output.fps);
     },
     /**
-     * Draws Final time `t` with the camera showing `cropAt(time)`, a viewport rectangle in CSS pixels at
+     * Draws Final time `moment` with the camera showing `cropAt(time)`, a viewport rectangle in CSS pixels at
      * any Final time; returns the index of the cue it shows, or -1, and whether it moved to the top
-     * (`top`), the keycap show, or null, the fast-forward badge, or null, the indexes of the masks it drew, and how many moments the camera
-     * and the Cursor averaged (`averaged`).
+     * (`top`), the keycap show, or null, the fast-forward badge, or null, the indexes of the masks it drew, how many moments the camera
+     * and the Cursor averaged (`averaged`), and the card it drew (`card`, `startCard` or `endCard`), or null.
+     *
+     * While a card shows, its shader draws every frame from the Background, the frame of the Take it holds,
+     * without the Background (its windows and everything over them: the Title on the End card, not the Start
+     * card), and its layers; the Subtitles of its Lines go over it.
      *
      * Motion blur: over the frame's exposure (shutter.js) the window and what moves with it are composed
      * under the camera at several moments, and the Cursor at several points of its path, each one moment
      * per two 1080p pixels it moves on screen. The Background stays still, and the page shows one Source
      * frame, so motion inside the page is not blurred.
      */
-    draw(t, cropAt) {
-      const viewAt = time => cameraView(cropAt(time), stage, viewport), view = viewAt(t), source = map.sourceAt(t);
-      const span = compositor.blurs ? exposure(t, edit.output.fps, edit.output.shutter, shownTabs.cuts) : null, startView = span && viewAt(span.start);
-      const views = moments(t, span, span ? cameraMoved(startView, view) : 0, spacing).map(time => time === t ? view : viewAt(time));
-      // The window's effects are drawn once, under the tab it shows first. Each window carries the masks on its Tab.
-      const maskedNow = masks.at(t);
-      // The Cursor fades out as a spotlight fades in, so nothing but the light draws the eye, and where it is hidden.
-      const gone = Math.max(cursorHiddenAt(cursorHidden, t), ...maskedNow.filter(mask => mask.drawn === 'light').map(mask => mask.opacity));
-      const cursorEnd = gone < 1 ? cursorAt(t, view) : null, cursorStart = span && cursorEnd && cursorAt(span.start, startView);
-      const cursors = moments(t, cursorStart ? span : null, cursorStart ? apart(onScreen(cursorStart.tip, startView), onScreen(cursorEnd.tip, view)) : 0, spacing)
-        .map(time => time === t ? cursorEnd : cursorAt(time, viewAt(time))).filter(Boolean).map(cursor => ({ ...cursor, opacity: 1 - gone }));
-      const shownNow = shownTabs.at(t).filter(({ tab }) => pages.has(tab)).flatMap((shownTab, i) => {
-        const w = windowOf(shownTab, source, i === 0 || shownTab.popup);
-        return (windows ? desktopWindows(w, source) : [w]).map(each => masked(each, shownTab.tab, maskedNow));
-      });
-      const cue = subtitleDrawing ? cues.findIndex(c => t >= c.start && t < c.end) : -1;
-      if (cue >= 0 && cue !== shown) {
-        const canvas = subtitleDrawing.canvas({ rows: cues[cue].rows }), area = inView.length ? drawnArea(canvas) : null;
-        subtitleTexture = compositor.sprite(canvas, subtitleTexture, false);
-        // A cue that would cover what must stay in view while it shows moves up, as far from the top as it was from the bottom;
-        // one outside the window stays put.
-        top = Boolean(area) && cueOnTop(cues[cue], inView, area, { ...framing, cropAt });
-        raise = top ? stage.height - 2 * area[1] - area[3] : 0;
-      }
-      shown = cue;
-      // Each show is drawn once, and again when its count goes up; CueTake fades it and lifts it into place.
-      const keycap = keycapDrawing && keys.at(t), drawnAs = keycap && `${keycap.index}×${keycap.count}`;
-      if (keycap && drawnAs !== keycapsShown) keycapTexture = compositor.sprite(keycapDrawing.canvas({ keys: keycap.keys, count: keycap.count }), keycapTexture, false);
-      keycapsShown = drawnAs ?? keycapsShown;
-      // A badge is drawn once per rate; CueTake fades it in and out with its span.
-      const badge = badgeDrawing && badgeAt(map, t, fastForwardBadge.minSeconds);
-      if (badge && badge.rate !== badgeShown) badgeTexture = compositor.sprite(badgeDrawing.canvas({ rate: badge.rate }), badgeTexture, false);
-      badgeShown = badge ? badge.rate : badgeShown;
-      // Each click effect is drawn once a frame, at its on-screen scale so thin strokes stay crisp, then placed under each view.
-      const sparks = (effect ? sparksAt(pressList, clickEffect, source) : []).map((press, i) => {
-        const scale = stage.scale * view.zoom, ctx = canvas2d(2 * effect.reach * scale, 2 * effect.reach * scale);
-        ctx.scale(scale, scale); ctx.translate(effect.reach, effect.reach);
-        effect.paint(ctx, press.progress);
-        effectTextures[i] = compositor.sprite(ctx.canvas, effectTextures[i], false);
-        return [effectTextures[i], [...at(press.x - effect.reach, press.y - effect.reach), 2 * effect.reach * stage.scale, 2 * effect.reach * stage.scale]];
-      });
-      compositor.frame(views, shownNow, draw => { for (const [texture, rect] of sparks) draw(texture, rect); }, cursors, cursors.length > 1 ? areaOf(cursors) : null, titleTexture || cue >= 0 || keycap || badge ? draw => {
-        if (titleTexture) draw(titleTexture, [0, 0, stage.width, title.height]);
-        if (cue >= 0) draw(subtitleTexture, [0, raise, stage.width, stage.height]);
-        if (keycap) draw(keycapTexture, [0, keycap.rise * unit, stage.width, stage.height], keycap.opacity);
-        if (badge) draw(badgeTexture, [0, 0, stage.width, stage.height], badge.opacity);
-      } : null);
-      return { cue, top: cue >= 0 && top, keycap, badge, masks: [...new Set(shownNow.flatMap(w => w.masks ?? []))], averaged: { camera: views.length, cursor: cursors.length } };
+    draw(moment, cropAt) {
+      const card = cards.find(({ span }) => moment >= span.start - 1e-9 && moment < span.end - 1e-9);
+      if (!card) return drawTake(moment, cropAt);
+      // A card: its shader composes the Background, the frame of the Take it holds, and its layers; its Lines' Subtitles go over it.
+      card.take ??= compositor.hold(() => drawTake(card.holds.at, cropAt, card.holds.frame));
+      const cue = card.drawing ? card.cues.findIndex(c => moment >= c.start && moment < c.end) : -1;
+      if (cue >= 0 && card.cues[cue] !== shownOnCard) subtitleTexture = compositor.sprite(card.drawing.canvas({ rows: card.cues[cue].rows }), subtitleTexture, false);
+      shownOnCard = cue >= 0 ? card.cues[cue] : null;
+      compositor.card(card.sheet, moment - card.span.start, card.span.end - card.span.start, card.take, cue >= 0 ? draw => draw(subtitleTexture, [0, 0, stage.width, stage.height]) : null);
+      return { cue: cue >= 0 ? cues.indexOf(card.cues[cue]) : -1, top: false, keycap: null, badge: null, masks: [], averaged: { camera: 1, cursor: 0 }, card: card.key };
     },
   };
 }
@@ -1080,35 +1286,87 @@ async function openSources(sources, tabs) {
   return opened;
 }
 
+/**
+ * An MP4 streamed to `url` as it is written: an H.264 track `width` × `height` at `fps`, `frames` long, at the
+ * quantizer `quality` where the hardware encoder takes one and at a bitrate otherwise. `output` takes any other
+ * track before `start()`; `mux(source, packet, meta)` adds a packet of one in order with the video's, and
+ * `fail(error)` stops the writing at the next frame. `add(canvas, i)` encodes frame `i` from the canvas, and
+ * `finish(drain)` flushes the encoder, waits for `drain` to finish the other tracks and finalizes the file.
+ */
+function mp4Writer(url, { width, height, fps, frames, quality }) {
+  const output = new MB.Output({ format: new MB.Mp4OutputFormat({ fastStart: 'reserve' }), target: new MB.StreamTarget(uploadStream(url), { chunked: true }) });
+  const packets = new MB.EncodedVideoPacketSource('avc');
+  output.addVideoTrack(packets, { frameRate: fps, maximumPacketCount: frames });
+  let failure = null, muxed = Promise.resolve(), encoder = null, chosen = null;
+  const fail = error => { failure ??= error; };
+  const mux = (source, packet, meta) => { muxed = muxed.then(() => source.add(packet, meta)).catch(fail); };
+  const check = () => { if (failure) throw failure; };
+  return {
+    output, mux, fail,
+    get codec() { return chosen.config.codec; },
+    get rateControl() { return chosen.rateControl; },
+    async start() {
+      await output.start();
+      // Constant quality in hardware; any other H.264 encoder at a bitrate.
+      chosen = await firstEncoder([
+        { codec: 'avc', hardwareAcceleration: 'prefer-hardware', quantizer: quality },
+        { codec: 'avc', hardwareAcceleration: 'no-preference', bitsPerPixel: 0.07 },
+      ], { width, height, fps, latencyMode: 'quality' });
+      if (!chosen) throw new Error(`No H.264 encoder supports ${width}×${height} at ${fps} fps`);
+      encoder = new VideoEncoder({
+        output(chunk, meta) {
+          // Chromium tags the stream sRGB; the pixels are BT.709, so label them as such.
+          const colorSpace = meta?.decoderConfig?.colorSpace;
+          if (colorSpace) meta = { ...meta, decoderConfig: { ...meta.decoderConfig, colorSpace: { ...colorSpace, transfer: 'bt709' } } };
+          mux(packets, MB.EncodedPacket.fromEncodedChunk(chunk), meta);
+        },
+        error: fail,
+      });
+      encoder.configure(chosen.config);
+    },
+    async add(canvas, i) {
+      check();
+      const videoFrame = new VideoFrame(canvas, { timestamp: Math.round(i * 1e6 / fps), duration: Math.round(1e6 / fps) });
+      encoder.encode(videoFrame, { keyFrame: i % (fps * 2) === 0, ...chosen.encodeOptions });
+      videoFrame.close();
+      while (encoder.encodeQueueSize > 4) await new Promise(resolve => encoder.addEventListener('dequeue', resolve, { once: true }));
+    },
+    async finish(drain) {
+      await encoder.flush();
+      check();
+      await drain?.();
+      await muxed;
+      check();
+      await output.finalize();
+    },
+    close() { if (encoder && encoder.state !== 'closed') encoder.close(); },
+  };
+}
+
 window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewport, pointer, shapes, events, tabs, elements, windows, edit, narration }) => {
   const { quality, fps } = edit.output;
   const { width, height } = outputSize(edit);
   const started = performance.now();
   const sources = await openSources(sourceUrls, tabs);
-  const map = timeMap(edit.fastForward, duration);
-  const frameCount = Math.round(map.duration * fps), seconds = frameCount / fps;
-  const voice = await prepareNarration(narration, edit.subtitles, seconds, map);
+  const { timing, voice } = await prepareFinal(edit, narration, duration), { map } = timing, frameCount = timing.frames, seconds = timing.seconds;
   // Sound is heard only in the spans the Edit names, each moved into Final time, and never under a Line or in a fast-forward.
   const take = { map, duration };
   const soundIssues = soundProblems(edit.sound, { ...take, lines: voice?.placed ?? [], fastForward: edit.fastForward });
   if (soundIssues.length) throw new Error(`The Sound cannot be heard: ${soundIssues.join('; ')}`);
   const tabSounds = await decodeSound(sources, edit.sound.heard, windows ? { lag: 0, missing: DESKTOP_HAS_NO_SOUND } : { lag: SOUND_LAG, missing: SOURCES_HAVE_NO_SOUND });
   const sound = tabSounds && { volume: edit.sound.volume, tabs: tabSounds, heard: heardInFinal(edit.sound.heard, take) };
-  // A click sound plays as each press goes down, lower while a Line speaks, never in a fast-forward.
+  // A click sound plays as each press goes down and comes up, lower while a Line speaks, never in a fast-forward.
   const clickIssues = clickSoundProblems(edit.clickSound);
   if (clickIssues.length) throw new Error(`The click sound cannot play: ${clickIssues.join('; ')}`);
   const plays = edit.clickSound ? clickPlays(events, map, voice?.placed) : [];
-  const clicks = plays.length ? { buffer: await decodeClickSound(edit.clickSound), volume: edit.clickSound.volume, plays } : null;
-  const output = new MB.Output({ format: new MB.Mp4OutputFormat({ fastStart: 'reserve' }), target: new MB.StreamTarget(uploadStream(finalUrl), { chunked: true }) });
-  const packets = new MB.EncodedVideoPacketSource('avc');
-  output.addVideoTrack(packets, { frameRate: fps, maximumPacketCount: frameCount });
-  let failure = null, muxed = Promise.resolve();
+  const clicks = plays.length ? { ...await decodeClickSound(edit.clickSound), volume: edit.clickSound.volume, plays } : null;
+  const writer = mp4Writer(finalUrl, { width, height, fps, frames: frameCount, quality });
   // The mix is fed a second ahead of the video.
   let audio = null;
   if (voice || sound || clicks) {
     const { codec, config } = await audioConfig(), source = new MB.EncodedAudioPacketSource(codec);
     // Mediabunny's bound: a packet per 10 ms at most, plus a third for safety.
-    output.addAudioTrack(source, { maximumPacketCount: Math.ceil(seconds * 100 * 4 / 3) + 16 });
+    writer.output.addAudioTrack(source, { maximumPacketCount: Math.ceil(seconds * 100 * 4 / 3) + 16 });
     // Both in samples: the encoder's delay, and the mix, as long as the video.
     const delay = await encoderDelay(config), mix = await mixAudio({ voice, volume: narration?.volume, sound, clicks }, seconds);
     const encoder = new AudioEncoder({
@@ -1118,9 +1376,9 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
         const start = samplesIn(chunk.timestamp) - delay;
         if (start >= mix.length) return;
         const packet = MB.EncodedPacket.fromEncodedChunk(chunk).clone({ timestamp: start / SAMPLE_RATE, duration: samplesIn(chunk.duration) / SAMPLE_RATE });
-        muxed = muxed.then(() => source.add(packet, meta)).catch(error => { failure ??= error; });
+        writer.mux(source, packet, meta);
       },
-      error(error) { failure ??= error; },
+      error: writer.fail,
     });
     encoder.configure(config);
     audio = { codec, delay, encoder, mix, fed: 0 };
@@ -1133,66 +1391,41 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
     audio.encoder.encode(data); data.close();
     while (audio.encoder.encodeQueueSize > 2) await new Promise(resolve => audio.encoder.addEventListener('dequeue', resolve, { once: true }));
   };
-  await output.start();
-  // Constant quality in hardware; any other H.264 encoder at a bitrate.
-  const chosen = await firstEncoder([
-    { codec: 'avc', hardwareAcceleration: 'prefer-hardware', quantizer: quality },
-    { codec: 'avc', hardwareAcceleration: 'no-preference', bitsPerPixel: 0.07 },
-  ], { width, height, fps, latencyMode: 'quality' });
-  if (!chosen) throw new Error(`No H.264 encoder supports ${width}×${height} at ${fps} fps`);
-  const { config, encodeOptions, rateControl } = chosen;
-  const encoder = new VideoEncoder({
-    output(chunk, meta) {
-      // Chromium tags the stream sRGB; the pixels are BT.709, so label them as such.
-      const colorSpace = meta?.decoderConfig?.colorSpace;
-      if (colorSpace) meta = { ...meta, decoderConfig: { ...meta.decoderConfig, colorSpace: { ...colorSpace, transfer: 'bt709' } } };
-      const packet = MB.EncodedPacket.fromEncodedChunk(chunk);
-      muxed = muxed.then(() => packets.add(packet, meta)).catch(error => { failure ??= error; });
-    },
-    error(error) { failure ??= error; },
-  });
-  encoder.configure(config);
+  await writer.start();
 
   const cues = voice?.cues ?? [], shownFrames = cues.map(() => null), raised = cues.map(() => false), keycapFrames = [], badgeFrames = [], maskFrames = [];
+  const cardFrames = {};
   const sizes = new Map([...sources].map(([tab, source]) => [tab, source.size]));
   const recorded = tabs.filter(tab => sources.has(tab.id)), uploaded = new Map();
-  const scene = await createScene(edit, viewport, { pointer, shapes, events, tabs: recorded, elements, windows }, sizes, sources.get(recorded[0].id).first, cues, map), { compositor } = scene;
+  const scene = await createScene(edit, viewport, { pointer, shapes, events, tabs: recorded, elements, windows }, sizes, sources.get(recorded[0].id).first, cues, timing), { compositor } = scene;
   const crops = scene.crops(), camera = time => cropAt(crops, fps, time), blurred = { camera: 0, cursor: 0 };
   try {
     for (let i = 0; i < frameCount; i++) {
-      if (failure) throw failure;
       // Sample and hold: each Tab shown shows the latest frame of its Source at or before this moment's Source time (VFR → CFR).
       for (const { tab } of scene.shown(i / fps)) {
-        const frame = await sources.get(tab)?.at(map.sourceAt(i / fps));
+        const frame = await sources.get(tab)?.at(scene.sourceAt(i / fps));
         if (frame && uploaded.get(tab) !== frame) { scene.upload(tab, frame); uploaded.set(tab, frame); }
       }
       if (audio && i % fps === 0) await feedAudio(i / fps + 1);
-      const { cue, top, keycap, badge, masks, averaged } = scene.draw(i / fps, camera);
+      const { cue, top, keycap, badge, masks, averaged, card } = scene.draw(i / fps, camera);
+      if (card) cardFrames[card] = [cardFrames[card]?.[0] ?? i, i];
       for (const index of masks) maskFrames[index] = [maskFrames[index]?.[0] ?? i, i];
       if (averaged.camera > 1) blurred.camera++;
       if (averaged.cursor > 1) blurred.cursor++;
       if (cue >= 0) { shownFrames[cue] = [shownFrames[cue]?.[0] ?? i, i]; raised[cue] = top; }
       if (keycap) keycapFrames[keycap.index] = [keycapFrames[keycap.index]?.[0] ?? i, i];
       if (badge) badgeFrames[badge.index] = [badgeFrames[badge.index]?.[0] ?? i, i];
-      const videoFrame = new VideoFrame(compositor.canvas, { timestamp: Math.round(i * 1e6 / fps), duration: Math.round(1e6 / fps) });
-      encoder.encode(videoFrame, { keyFrame: i % (fps * 2) === 0, ...encodeOptions });
-      videoFrame.close();
-      while (encoder.encodeQueueSize > 4) await new Promise(resolve => encoder.addEventListener('dequeue', resolve, { once: true }));
+      await writer.add(compositor.canvas, i);
     }
-    await encoder.flush();
-    if (failure) throw failure;
-    if (audio) { await feedAudio(Infinity); await audio.encoder.flush(); }
-    await muxed;
-    if (failure) throw failure;
-    await output.finalize();
+    await writer.finish(async () => { if (audio) { await feedAudio(Infinity); await audio.encoder.flush(); } });
   } finally {
     for (const source of sources.values()) source.close();
-    if (encoder.state !== 'closed') encoder.close();
+    writer.close();
     if (audio && audio.encoder.state !== 'closed') audio.encoder.close();
   }
   return {
-    width, height, frames: frameCount, sourceFrames: [...sources.values()].reduce((sum, source) => sum + source.reader.stats().decoded, 0), codec: config.codec,
-    rateControl, gpu: compositor.gpu,
+    width, height, frames: frameCount, sourceFrames: [...sources.values()].reduce((sum, source) => sum + source.reader.stats().decoded, 0), codec: writer.codec,
+    rateControl: writer.rateControl, gpu: compositor.gpu,
     // 1080p pixels a window CSS pixel covers at zoom 1, for verify to find the camera Render drew (dead-time.js).
     textScale: textScale(scene.stage),
     // How many frames blurred the camera's and the Cursor's motion; a GPU without float render targets blurs none.
@@ -1202,21 +1435,83 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
     // Each fast-forward in Final seconds, with the first and last frame its badge was drawn on (null without a badge).
     ...(map.spans.length && { fastForwards: map.spans.map((span, i) => ({ ...span, frames: badgeFrames[i] ?? null })) }),
     // Each mask with its span in Final seconds and the first and last frame it was drawn on (null when its element never showed).
-    ...(edit.masks?.length && { masks: edit.masks.map(({ effect, element, box, start = 0, end }, i) => ({ effect, ...(element !== undefined ? { element } : { box }), start: map.outputAt(start), end: end === undefined ? seconds : map.outputAt(end), frames: maskFrames[i] ?? null })) }),
+    ...(edit.masks?.length && { masks: edit.masks.map(({ effect, element, box, start = 0, end }, i) => ({ effect, ...(element !== undefined ? { element } : { box }), start: map.outputAt(start), end: end === undefined ? timing.take.end : map.outputAt(end), frames: maskFrames[i] ?? null })) }),
     ...(scene.keycapShows.length && { keycaps: scene.keycapShows.map((show, i) => ({ t: show.t, keys: show.keys, presses: show.presses.length, frames: keycapFrames[i] ?? null })) }),
     // `encoderDelay`: the samples the encoder delays its input by (AAC's priming), which the MP4's edit list skips.
     ...(audio && { audio: { codec: audio.codec, sampleRate: SAMPLE_RATE, channels: 1, bitrate: AUDIO_BITRATE, encoderDelay: audio.delay } }),
     // Where the viewer hears the Sound, in Final seconds.
     ...(sound && { sound: { volume: sound.volume, heard: sound.heard.map(({ start, end }) => ({ start, end })) } }),
-    // Where a click sound plays, in Final seconds, and whether a Line lowered it.
+    // Where a click sound plays, in Final seconds, whether as a release, and whether a Line lowered it.
     ...(clicks && { clickSound: { volume: clicks.volume, ...(edit.clickSound.src && { src: edit.clickSound.src }), plays: clicks.plays } }),
+    // Each card in Final seconds, with the first and last frame it was drawn on.
+    ...Object.fromEntries(Object.keys(CARDS).filter(key => timing[key]).map(key => [key, { start: timing[key].start, end: timing[key].end, frames: cardFrames[key] ?? null }])),
     ...(voice && {
-      lines: voice.placed.map(({ id, start, duration }) => ({ id, start, duration })),
+      lines: voice.placed.map(lineReport),
       // Each cue with the first and last output frame it was drawn on (null when Subtitles are not burned in),
       // and whether it moved to the top so as not to cover a target.
       subtitles: cues.map((cue, i) => ({ ...cue, frames: shownFrames[i], top: raised[i] })),
     }),
   };
+};
+
+/** Bytes posted to Node at once, as the render page's reads are served (render.js RANGE_CHUNK). */
+const POST_CHUNK = 8 * 1024 * 1024;
+
+/**
+ * A GIF written to `url` (gif.js), in mp4Writer's shape so a Loop writes either: `add(canvas)` reads each
+ * frame's pixels from the compositor's canvas, in turn, and `finish()` posts the whole file to Node in parts.
+ * It has nothing to start or release.
+ */
+function gifFile(url, { width, height, fps }) {
+  const gif = gifWriter({ width, height, fps }), ctx = new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true });
+  return {
+    async start() {},
+    add(canvas) {
+      ctx.drawImage(canvas, 0, 0);
+      gif.add(ctx.getImageData(0, 0, width, height).data);
+    },
+    async finish() {
+      const bytes = gif.finish(), post = uploadStream(url).getWriter();
+      for (let position = 0; position < bytes.length; position += POST_CHUNK) await post.write({ position, data: bytes.subarray(position, position + POST_CHUNK) });
+      await post.close();
+    },
+    close() {},
+  };
+}
+
+/**
+ * Writes one file of the Take's Loop, `plan` (loop.js loopPlan's): its output in `format`, to `url`. The same
+ * scene as the Final composes it at that output's size and frame rate, from the Loop's start to its end, muted
+ * and bare: no audio, Subtitles or cards, and as it ends the Cursor and the camera head back to where they
+ * were at its start, where the Final's camera heads back wide and its Cursor fades out.
+ */
+window.cuetakeLoop = async ({ sources: sourceUrls, url, duration, viewport, pointer, shapes, events, tabs, elements, windows, edit, plan, format }) => {
+  const started = performance.now();
+  const { file, width, height, fps, frames } = plan.outputs.find(output => output.format === format);
+  const looped = { ...edit, output: { ...edit.output, width, height, fps }, camera: { ...edit.camera, endWide: 0 }, ...Object.fromEntries(Object.keys(CARDS).map(key => [key, false])) };
+  const sources = await openSources(sourceUrls, tabs);
+  const sizes = new Map([...sources].map(([tab, source]) => [tab, source.size]));
+  const recorded = tabs.filter(tab => sources.has(tab.id)), uploaded = new Map();
+  const writer = format === 'gif' ? gifFile(url, { width, height, fps }) : mp4Writer(url, { width, height, fps, frames, quality: edit.output.quality });
+  try {
+    const scene = await createScene(looped, viewport, { pointer, shapes, events, tabs: recorded, elements, windows }, sizes, sources.get(recorded[0].id).first, [], finalTiming({ fastForward: edit.fastForward, duration, fps }), plan);
+    const crops = scene.crops(), camera = loopCrop(plan, time => cropAt(crops, fps, time));
+    await writer.start();
+    for (let i = 0; i < frames; i++) {
+      const t = plan.start + i / fps;
+      for (const { tab } of scene.shown(t)) {
+        const frame = await sources.get(tab)?.at(scene.sourceAt(t));
+        if (frame && uploaded.get(tab) !== frame) { scene.upload(tab, frame); uploaded.set(tab, frame); }
+      }
+      scene.draw(t, camera);
+      await writer.add(scene.compositor.canvas, i);
+    }
+    await writer.finish();
+  } finally {
+    for (const source of sources.values()) source.close();
+    writer.close();
+  }
+  return { format, file, width, height, fps, frames, ...(format === 'mp4' && { codec: writer.codec, rateControl: writer.rateControl }), seconds: +((performance.now() - started) / 1000).toFixed(2) };
 };
 
 /** Decodes every packet of an audio track; returns how many packets and how many decoded chunks it saw. */
@@ -1285,6 +1580,28 @@ window.cuetakeInspect = async (url, lines = []) => {
   };
 };
 
+/**
+ * A GIF as a viewer's browser decodes it: its size, how many frames it shows, how long they last together in
+ * seconds, and how often it repeats (`'forever'`, or a count).
+ */
+window.cuetakeInspectGif = async url => {
+  const decoder = new ImageDecoder({ data: await readWhole(url), type: 'image/gif' });
+  try {
+    await decoder.tracks.ready;
+    await decoder.completed;
+    const track = decoder.tracks.selectedTrack;
+    let duration = 0;
+    for (let frameIndex = 0; frameIndex < track.frameCount; frameIndex++) {
+      const { image } = await decoder.decode({ frameIndex });
+      duration += image.duration ?? 0;
+      image.close();
+    }
+    const { image } = await decoder.decode({ frameIndex: 0 }), width = image.displayWidth, height = image.displayHeight;
+    image.close();
+    return { width, height, frames: track.frameCount, duration: duration / 1e6, repeats: track.repetitionCount === Infinity ? 'forever' : track.repetitionCount };
+  } finally { decoder.close(); }
+};
+
 /** Each Line's audio duration in seconds, for the Director to hold each Line while it is spoken. */
 window.cuetakeMeasure = async lines => {
   const buffers = await decodeLines(lines);
@@ -1305,10 +1622,18 @@ async function sampleAt(sink, seconds) {
 
 /**
  * A Preview as a base64 PNG: each tile's Edit composed by the same scene as Render, over the Sources at
- * `at` seconds with the Final's camera, or (`at` null) over the last moment with the camera wide.
+ * `at` seconds of the current Edit's Final with its camera, a card while one shows, or (`at` null) over the last
+ * moment of the Take with the camera wide. Every tile shows the same moment of the Take, or the same second of
+ * a card, though a Look's cards may be longer or shorter: one without the Start card `at` falls on shows the Take's first moment. An `at` past the end of the current Edit's Final is refused.
  */
 window.cuetakePreview = async ({ sources: sourceUrls, duration, viewport, pointer, shapes, events, tabs, elements, windows, tiles, at }) => {
-  const map = timeMap(tiles[0]?.edit.fastForward, duration), t = at ?? map.duration, source = map.sourceAt(t);
+  const finals = [];
+  for (const { edit, narration } of tiles) finals.push(await prepareFinal(edit, narration, duration));
+  const current = finals[0].timing, last = current.take.end - 1 / tiles[0].edit.output.fps;
+  if (at !== null && at > current.seconds) throw new Error(`--at must be between 0 and ${+current.seconds.toFixed(3)} seconds of the Final`);
+  const t = at ?? last, source = current.map.sourceAt(Math.min(t, current.take.end));
+  /** The second of `timing`'s Final that shows what `t` shows in the current Edit's. */
+  const momentIn = timing => t < current.take.start ? Math.min(t, timing.take.start) : t >= current.take.end ? timing.take.end + t - current.take.end : timing.take.start + t - current.take.start;
   // Each Tab's first frame, and its frame at `t`, the latest at or before it or else its first.
   const frames = new Map(), samples = [];
   for (const { tab, url } of sourceUrls) {
@@ -1328,13 +1653,13 @@ window.cuetakePreview = async ({ sources: sourceUrls, duration, viewport, pointe
     ctx.fillStyle = '#111114'; ctx.fillRect(0, 0, sheet.width, sheet.height);
     ctx.imageSmoothingQuality = 'high';
     ctx.font = '600 22px system-ui, -apple-system, sans-serif'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#e5e7eb';
-    for (const [i, { name, edit, narration }] of tiles.entries()) {
-      const voice = await prepareNarration(narration, edit.subtitles, Math.round(map.duration * edit.output.fps) / edit.output.fps, map);
-      const scene = await createScene(edit, viewport, { pointer, shapes, events, tabs: recorded, elements, windows }, sizes, frames.get(recorded[0].id).first, voice?.cues ?? [], map);
+    for (const [i, { name, edit }] of tiles.entries()) {
+      const { timing, voice } = finals[i], moment = momentIn(timing);
+      const scene = await createScene(edit, viewport, { pointer, shapes, events, tabs: recorded, elements, windows }, sizes, frames.get(recorded[0].id).first, voice?.cues ?? [], timing);
       // At `at` the camera moves as in the Final, blurred the same way; otherwise it is wide and still.
       const wide = { x: 0, y: 0, w: viewport.width, h: viewport.height }, path = at === null ? [] : scene.crops();
-      for (const { tab } of scene.shown(t)) scene.upload(tab, frames.get(tab).now);
-      scene.draw(t, path.length ? time => cropAt(path, edit.output.fps, time) : () => wide);
+      for (const { tab } of scene.shown(moment)) scene.upload(tab, frames.get(tab).now);
+      scene.draw(moment, path.length ? time => cropAt(path, edit.output.fps, time) : () => wide);
       // Copy before yielding: the WebGL canvas does not keep its drawing buffer.
       const tile = sheet.tiles[i];
       ctx.drawImage(scene.compositor.canvas, tile.x, tile.y, tile.w, tile.h);

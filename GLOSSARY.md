@@ -77,7 +77,7 @@ _Avoid_: session, cookies, login state
 ### Rendering
 
 **Edit**:
-The editable choices that turn a Source and Timeline into a Final: camera, cursor, click effects and click sounds, the Shortcuts shown and their keycaps, frame styling, how Tabs switch and where popup windows sit, Fast-forwards, Masks, where the Cursor is hidden, Line timing, where Sound is heard and how loud, Subtitles, the Title, the End card, the span of the Loop, and output, together with the shader, drawing-code and image files those choices name, kept in the Take.
+The editable choices that turn a Source and Timeline into a Final: camera, cursor, click effects and click sounds, the Shortcuts shown and their keycaps, frame styling, how Tabs switch and where popup windows sit, Fast-forwards, Masks, where the Cursor is hidden, Line timing, where Sound is heard and how loud, Subtitles, the Title, the Start card, the End card, the span of the Loop, and output, together with the shader, drawing-code and image files those choices name, kept in the Take.
 _Avoid_: camera edit, render config, project settings
 
 **Fast-forward**:
@@ -97,11 +97,15 @@ What fills the Final around the window: a list of image and shader layers, each 
 _Avoid_: backdrop, wallpaper, gradient
 
 **Title**:
-The words a Take shows above the window throughout its Final, such as the demo's name, styled by the Look.
+The words a Take shows above the window throughout it, such as the demo's name, rising into place as the Take starts, after any Start card, and leaving with the Take for an End card, styled and animated by the Look.
 _Avoid_: heading, headline, caption
 
+**Start card**:
+The card a Final opens on before its Take starts, such as a logo, a headline and what the demo shows, with its words from the Edit and its styling from the Look.
+_Avoid_: intro, title card, opening slide
+
 **End card**:
-The card a Final closes on after its Take ends, such as a logo, an address and a call to action, with its words from the Edit and its styling from the Look.
+The card a Final closes on after its Take ends, such as a logo, an address and a call to action, coming in as the Take leaves, with its words from the Edit and its styling and animation from the Look.
 _Avoid_: outro, end screen, closing slide
 
 **Cursor**:
@@ -109,7 +113,7 @@ The pointer Render draws over the page or Desktop, following the Timeline's poin
 _Avoid_: mouse, pointer sprite
 
 **Look**:
-A named, reusable set of the Edit choices that do not depend on one Take (frame styling, how Tabs switch, cursor, click effects and click sounds, keycap styling, Subtitle, Title and End card styling, output size and quality, camera behavior), with the files they name, that a new or existing Take can adopt, together with the viewport a new Take is captured at, a page's or the size of an App's Desktop. A Look comes with CueTake or is saved in a Home; one in a project's Home hides one with the same name in the user's, which hides one that comes with CueTake.
+A named, reusable set of the Edit choices that do not depend on one Take (frame styling, how Tabs switch, cursor, click effects and click sounds, keycap styling, Subtitle, Title, Start card and End card styling, output size and quality, camera behavior), with the files they name, that a new or existing Take can adopt, together with the viewport a new Take is captured at, a page's or the size of an App's Desktop. A Look comes with CueTake or is saved in a Home; one in a project's Home hides one with the same name in the user's, which hides one that comes with CueTake.
 _Avoid_: style, theme, preset
 
 **Preview**:

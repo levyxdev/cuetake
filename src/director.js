@@ -374,8 +374,35 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAU
     if (!hearing()) throw new Error(`d.mute was called while ${audible.is} not heard; unmute ${audible.it} first with d.unmute()`);
     hearing().end = time();
   }
-  return { state, wait, time, at, cameraFree, focus, fastForward, say, hideCursor, showCursor, assertCursorShown, cursorHidden: () => !!hiding(), unmute, mute };
+  // When the last action the camera follows ended, in Source seconds; null before the first.
+  let acted = null;
+  /** Notes that an action the camera follows, a click, a key, typing or a drag, has just ended. */
+  function actionEnded() { acted = time(); }
+  /**
+   * Waits until the camera, which stays on the last action it follows `response` past its end (camera.js),
+   * has had `then` seconds of the Final more, so what comes next never cuts that action short: the whole
+   * press is seen zoomed in, as a Screen Studio zoom holds a click.
+   */
+  async function actionSeen(then) {
+    if (acted === null) return;
+    const map = finalSoFar(), late = map.outputAt(acted) + edit.camera.response + then - map.outputAt(time());
+    if (late > 0) await wait(late * 1000 * (state.forwarding?.rate ?? 1));
+  }
+  return {
+    state, wait, time, at, cameraFree, focus, fastForward, say, hideCursor, showCursor, assertCursorShown, cursorHidden: () => !!hiding(), unmute, mute, actionEnded,
+    /** Before a scroll: the camera is wide `response` before the page moves (camera.js), so it heads out only once the action is seen. */
+    beforeScroll: () => actionSeen(edit.camera.response),
+    /** Before the Take ends: the camera heads back wide `endWide` before it, only once the last action is seen. */
+    ending: () => actionSeen(edit.camera.endWide),
+  };
 }
+
+/**
+ * What the pipeline calls on a Director once the Scenario's run returns, before Capture stops: it holds
+ * the Take until its last action is seen and the camera has headed back wide (clockOf ending). A Symbol,
+ * so it is no call of the Scenario API.
+ */
+export const FINISH = Symbol('finish');
 
 /**
  * Timed, viewport-aligned interactions shared by all scenarios, moving like a person (see motion.js).
@@ -476,8 +503,11 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
   async function act({ focus: follow = true }, action) {
     if (follow !== false) await clock.cameraFree();
     const start = time();
-    try { return await action(); }
-    finally { if (follow === false) wideWindows.push({ start, end: time() }); }
+    try {
+      const result = await action();
+      if (follow !== false) clock.actionEnded();
+      return result;
+    } finally { if (follow === false) wideWindows.push({ start, end: time() }); }
   }
   /** The located target, refused unless it is in the Tab in front: a person can't click a tab they can't see. */
   async function located(locator, action) {
@@ -652,7 +682,10 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
     // A scroll may move the pointer onto a container, so it needs the Cursor shown, whether or not it does.
     clock.assertCursorShown();
     for (const [name, value] of [['block', block], ['inline', inline]]) if (!ALIGNS.includes(value)) throw new Error(`d.scroll needs ${name} ${ALIGNS.map(a => `'${a}'`).join(', ')}, not '${value}'`);
-    const target = await located(locator, 'Scroll'), times = new Map(), sent = new Map(), start = time();
+    const target = await located(locator, 'Scroll');
+    // The camera heads out for the scroll only once the action before it is seen whole.
+    await clock.beforeScroll();
+    const times = new Map(), sent = new Map(), start = time();
     // Each failure names the call, so a Scenario with many scrolls says which one failed and when.
     const fail = text => new Error(`d.scroll(${target}) at ${start.toFixed(1)} s ${text}`);
     const startBox = await boxOnPage(target);
@@ -707,5 +740,6 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
     /** The Tab in front. */
     get page() { return tabs.front.page; },
     wait, time, at: clock.at, move, hover, click, press, type, drag, scroll, focus, say, fastForward, mask, switchTo, hideCursor, showCursor, unmute: clock.unmute, mute: clock.mute,
+    [FINISH]: clock.ending,
   };
 }
