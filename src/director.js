@@ -560,10 +560,15 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
       const { target, position, share } = await approach(locator, duration, 'Click');
       await pause('beforePress');
       if (share) await unblocked(target, share, 'Click');
-      // A person holds the button for a moment, so the Cursor's press shows. A popup may close itself on the click.
-      // The click returns without waiting for a page it loads, so a d.fastForward after it covers the load;
-      // the next action the camera follows waits for the load anyway (cameraFree).
-      await target.click({ position, button, delay: pauseMs('press', speed, rand), force: !!share, noWaitAfter: true }).catch(error => { if (!target.page().isClosed()) throw error; });
+      else await target.click({ position, button, trial: true });
+      // The mouse, already where the Cursor landed, presses there, so the click returns without waiting for a
+      // page it loads, as Playwright's click would: a d.fastForward after it covers the load, and the next
+      // action the camera follows waits for the load anyway (cameraFree). A person holds the button for a
+      // moment, so the Cursor's press shows. A popup may close itself on the click.
+      const page = target.page();
+      await page.mouse.down({ button });
+      await wait(pauseMs('press', speed, rand));
+      await page.mouse.up({ button }).catch(error => { if (!page.isClosed()) throw error; });
       await pause('afterRelease');
     });
   }

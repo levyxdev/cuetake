@@ -526,7 +526,7 @@ test('a click returns before the page it loads commits, so a fast-forward after 
   try {
     const config = {
       name: 'slow', url: `http://127.0.0.1:${server.address().port}/`, viewport: { width: 640, height: 400 }, capture: { fps: 30, resolutionScale: 1 },
-      output: { width: 640, height: 400 }, frame: { padding: 0, radius: 0, chrome: false, background: [], effects: [] }, camera: { endWide: 0 }, clickSound: false,
+      output: { width: 640, height: 400 }, frame: { padding: 0, radius: 0, chrome: false, background: [], effects: [] }, camera: { endWide: 0 },
     };
     await fs.writeFile(join(dir, 'slow.mjs'), `export const config = ${JSON.stringify(config)};
 export async function run(d) {
