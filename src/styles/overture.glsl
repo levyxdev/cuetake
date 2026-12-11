@@ -1,8 +1,8 @@
 // The Start card. Over the Background, dimmed by `dim` and blurred by `backgroundBlur`, or black with
 // `background` false, under a faint drifting light of the accent, the layers (layerAt; the base, then each
 // element its stylesheet gives `--layer`: the logo, then each element of the words in the built-in layout)
-// stand in place from the first frame, so the Final's first frame, its thumbnail, shows the whole card, over
-// a halo of the accent (`glow`). Over the card's last `enter` seconds (0 cuts) it hands over to the Take: the
+// stand in place from the first frame, the one players show before the Final plays, over a halo of the
+// accent (`glow`). Over the card's last `enter` seconds (0 cuts) it hands over to the Take: the
 // layers lift away `rise` 1080p pixels and fade as they blur by `blur`, the Background comes back, and the
 // Take's first frame (takeAt) grows from `recede` of its size around the window's middle as a blur of
 // `takeBlur` clears, so the card's last frame is the Take's first.

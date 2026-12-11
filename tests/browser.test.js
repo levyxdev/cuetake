@@ -2272,9 +2272,8 @@ test('Render opens the Final on the Start card, its shader handing over from the
     expect(later[2][1]).toBeGreaterThan(200); expect(later[2][0]).toBeLessThan(80);
     // The built-in overture: black without the Background, the logo in place from the first frame, and no Take until the card ends when it cuts.
     await render({ seconds: 2, background: false, enter: 0 });
-    const [first, landed, last, cut] = [await at(0), await at(1.5), await at(1.95), await at(2.05)];
-    expect(first[0][1]).toBeGreaterThan(200); expect(Math.max(...first[1], ...first[2])).toBeLessThan(40);
-    expect(landed[0][1]).toBeGreaterThan(200); expect(Math.max(...landed[1], ...landed[2])).toBeLessThan(40);
+    const [first, held, last, cut] = [await at(0), await at(1.5), await at(1.95), await at(2.05)];
+    for (const shown of [first, held]) { expect(shown[0][1]).toBeGreaterThan(200); expect(Math.max(...shown[1], ...shown[2])).toBeLessThan(40); }
     expect(Math.max(...last[1], ...last[2])).toBeLessThan(40);
     expect(cut[2][0]).toBeGreaterThan(200); expect(Math.max(...cut[0])).toBeLessThan(40);
     // Handing over, its last frame is all but the Take's first.
