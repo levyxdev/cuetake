@@ -27,7 +27,7 @@ export const BUILTINS = {
   'start-card': { file: 'start-card.css', params: { fontSize: 84, weight: 700, color: '#ffffff', shadow: '0 4px 16px #00000099', logoHeight: 150, gap: 56 } },
   'end-card': { file: 'end-card.css', params: { fontSize: 76, weight: 700, color: '#ffffff', shadow: '0 4px 16px #00000099', logoHeight: 150, gap: 56 } },
   rise: { file: 'rise.glsl', params: { delay: 0.15, entrance: 0.6, stagger: 0.12, rise: 16, blur: 8, sweep: 0.9 } },
-  overture: { file: 'overture.glsl', params: { background: true, dim: 0.4, backgroundBlur: 8, delay: 0.3, entrance: 0.8, stagger: 0.12, rise: 24, blur: 12, glow: 0.6, enter: 0.7, recede: 0.9, takeBlur: 16 } },
+  overture: { file: 'overture.glsl', params: { background: true, dim: 0.4, backgroundBlur: 8, glow: 0.6, enter: 0.7, rise: 24, blur: 12, recede: 0.9, takeBlur: 16 } },
   finale: { file: 'finale.glsl', params: { background: true, dim: 0.4, backgroundBlur: 8, exit: 0.7, recede: 0.9, takeBlur: 16, delay: 0.3, entrance: 0.8, stagger: 0.12, rise: 24, blur: 12, glow: 0.6, breathe: 0.25 } },
 };
 /** The shader that animates each stylesheet item from its layout, unless the item names its own. */
