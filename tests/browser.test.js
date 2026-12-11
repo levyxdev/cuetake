@@ -514,6 +514,47 @@ test('after a page change the Director holds the next action the camera follows 
   } finally { await cleanup(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 60_000);
 
+test('a click returns before the page it loads commits, so a fast-forward after it covers a slow load and shortens the Final', async () => {
+  // The server takes 2 s to answer for /slow.
+  const server = createServer((request, response) => {
+    response.setHeader('content-type', 'text/html');
+    const body = request.url === '/slow' ? '<body style="margin:0;background:rgb(30,180,60)"><h1>Slow</h1></body>' : '<body style="margin:0"><a href="/slow" style="display:block;width:200px;height:100px">Slow</a></body>';
+    setTimeout(() => response.end(body), request.url === '/slow' ? 2000 : 0);
+  });
+  await new Promise(done => server.listen(0, done));
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-slow-load-'));
+  try {
+    const config = {
+      name: 'slow', url: `http://127.0.0.1:${server.address().port}/`, viewport: { width: 640, height: 400 }, capture: { fps: 30, resolutionScale: 1 },
+      output: { width: 640, height: 400 }, frame: { padding: 0, radius: 0, chrome: false, background: [], effects: [] }, camera: { endWide: 0 }, clickSound: false,
+    };
+    await fs.writeFile(join(dir, 'slow.mjs'), `export const config = ${JSON.stringify(config)};
+export async function run(d) {
+  await d.wait(300);
+  await d.click(d.page.getByRole('link'), { focus: false });
+  await d.fastForward(() => d.page.getByRole('heading').waitFor(), { rate: 4 });
+  await d.wait(300);
+}
+`);
+    const take = join(dir, 'take');
+    const { verification } = await recordScenario(join(dir, 'slow.mjs'), take);
+    const read = name => fs.readFile(join(take, name), 'utf8').then(JSON.parse);
+    const [timeline, edit] = await Promise.all(['timeline.json', 'edit.json'].map(read));
+    const load = timeline.events.find(event => event.type === 'navigate' && event.url.endsWith('/slow'));
+    const [click] = timeline.events.filter(event => event.type === 'click');
+    const [span] = edit.fastForward;
+    // The span starts after the click, not once the page commits, and lasts until the heading shows.
+    expect(load.commit - load.t).toBeGreaterThan(1.9);
+    expect(span.start).toBeGreaterThanOrEqual(click.end);
+    expect(span.start).toBeLessThan(load.t + 0.5);
+    expect(span.end).toBeGreaterThanOrEqual(load.commit);
+    // The Final plays the load faster, easing to 4 times and back (time-map.js), so it is shorter than the Timeline.
+    expect(span.end - span.start).toBeGreaterThan(1.5);
+    expect(verification.media.duration).toBeCloseTo(timeMap(edit.fastForward, timeline.duration).duration, 1);
+    expect(verification.media.duration).toBeLessThan(timeline.duration - 1);
+  } finally { await cleanup(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 120_000);
+
 test('Capture notes the same-document navigations that change the page, but not a replaceState', async () => {
   const page = '<body style="margin:0;height:3000px"><a id="pricing" href="#pricing" style="display:block;width:320px;height:240px">Pricing</a></body>';
   const server = await sites({ '/': page });

@@ -561,7 +561,9 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
       await pause('beforePress');
       if (share) await unblocked(target, share, 'Click');
       // A person holds the button for a moment, so the Cursor's press shows. A popup may close itself on the click.
-      await target.click({ position, button, delay: pauseMs('press', speed, rand), force: !!share }).catch(error => { if (!target.page().isClosed()) throw error; });
+      // The click returns without waiting for a page it loads, so a d.fastForward after it covers the load;
+      // the next action the camera follows waits for the load anyway (cameraFree).
+      await target.click({ position, button, delay: pauseMs('press', speed, rand), force: !!share, noWaitAfter: true }).catch(error => { if (!target.page().isClosed()) throw error; });
       await pause('afterRelease');
     });
   }
