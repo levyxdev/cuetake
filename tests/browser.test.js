@@ -2438,8 +2438,10 @@ export async function run(d) {
     await renderTake(take);
     const closed = await verifyTake(take), fps = edit.output.fps;
     expect(closed.media.packets).toBe(without + fps);
-    expect(closed.endCard).toEqual({ start: without / fps, end: without / fps + 1 });
-    expect((await read('render.json')).endCard).toEqual({ start: without / fps, end: without / fps + 1, frames: [without, without + fps - 1] });
+    // Times come from frame counts, so they may differ from these sums in the last bit.
+    const timed = ({ start, end, ...rest }) => { expect(start).toBeCloseTo(without / fps, 9); expect(end).toBeCloseTo(without / fps + 1, 9); return rest; };
+    expect(timed(closed.endCard)).toEqual({});
+    expect(timed((await read('render.json')).endCard)).toEqual({ frames: [without, without + fps - 1] });
     await fs.writeFile(join(take, 'edit.json'), JSON.stringify(plain));
     await renderTake(take);
     await fs.writeFile(join(take, 'edit.json'), JSON.stringify(closing));
