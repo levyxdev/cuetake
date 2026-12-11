@@ -47,7 +47,7 @@ export async function run(d) {
 
   // Beat 1: what CueTake is. The About text sits beside the page's actions, so frame it and let it be read.
   const about = shown(page.getByText(ABOUT));
-  await d.focus(await about.boundingBox(), { for: 4 });
+  await d.focus(about, { for: 4 });
   await d.wait(4000);
   await d.showCursor();
 

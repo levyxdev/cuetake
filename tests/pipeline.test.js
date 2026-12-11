@@ -587,6 +587,26 @@ test('a shot is taken by the next shot, a scroll, a navigation, a Tab switch or 
   expect(spans([{ t: 1, box: small(200, 50) }, shot(2.5, { until: 4 }), { t: 4.5, box: small(200, 50) }])).toEqual([[0.4, 1.9], [1.9, 4], [4, 6]]);
 });
 
+test('a shot or an action on a Tab ends when the Tab closes or stops showing, and never shares a segment with what comes after', () => {
+  // A 160×120 popup over the first Tab from 1 s, closing itself at 4 s; the first Tab comes back in front.
+  const popup = { width: 160, height: 120 };
+  const tabs = [{ id: 0, opener: null, opened: 0, closed: null, viewport, start: 0 }, { id: 1, opener: 0, opened: 1, closed: 4, viewport: popup, start: 1 }];
+  const events = [{ type: 'front', t: 1, tab: 1 }, { type: 'front', t: 4, tab: 0 }];
+  const spans = targets => finalCamera({ viewport, tabs, pointer: [], events }, withDefaults({ camera: { ...camera, targets } }), timeMap([], 12), 0)
+    .segments.map(s => [+s.start.toFixed(3), +s.end.toFixed(3), s.still ?? false]);
+  // A shot on the popup, open or longer than the popup lasts, ends as it closes.
+  expect(spans([{ t: 2, box: small(20, 20), still: true, tab: 1 }])).toEqual([[1.4, 4, true]]);
+  expect(spans([{ t: 2, box: small(20, 20), still: true, until: 7, tab: 1 }])).toEqual([[1.4, 4, true]]);
+  // A shot on the Tab behind the popup still shows, so it stays.
+  expect(spans([{ t: 2, box: small(20, 20), still: true, tab: 0 }])).toEqual([[1.4, 10.5, true]]);
+  // The click that closes the popup is held only while it shows, and the click on the Tab behind after it has a segment of its own.
+  expect(spans([{ t: 3.5, box: small(20, 20), tab: 1 }, { t: 4.3, box: small(200, 50), tab: 0 }])).toEqual([[2.9, 3.7, false], [3.7, 5.8, false]]);
+  // A Tab stops showing when a tab of the window replaces it, too.
+  const replaced = [{ id: 0, opener: null, opened: 0, closed: null, viewport, start: 0 }, { id: 1, opener: 0, opened: 5, closed: null, viewport, start: 5 }];
+  const shots = finalCamera({ viewport, tabs: replaced, pointer: [], events: [{ type: 'front', t: 5, tab: 1 }] }, withDefaults({ camera: { ...camera, targets: [{ t: 2, box: small(20, 20), still: true, until: 8, tab: 0 }] } }), timeMap([], 12), 0).segments;
+  expect(shots.map(s => [s.start, s.end])).toEqual([[1.4, 5]]);
+});
+
 test('each shot names the span the camera frames it, up to where the next one takes the camera', () => {
   const targets = [{ t: 1, box: small(0, 100) }, { t: 2.5, box: small(40, 100) }, { t: 3.5, box: small(200, 100), still: true }];
   const shots = zoomSegments(targets, viewport, camera, 12).flatMap(segment => segment.targets);

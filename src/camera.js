@@ -65,11 +65,13 @@ export function cropAround(x, y, zoom, viewport) {
  * `cuts` (times), where the window shows another Tab and the camera cuts to wide; one of the
  * `navigations` ({ start, end }), which the camera leaves as it starts, easing out as it leaves a shot,
  * until it rests (wideFor); or one of the `scrolls` ({ start, end }), wide from `response` before it
- * until it ends. A shot ends there, and the targets on either side never share a segment. A target
+ * until it ends. A shot ends there, and the targets on either side never share a segment. A target,
+ * shot or not, also ends where its Tab stops showing, one of the `hidden` ({ tab, t }), as when a popup
+ * closes, and shares no segment with the targets after; one on a Tab still showing stays. A target
  * that comes too soon after a break, as when an Edit retimes the camera, is headed in to once the break
  * ends, late, rather than cutting the break short.
  */
-export function zoomSegments(targets, viewport, camera, duration, { cuts = [], navigations = [], scrolls = [], textScale } = {}) {
+export function zoomSegments(targets, viewport, camera, duration, { cuts = [], navigations = [], scrolls = [], hidden = [], textScale } = {}) {
   const { lead, hold, chainGap, minZoom, maxZoom, endWide, response } = camera;
   const last = duration - endWide;
   const breaks = [
@@ -82,8 +84,10 @@ export function zoomSegments(targets, viewport, camera, duration, { cuts = [], n
   const nextBreak = t => Math.min(Infinity, ...breaks.filter(b => b.start > t).map(b => b.start));
   // Targets between the same breaks may share a segment, or a shot and the targets it replaces.
   const period = t => started(t).length;
+  // When a target's Tab next stops showing, a break for what the camera frames on that Tab alone.
+  const gone = target => Math.min(Infinity, ...hidden.filter(h => h.tab === (target.tab ?? 0) && h.t > target.t).map(h => h.t));
   const shots = targets.filter(target => target.still);
-  const replaced = target => shots.some(shot => target.t >= shot.t && target.t <= (shot.until ?? shot.t) && period(target.t) === period(shot.t));
+  const replaced = target => shots.some(shot => target.t >= shot.t && target.t <= Math.min(shot.until ?? shot.t, gone(shot)) && period(target.t) === period(shot.t));
   // A shot called on what an action revealed takes the camera only once the action is done, and the camera settled on it.
   const done = segment => Math.max(...segment.targets.map(target => target.until ?? target.t)) + response;
   // What each kind of target asks of the camera: the zoom that fits it, its zoom from that or from the
@@ -103,7 +107,7 @@ export function zoomSegments(targets, viewport, camera, duration, { cuts = [], n
       leaves: target => Math.max(target.t, target.until ?? target.t) + hold,
     },
   };
-  const segments = [];
+  const segments = [], goneAt = new Map();
   for (const target of targets.filter(target => target.still || !replaced(target)).toSorted((a, b) => a.t - b.t)) {
     const kind = target.still ? kinds.shot : kinds.automatic;
     const zoom = kind.zoom(Math.min(maxZoom, target.zoom ?? kind.fit(target)));
@@ -112,11 +116,13 @@ export function zoomSegments(targets, viewport, camera, duration, { cuts = [], n
     // When it may take the camera from the segment before it: a shot's, once it was called; an action's, for a shot, once it is done.
     const handedOver = !previous ? -Infinity : previous.still ? kind.after(previous) : target.still ? done(previous) : -Infinity;
     const start = Math.max(0, target.t - lead, wideUntil(target.t), handedOver);
-    const end = Math.min(last, nextBreak(target.t), kind.leaves(target));
+    const end = Math.min(last, nextBreak(target.t), kind.leaves(target), gone(target));
     if (end <= start) continue;
     const framed = { t: target.t, box: target.box, zoom, start, end, ...(target.until !== undefined && { until: target.until }), ...(target.still && { still: true }) };
-    // Automatic targets chain; a shot never chains with anything.
-    if (!target.still && previous && !previous.still && start - previous.end <= chainGap && period(previous.targets[0].t) === period(target.t)) {
+    goneAt.set(framed, gone(target));
+    // Automatic targets chain, while the Tabs of those before still show; a shot never chains with anything.
+    if (!target.still && previous && !previous.still && start - previous.end <= chainGap && period(previous.targets[0].t) === period(target.t)
+      && previous.targets.every(taken => goneAt.get(taken) > target.t)) {
       previous.targets.push(framed);
       previous.end = Math.max(previous.end, end);
       previous.zoom = Math.min(previous.zoom, zoom);

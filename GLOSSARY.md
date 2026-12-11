@@ -27,7 +27,7 @@ A box at a moment that the camera frames: either where the Director clicked, typ
 _Avoid_: zoom target, focus target
 
 **Shot**:
-A span the Scenario points the camera at with `d.focus`: the camera is on its box from the moment it is called until the shot ends or something else takes the camera. The clicks, typing and drags the camera follows on its own are Targets too, but not Shots, and the wide shot, the camera at zoom 1, is not one either.
+A span the Scenario points the camera at with `d.focus`: the camera is on its box from the moment it is called until the shot ends, something else takes the camera, or its Tab closes or stops showing. The clicks, typing and drags the camera follows on its own are Targets too, but not Shots, and the wide shot, the camera at zoom 1, is not one either.
 _Avoid_: focus target, manual zoom
 
 **App**:

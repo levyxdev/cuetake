@@ -57,7 +57,9 @@ export function windowMaps(tabs, viewport, placement = []) {
  * times the window starts showing another tab, where the camera cuts to wide; `navigations` are the
  * Final spans { start, end } of each navigation of a page drawn as it starts (pageChanges: a page load
  * until it has loaded, a same-document one for an instant), which the camera steps back for (camera.js),
- * so a page changes only in the wide shot.
+ * so a page changes only in the wide shot. `hidden` lists each moment a Tab stops showing, `{ tab, t }`
+ * in Final time: the window shows another tab, a popup goes from over it, or the Tab closes; the camera
+ * leaves what it framed on that Tab then.
  *
  * Tabs switch in Source time (the Timeline's `front` events; the first Tab is in front until one) and
  * their transitions keep their pace in Final time: `style` is the Edit's `tabs`, whose `transition` is
@@ -107,7 +109,11 @@ export function tabTrack({ tabs, events = [], viewport }, style, map) {
   const navigations = pageChanges(events).map(({ t, end, tab }) => ({ start: map.outputAt(t), end: map.outputAt(end), tab }))
     .filter(navigation => at(navigation.start).some(drawn => drawn.tab === navigation.tab))
     .map(({ start, end }) => ({ start, end })).toSorted((a, b) => a.start - b.start);
-  return { cuts: switches.map(({ t }) => t), navigations, at };
+  const hidden = [
+    ...states.flatMap((state, i) => i ? states[i - 1].stack.filter(id => !state.stack.includes(id)).map(tab => ({ tab, t: state.t })) : []),
+    ...tabs.filter(tab => tab.closed != null).map(tab => ({ tab: tab.id, t: map.outputAt(tab.closed) })),
+  ].toSorted((a, b) => a.t - b.t);
+  return { cuts: switches.map(({ t }) => t), navigations, hidden, at };
 }
 
 /**
