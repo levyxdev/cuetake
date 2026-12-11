@@ -513,7 +513,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     /** The window in front, whichever App owns it, offering Accessibility locators. */
     get page() { return locators.page('front'); },
     app: locators.app,
-    wait, time, at: clock.at, focus: clock.focus, say: clock.say, fastForward: clock.fastForward, hideCursor: clock.hideCursor, showCursor: clock.showCursor,
+    wait, time, at: clock.at, focus: (box, opts) => clock.focus(box, opts), say: clock.say, fastForward: clock.fastForward, hideCursor: clock.hideCursor, showCursor: clock.showCursor,
     move: (x, y, duration) => glide({ x, y }, { duration }), hover, click, press, type, drag, scroll, mask, switchTo,
     unmute() { if (!sound) throw new Error(`d.unmute ${NO_SOUND}`); clock.unmute(); },
     mute() { if (!sound) throw new Error(`d.mute ${NO_SOUND}`); clock.mute(); },

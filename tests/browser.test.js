@@ -751,7 +751,7 @@ test('Capture records each Tab the demo opens; the Director acts only in the one
     const tab = await opened;
     expect(d.page).toBe(tab);
     // A person can't click a tab they can't see.
-    await expect(d.click(first.locator('#pop'))).rejects.toThrow(/Tab 0, behind the one in front; .*d\.switchTo/);
+    await expect(d.click(first.locator('#pop'))).rejects.toThrow(/Tab 0, behind Tab 1 in front; .*d\.switchTo/);
     await d.click(tab.locator('#done'));
     await d.switchTo(first);
     // The popup opens away from the cursor: the glide into it starts where its page cannot see the pointer.
@@ -793,7 +793,7 @@ test('d.focus on a locator of a Tab behind fails naming the fix, and a shot on a
     const popup = await opened;
     await d.focus(popup.locator('#authorize'));
     // The popup is in front, so a locator of the first page is behind it.
-    await expect(d.focus(first.locator('#settings'))).rejects.toThrow("d.focus target is in Tab 0, behind Tab 1 in front; bring it in front first with d.switchTo(page), or, when Tab 1 closes itself, as a popup may after a click, wait until it has closed with await popup.waitForEvent('close')");
+    await expect(d.focus(first.locator('#settings'))).rejects.toThrow("d.focus's locator is in Tab 0, behind Tab 1 in front; bring it in front first with d.switchTo(page), or, when Tab 1 closes itself, as a popup may after a click, wait until it has closed with await popup.waitForEvent('close')");
     const closed = popup.waitForEvent('close');
     await d.click(popup.locator('#authorize'));
     await closed;

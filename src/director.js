@@ -194,6 +194,8 @@ const holdsFocus = element => { const active = element.getRootNode().activeEleme
 const LATE_WORD_S = 0.2;
 
 const BOX_KEYS = ['x', 'y', 'width', 'height'];
+/** Whether a box in a page's CSS pixels lies wholly outside its `viewport`. */
+const offView = (box, viewport) => box.x + box.width <= 0 || box.y + box.height <= 0 || box.x >= viewport.width || box.y >= viewport.height;
 const isBox = box => box !== null && typeof box === 'object' && !isAppLocator(box) && BOX_KEYS.every(key => Number.isFinite(box[key]));
 /** What d.focus got instead of a box, and how to pass one. An App's locator is checked first: reading other properties of it throws. */
 function notBox(value) {
@@ -284,8 +286,8 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAU
     if (given !== undefined && !Number.isFinite(given)) throw new Error(`d.focus needs its time in seconds as a finite number, not ${shown(given)}`);
     if (seconds !== undefined && !(typeof seconds === 'number' && seconds >= 0 && Number.isFinite(seconds))) throw new Error(`d.focus lasts a number of seconds of at least 0, not ${shown(seconds)}`);
     if (zoom !== undefined && !(typeof zoom === 'number' && zoom >= 1 && Number.isFinite(zoom))) throw new Error(`d.focus zooms to a number of at least 1, not ${shown(zoom)}`);
-    const shot = ({ box, tab }, t) => {
-      const target = { t, ...(seconds !== undefined && { until: t + seconds }), ...(zoom !== undefined && { zoom }), box: { x: box.x, y: box.y, width: box.width, height: box.height }, tab };
+    const shot = (placed, t) => {
+      const { x, y, width, height } = placed.box, target = { t, ...(seconds !== undefined && { until: t + seconds }), ...(zoom !== undefined && { zoom }), box: { x, y, width, height }, tab: placed.tab };
       focusTargets.push(target);
       return { end() { if (target.until === undefined) target.until = Math.max(t, time()); } };
     };
@@ -535,13 +537,20 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
   }
   /** The located target, refused unless it is in the Tab in front: a person can't click a tab they can't see. */
   async function located(locator, action) {
-    const front = await inFront();
+    return inTab(locator, await inFront(), `${action} target`);
+  }
+  /**
+   * `locator`, or the CSS selector, in the `front` Tab, refused when it is in a Tab behind or on a page
+   * Capture does not follow, naming `what` it is. A popup that closes itself after a click is still in
+   * front until it has closed.
+   */
+  function inTab(locator, front, what) {
     const target = typeof locator === 'string' ? front.page.locator(locator) : locator;
     if (target.page() !== front.page) {
       const tab = tabs.of(target.page());
       throw new Error(tab
-        ? `${action} target is in Tab ${tab.id}, behind the one in front; bring it in front first with d.switchTo(page)`
-        : `${action} target is on a page Capture does not follow; act on d.page, or on a page the demo opened`);
+        ? `${what} is in Tab ${tab.id}, behind Tab ${front.id} in front; bring it in front first with d.switchTo(page), or, when Tab ${front.id} closes itself, as a popup may after a click, wait until it has closed with await popup.waitForEvent('close')`
+        : `${what} is on a page Capture does not follow; use d.page, or a page the demo opened`);
     }
     return target;
   }
@@ -755,7 +764,7 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
       await pause('afterScroll');
     }
     const box = await boxOnPage(target), { viewport } = tabs.front;
-    if (!box || box.x + box.width <= 0 || box.y + box.height <= 0 || box.x >= viewport.width || box.y >= viewport.height) {
+    if (!box || offView(box, viewport)) {
       // Where everything ended, read with the box: the page may have moved during the pause after the wheel.
       const end = await scrollSteps(target, block, inline) ?? plan;
       const containers = begun.steps.map(step => ({ step, last: end.steps[step.index] }))
@@ -777,18 +786,10 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
   }
   /** A focused locator's box on the page in front, and that Tab, refused unless the box shows there. */
   async function locatedBox(locator) {
-    const front = tabs.front, target = typeof locator === 'string' ? front.page.locator(locator) : locator;
-    if (target.page() !== front.page) {
-      const tab = tabs.of(target.page());
-      throw new Error(tab
-        ? `d.focus target is in Tab ${tab.id}, behind Tab ${front.id} in front; bring it in front first with d.switchTo(page), or, when Tab ${front.id} closes itself, as a popup may after a click, wait until it has closed with await popup.waitForEvent('close')`
-        : 'd.focus target is on a page Capture does not follow; focus on d.page, or on a page the demo opened');
-    }
-    const box = await boxOnPage(target), { viewport } = front;
+    const front = tabs.front, target = inTab(locator, front, "d.focus's locator");
+    const box = await boxOnPage(target);
     if (!box) throw new Error(`d.focus(${target}) found no visible box for its element; wait until it shows, such as with await locator.waitFor()`);
-    if (box.x + box.width <= 0 || box.y + box.height <= 0 || box.x >= viewport.width || box.y >= viewport.height) {
-      throw new Error(`d.focus(${target}) found its element outside the page's view; scroll to it first with d.focus(await d.scroll(locator))`);
-    }
+    if (offView(box, front.viewport)) throw new Error(`d.focus(${target}) found its element outside the page's view; scroll to it first with d.focus(await d.scroll(locator))`);
     return { box, tab: front.id };
   }
   /** Brings a Tab back in front, such as the one a closed tab's demo continues in; the cursor stays where it was. */
