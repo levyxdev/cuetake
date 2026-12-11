@@ -1102,6 +1102,29 @@ test('the Director types over what a field holds, never emptying it, and its Sel
   } finally { await browser.close(); }
 }, 30_000);
 
+test('the Director types into the field that has focus without clicking it, as after a Shortcut opens a search', async () => {
+  const browser = testBrowser();
+  try {
+    const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
+    await page.setContent(`<input id="q" style="position:fixed;left:100px;top:100px;width:200px;height:30px">
+      <input id="other" style="position:fixed;left:100px;top:200px;width:200px;height:30px">
+      <script>window.downs = 0; addEventListener('mousedown', () => downs++);
+        addEventListener('keydown', e => { if (e.key.toLowerCase() === 'k' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); q.focus(); } })</script>`);
+    const d = createDirector(followTabs(page), { startedAt: Date.now(), fps: 60, speed: 4 }, { focus: [], wide: [], said: [], forwarded: [], pointer: [] });
+    await d.press('ControlOrMeta+K');
+    // The Cursor may stay hidden: typing where the caret already is moves no pointer.
+    d.hideCursor();
+    await d.type('#q', 'board');
+    await d.type('#q', 'Board', { replace: true });
+    expect(await page.inputValue('#q')).toBe('Board');
+    expect(await page.evaluate(() => window.downs)).toBe(0);
+    d.showCursor();
+    await d.type('#other', 'x');
+    expect(await page.inputValue('#other')).toBe('x');
+    expect(await page.evaluate(() => window.downs)).toBe(1);
+  } finally { await browser.close(); }
+}, 30_000);
+
 test('the Director fails a scroll that moves nothing, and one that cannot bring its element into view', async () => {
   const browser = testBrowser();
   try {
