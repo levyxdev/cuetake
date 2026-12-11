@@ -3011,6 +3011,27 @@ test('the Director hides and shows the Cursor, and refuses to move the pointer w
   expect(notes.hidden[0].end).toBeGreaterThan(notes.hidden[0].t);
 });
 
+test('a Take that hides the Cursor before it first waits draws no Cursor from its first frame, and shows it later with a fade', async () => {
+  const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] };
+  // The Director starts a little into Capture, yet a span it starts before any wait starts at 0.
+  const d = createAppDirector({ startedAt: Date.now() - 280, helper: fakeHelper(textEdit()) }, notes);
+  d.hideCursor();
+  await d.wait(20);
+  d.showCursor();
+  await d.wait(20);
+  d.hideCursor();
+  expect(notes.hidden[0].t).toBe(0);
+  expect(notes.hidden[1].t).toBeGreaterThan(0.28);
+  const timeline = desktopTimelineOf({ apps: [{ path: 'com.apple.TextEdit', args: [] }], viewport: desktopViewport, scale: 2 }, { duration: 1, windows: sidecarWindows }, notes);
+  const edit = createEdit(scenarioSchema.parse({ name: 'notes', app: { path: 'com.apple.TextEdit' } }), timeline, []);
+  expect(edit.cursorHidden[0].start).toBe(0);
+  // A Start card of 2 s holds the Take's first frame as it hands over: the Cursor is gone there too, with no fade-out.
+  const spans = cursorHiddenSpans([{ start: 0, end: 3 }], t => t + 2, { duration: 12, endWide: 1.5 });
+  for (const t of [0, 1.9, 2, 2.1, 4.5]) expect(cursorHiddenAt(spans, t)).toBe(1);
+  expect(cursorHiddenAt(spans, 4.85)).toBeCloseTo(0.5, 9);
+  expect(cursorHiddenAt(spans, 5)).toBe(0);
+});
+
 test('the Director of a Take of Apps marks where the Apps are heard, with the rules of a page, naming the Apps, and the first Edit hears them there', async () => {
   const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] };
   const d = createAppDirector({ startedAt: Date.now(), helper: fakeHelper(textEdit()) }, notes);

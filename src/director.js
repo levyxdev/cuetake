@@ -343,10 +343,13 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAU
   }
   /** The span the Cursor is hidden in now, if any. */
   const hiding = () => hidden.at(-1)?.end === undefined ? hidden.at(-1) : null;
-  /** Hides the Cursor in the Final from now until `showCursor`, or to the end. */
+  /**
+   * Hides the Cursor in the Final from now until `showCursor`, or to the end. Before the Scenario first
+   * waits or acts, from 0, so a Take can open without the Cursor though the Director starts after Capture.
+   */
   function hideCursor() {
     if (hiding()) throw new Error(`d.hideCursor was called while the Cursor is already hidden, since ${hiding().t.toFixed(2)} s; remove this call, or d.showCursor() before it`);
-    hidden.push({ t: time() });
+    hidden.push({ t: state.waited ? time() : 0 });
   }
   /** Shows the Cursor again where it rests. */
   function showCursor() {
