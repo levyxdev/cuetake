@@ -3519,7 +3519,8 @@ function fakeHelper(windows, { covered = () => null, focused = { role: 'AXTextAr
           if (container && !container.stuck) (container.scrolled ??= []).push([Date.now(), { ...at, [axis]: Math.min(Math.max(at[axis] + delta * (container.scale ?? 1), 0), range(container, axis)) }]);
         }
       }
-      if (kind === 'focused') return focused;
+      // `focused` is an element of `windows`, answered as the helper names it, or the role alone, as of an element it does not name.
+      if (kind === 'focused') return focused.frame ? { ref: ref(focused), role: focused.role, subrole: focused.subrole ?? null } : focused;
       if (kind === 'fontSize') { const { fontSize } = refs[body.ref]; return { size: (typeof fontSize === 'function' ? fontSize(body.location ?? 0) : fontSize) ?? null }; }
       if (kind === 'textOf') { const e = refs[body.ref]; return { text: e.value ?? '', visible: e.visible ?? (e.laidOut === 'view' ? shownText(e) : { location: 0, length: (e.value ?? '').length }) }; }
       if (kind === 'textBounds') return body.ranges.map(range => bounds(refs[body.ref], range));
@@ -3748,6 +3749,23 @@ test('the App Director types over what a field holds after Select All, which is 
   expect(notes.events.filter(e => e.type === 'type').length).toBe(2);
   const onButton = appDirector(fakeHelper(textEdit(), { focused: { role: 'AXButton' } }));
   await expect(onButton.type(onButton.page.getByRole('button', { name: 'Bold' }), 'x', { replace: true })).rejects.toThrow("d.type(d.page.getByRole('button', { name: 'Bold' }), { replace: true }) needs a text field, but after the click AXButton has focus");
+});
+
+test('the App Director types into the field that has focus without clicking it, but clicks a passage, which places the caret', async () => {
+  const windows = story(), text = windows[0].children[1].children[0], notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] };
+  const helper = fakeHelper(windows, { focused: text }), d = appDirector(helper, notes);
+  // The Cursor may stay hidden: typing where the caret already is moves no pointer.
+  d.hideCursor();
+  await d.type(d.page.getByRole('textbox'), 'Hi', { msPerChar: 5 });
+  expect(helper.posted.filter(p => p.down || p.move)).toEqual([]);
+  expect(helper.posted.filter(p => p.text).map(p => p.text)).toEqual(['H', 'i']);
+  expect(notes.events).toEqual([expect.objectContaining({ type: 'type', box: { x: 20, y: 60, width: 1160, height: 680 }, fontSize: 24 })]);
+  // A locator of what holds the focused element names it too.
+  await d.type(d.page.getByRole('AXScrollArea'), '!', { msPerChar: 5 });
+  expect(notes.events.map(e => e.type)).toEqual(['type', 'type']);
+  d.showCursor();
+  await d.type(d.page.getByText('the rain fell in torrents'), '?', { msPerChar: 5 });
+  expect(notes.events.map(e => e.type)).toEqual(['type', 'type', 'click', 'type']);
 });
 
 test('an App\'s Mask follows every element its locator matches, as the helper reads their frames, and the first Edit masks it', async () => {

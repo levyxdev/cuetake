@@ -187,6 +187,8 @@ function focusedNotField(element, isTextField) {
 }
 // Built from source, so Playwright sends the page probe.js's textField with it.
 const focusedNotTextField = new Function('element', `return (${focusedNotField})(element, ${textField});`);
+// Whether an element has focus in its document or shadow root, or holds the element that has.
+const holdsFocus = element => { const active = element.getRootNode().activeElement; return !!active && (active === element || element.contains(active)); };
 
 /** How long after the voice said a word the Scenario may wait for it before `verify` warns. */
 const LATE_WORD_S = 0.2;
@@ -563,8 +565,15 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
       const { target, position, share } = await approach(locator, duration, 'Click');
       await pause('beforePress');
       if (share) await unblocked(target, share, 'Click');
-      // A person holds the button for a moment, so the Cursor's press shows. A popup may close itself on the click.
-      await target.click({ position, button, delay: pauseMs('press', speed, rand), force: !!share }).catch(error => { if (!target.page().isClosed()) throw error; });
+      else await target.click({ position, button, trial: true });
+      // The mouse, already where the Cursor landed, presses there, so the click returns without waiting for a
+      // page it loads, as Playwright's click would: a d.fastForward after it covers the load, and the next
+      // action the camera follows waits for the load anyway (cameraFree). A person holds the button for a
+      // moment, so the Cursor's press shows. A popup may close itself on the click.
+      const page = target.page();
+      await page.mouse.down({ button });
+      await wait(pauseMs('press', speed, rand));
+      await page.mouse.up({ button }).catch(error => { if (!page.isClosed()) throw error; });
       await pause('afterRelease');
     });
   }
@@ -583,18 +592,21 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
     await approach(locator, duration, 'Hover');
   }
   /**
-   * Clicks a field and types into it. `replace: true` first selects what the field holds, as a person
-   * does with Select All, so the first character replaces it and the field never shows empty; with no
-   * text, it empties the field. That Select All is typing, not a Shortcut (`replaced`).
+   * Types into a field, clicking it first unless it has focus already, or holds what has, as a person
+   * types on where the caret is, such as in a search a Shortcut opened. `replace: true` first selects
+   * what the field holds, as a person does with Select All, so the first character replaces it and the
+   * field never shows empty; with no text, it empties the field. That Select All is typing, not a
+   * Shortcut (`replaced`).
    */
   function type(locator, text, opts) {
     const { msPerChar = 70 / speed, replace = false, ...rest } = options(opts, 'msPerChar');
     return act(rest, async () => {
-      await click(locator, rest);
+      const focused = await (await located(locator, 'Type')).evaluate(holdsFocus);
+      if (!focused) await click(locator, rest);
       const { page } = await inFront(), chars = [...text], delays = typingDelays(text, msPerChar, rand);
       if (replace) {
-        const target = await located(locator, 'Type'), focused = await target.evaluate(focusedNotTextField);
-        if (focused) throw new Error(`d.type(${target}, { replace: true }) needs a text field, but after the click ${focused} has focus`);
+        const target = await located(locator, 'Type'), other = await target.evaluate(focusedNotTextField);
+        if (other) throw new Error(`d.type(${target}, { replace: true }) needs a text field, but ${focused ? '' : 'after the click '}${other} has focus`);
         await pause('beforeKey');
         const start = time();
         await page.keyboard.press('ControlOrMeta+A', { delay: pauseMs('press', speed, rand) });
