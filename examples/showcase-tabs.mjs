@@ -1,0 +1,58 @@
+// The Tabs of showcase.mjs on their own, in a story that ends on its outcome: on Settings, flip a switch,
+// open the docs in a new Tab that fades in, scroll to the shortcuts, switch back by the tab strip to
+// connect GitHub in a popup that scales in and closes itself, and hold on "Connected". About 20 s. Check
+// the frames around each switch:
+// - #121, #122: the strip from the first frame, and the camera already wide when the window shows the
+//   docs and when `switchTo` brings Settings back, the fade playing in the wide shot.
+// - #119: the shot on "Connected" once the popup has closed.
+// - #124: it ends on the page that shows the outcome.
+// Same Orbit fixture and Look as showcase.mjs, which this borrows; it starts on Settings.
+import { config as showcase, prepare as openOrbit } from './showcase.mjs';
+
+export const config = { ...showcase, name: 'showcase-tabs' };
+
+export async function prepare(page) {
+  await openOrbit(page);
+  await page.goto('https://example.com/settings');
+  await page.getByRole('heading', { name: 'Workspace settings' }).waitFor();
+}
+
+export async function run(d) {
+  const settings = d.page;
+  await d.mask(settings.locator('.email'));
+  await d.wait(800);
+
+  // Switch: a click the camera zooms into, just before the click that opens a Tab.
+  await d.click(settings.getByRole('switch', { name: 'Weekly digest' }));
+  await d.wait(400);
+
+  // Docs: a new Tab fades in; scroll to the shortcuts.
+  const docsOpened = settings.waitForEvent('popup');
+  await d.click(settings.getByRole('link', { name: 'Read the docs' }));
+  const docs = await docsOpened;
+  await docs.locator('#keys').waitFor();
+  await d.wait(1000);
+  await d.focus(await d.scroll(docs.locator('#keys'), { block: 'start' }), { for: 1.5 });
+  await d.wait(1500);
+
+  // Back: the story goes on in Settings, so its tab in the strip brings it in front.
+  await d.switchTo(settings);
+  await d.wait(500);
+
+  // Popup: it scales in over Settings, authorizes, and closes itself.
+  const popupOpened = settings.waitForEvent('popup');
+  await d.click(settings.getByRole('button', { name: 'Connect GitHub' }));
+  const popup = await popupOpened;
+  await popup.getByRole('button', { name: 'Authorize' }).waitFor();
+  await d.wait(700);
+  const closed = popup.waitForEvent('close');
+  await d.click(popup.getByRole('button', { name: 'Authorize' }));
+  await closed;
+
+  // Outcome: the connection, held to the end.
+  const gh = settings.locator('#gh');
+  await gh.waitFor();
+  await d.focus(gh, { for: 2 });
+  await d.wait(2500);
+  return { github: (await gh.textContent()).trim() };
+}
