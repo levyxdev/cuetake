@@ -24,7 +24,7 @@
 import * as MB from '/mediabunny.js';
 import { finalCamera } from '/final-camera.js';
 import { cursorHiddenAt, cursorHiddenSpans, cursorTrack, drawnShape, presses, sparksAt } from '/cursor.js';
-import { layout, windowBox, pageBox, unitOf, textScale, outputSize, cameraView, onScreen as screenAt, cueOnTop, previewSheet, brandColor, accentColor } from '/stage.js';
+import { layout, windowBox, pageBox, unitOf, outputSize, cameraStage, zoomArea, cameraView, onScreen as screenAt, cueOnTop, previewSheet, brandColor, accentColor } from '/stage.js';
 import { burnsIn } from '/narration.js';
 import { keycapTrack } from '/shortcuts.js';
 import { badgeAt, retimed } from '/time-map.js';
@@ -1038,7 +1038,7 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
   await compositor.drawBackground(frame.background ?? [], pages.get(tabs[0].id));
   await compositor.loadEffects(frame.effects ?? []);
   const accent = accentColor(compositor.backgroundSample(), brand);
-  const camera = finalCamera({ viewport, tabs, pointer, events, windows }, edit, map, textScale(stage)), { maps, placed, shownTabs } = camera, byId = new Map(tabs.map(tab => [tab.id, tab]));
+  const camera = finalCamera({ viewport, tabs, pointer, events, windows }, edit, map, cameraStage(stage)), { maps, placed, shownTabs } = camera, byId = new Map(tabs.map(tab => [tab.id, tab]));
   // Where a frame shows one sharp instant: where the window starts showing another tab, and a Loop's first frame, as the Final's first.
   const cuts = loop ? [...shownTabs.cuts, loop.start] : shownTabs.cuts;
   // What a cue must leave in view (cueOnTop): each shot while it holds the camera, and each action from
@@ -1050,7 +1050,7 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
     ...camera.segments.flatMap(segment => segment.targets).filter(target => target.still),
     ...[...camera.targets.filter(target => !target.still), ...clickPoints].map(({ t, until, box }) => ({ box, start: t - lead, end: (until ?? t) + hold })),
   ];
-  const framing = { stage, viewport, fps: edit.output.fps };
+  const framing = { stage, fps: edit.output.fps };
   // Window CSS pixels → stage pixels; sprites are rasterized for the closest zoom and mipmapped below it.
   const at = (x, y) => [stage.page.x + x * stage.scale, stage.page.y + y * stage.scale];
   const sharpest = stage.scale * maxZoom * 2;
@@ -1188,7 +1188,7 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
    * the End card. A card shows its own Subtitles.
    */
   const drawTake = (t, cropAt, held = null) => {
-    const viewAt = time => cameraView(cropAt(time), stage, viewport), view = viewAt(t), source = map.sourceAt(t);
+    const viewAt = time => cameraView(cropAt(time), stage), view = viewAt(t), source = map.sourceAt(t);
     const span = compositor.blurs ? exposure(t, edit.output.fps, edit.output.shutter, cuts) : null, startView = span && viewAt(span.start);
     const views = moments(t, span, span ? cameraMoved(startView, view) : 0, spacing).map(time => time === t ? view : viewAt(time));
     // The window's effects are drawn once, under the tab it shows first. Each window carries the masks on its Tab.
@@ -1539,8 +1539,8 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
   return {
     width, height, frames: frameCount, sourceFrames: [...sources.values()].reduce((sum, source) => sum + source.reader.stats().decoded, 0), codec: writer.codec,
     rateControl: writer.rateControl, gpu: compositor.gpu,
-    // 1080p pixels a window CSS pixel covers at zoom 1, for verify to find the camera Render drew (dead-time.js).
-    textScale: textScale(scene.stage),
+    // What the camera knew of the stage, for verify to find the camera Render drew (dead-time.js).
+    stage: cameraStage(scene.stage),
     // How many frames blurred the camera's and the Cursor's motion; a GPU without float render targets blurs none.
     motionBlur: { shutter: compositor.blurs ? shutterOf(edit.output.shutter) : 0, ...(!compositor.blurs && shutterOf(edit.output.shutter) > 0 && { note: 'This GPU cannot render to float textures, so the Final has no motion blur' }), frames: blurred },
     seconds: +((performance.now() - started) / 1000).toFixed(2),
@@ -1777,7 +1777,7 @@ window.cuetakePreview = async ({ sources: sourceUrls, duration, viewport, pointe
       const { timing, voice } = finals[i], moment = momentIn(timing);
       const scene = await createScene(edit, viewport, { pointer, shapes, events, tabs: recorded, elements: followed.elements, windows, favicons }, sizes, frames.get(recorded[0].id).first, voice?.cues ?? [], timing);
       // At `at` the camera moves as in the Final, blurred the same way; otherwise it is wide and still.
-      const wide = { x: 0, y: 0, w: viewport.width, h: viewport.height }, path = at === null ? [] : scene.crops();
+      const { x, y, width: w, height: h } = zoomArea(scene.stage), wide = { x, y, w, h }, path = at === null ? [] : scene.crops();
       for (const { tab } of scene.shown(moment)) scene.upload(tab, frames.get(tab).now);
       scene.draw(moment, path.length ? time => cropAt(path, edit.output.fps, time) : () => wide);
       // Copy before yielding: the WebGL canvas does not keep its drawing buffer.

@@ -761,7 +761,7 @@ export async function verifyTake(directory) {
     // The Loop's span in Final seconds, and each of its files with its size in bytes.
     ...(plan && { loop: { start: timing.take.start + plan.start, end: timing.take.start + plan.end, files: loopFiles } }),
     // Spans of the Take to suggest to the user as Fast-forwards, never applied here.
-    deadTime: deadTime(timeline, edit, map, spokenInFinal.filter(line => cardOf(line) === null), rendered?.textScale),
+    deadTime: deadTime(timeline, edit, map, spokenInFinal.filter(line => cardOf(line) === null), rendered?.stage),
   };
   await writeJson(join(dir, 'verification.json'), verification);
   await writeJson(join(dir, 'project.json'), { ...project, status: 'verified' });
