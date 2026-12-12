@@ -856,9 +856,11 @@ export async function run(d) {
     const popupTimeline = JSON.parse(await fs.readFile(join(popupTake, 'timeline.json'), 'utf8'));
     expect(popupTimeline.events.filter(event => event.type === 'switch')).toEqual([]);
     expect(popupTimeline.events.findLast(event => event.type === 'front')).toMatchObject({ tab: 0 });
-    const [[bar], [pageTop]] = await pixelsAt(browser, await extractFrame(join(popupTake, 'final.mp4'), popupTimeline.duration - 0.1), [[600, 10], [600, 50]]);
-    expect(bar).toBeGreaterThan(233);
-    expect(pageTop).toBeGreaterThan(180);
+    // A strip would show from the first frame, while the camera is still wide (later it zooms on the click):
+    // the chrome above 44 CSS px, and the red page below it, where a strip would push the bar.
+    const [bar, pageTop] = await pixelsAt(browser, await extractFrame(join(popupTake, 'final.mp4'), 0.05), [[600, 10], [600, 60]]);
+    expect(bar[2]).toBeGreaterThan(200);
+    expect(pageTop[0]).toBeGreaterThan(180); expect(pageTop[2]).toBeLessThan(80);
   } finally { await browser.close(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 120_000);
 
