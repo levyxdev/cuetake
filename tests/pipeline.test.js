@@ -809,6 +809,26 @@ test('the Timeline holds each Tab\'s title and favicon as they change, each favi
   expect(plain.favicons).toBeUndefined();
 });
 
+test('a Shortcut d.press pressed with a name carries it into the Timeline; one in another Tab or outside the press does not', () => {
+  const main = { width: 1280, height: 800 };
+  const stopped = { durationSeconds: 6, fronts: [], tabs: [
+    { id: 0, opener: null, opened: 0, closed: null, viewport: main, url: 'https://app.test/', start: 0, navigations: [], titles: [] },
+    { id: 1, opener: 0, opened: 1, closed: null, viewport: main, url: 'https://app.test/', start: 1, navigations: [], titles: [] },
+  ] };
+  const seen = events => ({ pointer: [], shapes: [], events, turned: [], unplaced: [] });
+  const observed = new Map([
+    [0, seen([{ type: 'shortcut', t: 2.03, keys: ['Meta', 'K'] }, { type: 'shortcut', t: 3, keys: ['Enter'] }])],
+    [1, seen([{ type: 'shortcut', t: 2.04, keys: ['Meta', 'K'] }])],
+  ]);
+  const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], named: [{ t: 2, end: 2.1, tab: 0, name: 'Search' }] };
+  const timeline = timelineOf({ url: 'https://app.test/', viewport: main, scale: 2 }, stopped, observed, notes, 50_000);
+  expect(timeline.events.filter(event => event.type === 'shortcut')).toEqual([
+    { type: 'shortcut', t: 2.03, keys: ['Meta', 'K'], tab: 0, name: 'Search' },
+    { type: 'shortcut', t: 2.04, keys: ['Meta', 'K'], tab: 1 },
+    { type: 'shortcut', t: 3, keys: ['Enter'], tab: 0 },
+  ]);
+});
+
 test('Render shows the Tab in front: a tab of the window replaces the page, a popup sits over its opener and animates', () => {
   const tabs = [tab(0, null, 1440, 900), tab(1, 0, 1440, 900, { opened: 2 }), tab(2, 0, 500, 600, { opened: 5, closed: 7 })];
   const events = [{ type: 'click', t: 1, tab: 0 }, { type: 'front', t: 2, tab: 1 }, { type: 'front', t: 4, tab: 0 }, { type: 'front', t: 5, tab: 2 }, { type: 'front', t: 7, tab: 0 }];
@@ -1491,8 +1511,8 @@ test('Dead time needs the Cursor still: not moving, pressing, typing, or showing
     pointer: [[0, 100, 100, 0], [2, 100, 100, 0], [2.5, 150, 100, 0], [3, 200, 100, 0], [4, 200, 100, 0]],
     events: [{ type: 'click', t: 5, end: 5.1, x: 200, y: 100, tab: 0 }, { type: 'type', t: 7, end: 8, tab: 0 }],
   });
-  // Meta+K shows its keycaps for 1.5 s; Enter, pressed alone, shows none but is still a Shortcut.
-  const shortcuts = [{ t: 9, keys: ['Enter'] }, { t: 10, keys: ['Meta', 'K'] }];
+  // Meta+K shows its keycaps for 1.5 s; Enter, pressed alone and hidden by its own `show`, still is a Shortcut.
+  const shortcuts = [{ t: 9, keys: ['Enter'], show: false }, { t: 10, keys: ['Meta', 'K'] }];
   expect(deadIn(timeline, { shortcuts })).toEqual([[0, 2], [3, 5], [5.1, 7], [8, 9], [9, 10]]);
 });
 
@@ -1625,8 +1645,8 @@ test('clicks and drag starts spark for the click effect duration', () => {
   expect(sparksAt(list, false, 1.2)).toEqual([]);
 });
 
-test('a key shows outside a text field, or with Control, Alt or Meta inside one; typing, lone modifiers and repeats do not', () => {
-  const down = (key, code, more = {}) => ({ key, code, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, repeat: false, field: false, ...more });
+test('a key shows outside a text field, or with Control, Alt or Meta inside one, or Enter or Escape acting in one; typing, lone modifiers and repeats do not', () => {
+  const down = (key, code, more = {}) => ({ key, code, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, repeat: false, field: false, multiline: false, ...more });
   expect(shortcutKeys(down('k', 'KeyK', { metaKey: true }))).toEqual(['Meta', 'K']);
   expect(shortcutKeys(down('r', 'KeyR'))).toEqual(['R']);
   expect(shortcutKeys(down('Escape', 'Escape'))).toEqual(['Escape']);
@@ -1637,7 +1657,15 @@ test('a key shows outside a text field, or with Control, Alt or Meta inside one;
   // In a text field only Control, Alt or Meta make a key a Shortcut; Shift is typing a capital.
   expect(shortcutKeys(down('a', 'KeyA', { field: true }))).toBeNull();
   expect(shortcutKeys(down('A', 'KeyA', { field: true, shiftKey: true }))).toBeNull();
-  expect(shortcutKeys(down('Enter', 'Enter', { field: true }))).toBeNull();
+  expect(shortcutKeys(down('Tab', 'Tab', { field: true }))).toBeNull();
+  expect(shortcutKeys(down('Backspace', 'Backspace', { field: true }))).toBeNull();
+  // Enter submits a field of one line, and Escape closes or clears any; in a field of many lines Enter starts a new one.
+  expect(shortcutKeys(down('Enter', 'Enter', { field: true }))).toEqual(['Enter']);
+  expect(shortcutKeys(down('Escape', 'Escape', { field: true }))).toEqual(['Escape']);
+  expect(shortcutKeys(down('Escape', 'Escape', { field: true, multiline: true }))).toEqual(['Escape']);
+  expect(shortcutKeys(down('Enter', 'Enter', { field: true, multiline: true }))).toBeNull();
+  expect(shortcutKeys(down('Enter', 'Enter', { field: true, multiline: true, shiftKey: true }))).toBeNull();
+  expect(shortcutKeys(down('Enter', 'Enter', { field: true, multiline: true, metaKey: true }))).toEqual(['Meta', 'Enter']);
   expect(shortcutKeys(down('a', 'KeyA', { field: true, metaKey: true }))).toEqual(['Meta', 'A']);
   expect(shortcutKeys(down('z', 'KeyZ', { field: true, ctrlKey: true }))).toEqual(['Control', 'Z']);
   expect(shortcutKeys(down('Meta', 'MetaLeft', { metaKey: true }))).toBeNull();
@@ -1658,36 +1686,59 @@ test('keycaps show for their duration, count repeated presses, and a new Shortcu
 
   const track = keycapTrack([{ t: 1, keys: z }, { t: 1.4, keys: z }, { t: 3, keys: k }, { t: 3.5, keys: ['Escape'] }], { duration: 1.5, singleKeys: true });
   expect(track.at(0.9)).toBeNull();
-  // Easing in, it fades up and rises into place.
+  // Easing in, it fades up and pops into place: it grows from 0.85, a little past its size, and settles.
+  expect(track.at(1)).toMatchObject({ opacity: 0, scale: 0.85 });
   expect(track.at(1.06)).toMatchObject({ index: 0, keys: z, count: 1, opacity: expect.closeTo(0.5, 6) });
-  expect(track.at(1.06).rise).toBeGreaterThan(0);
-  expect(track.at(1.2)).toEqual({ index: 0, keys: z, count: 1, opacity: 1, rise: 0 });
+  expect(track.at(1.06).scale).toBeGreaterThan(0.85);
+  expect(track.at(1.1).scale).toBeGreaterThan(1);
+  expect(track.at(1.1).scale).toBeLessThan(1.02);
+  expect(track.at(1.2)).toEqual({ index: 0, keys: z, count: 1, opacity: 1, scale: 1 });
   expect(track.at(1.5)).toMatchObject({ count: 2, opacity: 1 });
   // It fades out over the end of its duration, from the last press.
   expect(track.at(2.775).opacity).toBeCloseTo(0.5);
   expect(track.at(2.95)).toBeNull();
   // A replacement appears at once, without fading the one before out.
   expect(track.at(3.49)).toMatchObject({ index: 1, opacity: 1 });
-  expect(track.at(3.5)).toEqual({ index: 2, keys: ['Escape'], count: 1, opacity: 1, rise: 0 });
+  expect(track.at(3.5)).toEqual({ index: 2, keys: ['Escape'], count: 1, opacity: 1, scale: 1 });
   expect(track.at(5.1)).toBeNull();
   expect(keycapTrack([{ t: 1, keys: k }], false).at(1.2)).toBeNull();
   expect(keycapTrack([{ t: 1, keys: k }], {}).at(2.4)).not.toBeNull();
 });
 
-test('keycaps leave out a key pressed alone unless singleKeys is set', () => {
+test('keycaps show a key pressed alone unless singleKeys is false, and a Shortcut\'s own show overrides it', () => {
   const shortcuts = [{ t: 1, keys: ['Meta', 'K'] }, { t: 3, keys: ['Escape'] }, { t: 5, keys: ['Shift', 'Tab'] }];
-  expect(DEFAULT_STYLE.keycaps.singleKeys).toBe(false);
-  const track = keycapTrack(shortcuts, DEFAULT_STYLE.keycaps);
-  expect(track.shows.map(show => show.keys)).toEqual([['Meta', 'K'], ['Shift', 'Tab']]);
-  expect(track.at(3.2)).toBeNull();
-  expect(keycapTrack(shortcuts, { ...DEFAULT_STYLE.keycaps, singleKeys: true }).at(3.2)).toMatchObject({ keys: ['Escape'] });
+  expect(DEFAULT_STYLE.keycaps.singleKeys).toBe(true);
+  expect(keycapTrack(shortcuts, DEFAULT_STYLE.keycaps).at(3.2)).toMatchObject({ keys: ['Escape'] });
+  const hiding = keycapTrack(shortcuts, { ...DEFAULT_STYLE.keycaps, singleKeys: false });
+  expect(hiding.shows.map(show => show.keys)).toEqual([['Meta', 'K'], ['Shift', 'Tab']]);
+  expect(hiding.at(3.2)).toBeNull();
+  // One Shortcut shown while single keys are hidden, and one hidden while they show.
+  const own = [{ t: 1, keys: ['Meta', 'K'], show: false }, { t: 3, keys: ['Escape'], show: true }, { t: 5, keys: ['Enter'] }];
+  expect(keycapTrack(own, { ...DEFAULT_STYLE.keycaps, singleKeys: false }).shows.map(show => show.keys)).toEqual([['Escape']]);
+  expect(keycapTrack(own, DEFAULT_STYLE.keycaps).shows.map(show => show.keys)).toEqual([['Escape'], ['Enter']]);
+});
+
+test('a Shortcut\'s name shows with its keycaps, and presses count up only under the same name', () => {
+  const k = ['Meta', 'K'];
+  const shows = keycapShows([{ t: 1, keys: k, name: 'Search' }, { t: 1.5, keys: k, name: 'Search' }, { t: 2, keys: k }], 1.5);
+  expect(shows.map(({ t, name, presses }) => ({ t, name, presses }))).toEqual([{ t: 1, name: 'Search', presses: [1, 1.5] }, { t: 2, name: undefined, presses: [2] }]);
+  expect(keycapTrack([{ t: 1, keys: k, name: 'Search' }], DEFAULT_STYLE.keycaps).at(1.2)).toMatchObject({ keys: k, name: 'Search' });
+  // The built-in draws it on a cap of its own after the keys, the whole row still centered.
+  const frame = { width: 1920, height: 1080, window: { x: 0, y: 0, width: 1920, height: 1000 }, count: 1, params: {} };
+  const plain = drawnBoxes(drawKeycaps, { ...frame, keys: k }), named = drawnBoxes(drawKeycaps, { ...frame, keys: k, name: 'Search' });
+  expect(named).toHaveLength(3);
+  expect(named[2].x).toBeGreaterThan(named[1].x + named[1].w);
+  expect((named[0].x + named[2].x + named[2].w) / 2).toBeCloseTo(960, 6);
+  expect(named[0].x).toBeLessThan(plain[0].x);
 });
 
 test('the first Edit shows the Shortcuts the Timeline recorded, and a Look keeps the keycap styling but not them', () => {
   const timeline = { events: [{ type: 'click', t: 1, x: 0, y: 0, box }, { type: 'shortcut', t: 2, keys: ['Meta', 'K'] }, { type: 'type', t: 2, end: 2, box }] };
   const edit = createEdit(scenarioSchema.parse({ name: 'demo', url: 'https://example.com', keycaps: { symbols: false } }), timeline, []);
   expect(edit.shortcuts).toEqual([{ t: 2, keys: ['Meta', 'K'] }]);
-  expect(edit.keycaps).toEqual({ draw: 'keycaps', duration: 1.5, singleKeys: false, symbols: false });
+  expect(edit.keycaps).toEqual({ draw: 'keycaps', duration: 1.5, singleKeys: true, symbols: false });
+  const named = createEdit(scenarioSchema.parse({ name: 'demo', url: 'https://example.com' }), { events: [{ type: 'shortcut', t: 2, keys: ['Meta', 'K'], name: 'Search' }] }, []);
+  expect(named.shortcuts).toEqual([{ t: 2, keys: ['Meta', 'K'], name: 'Search' }]);
   expect(withDefaults({}).shortcuts).toEqual([]);
   const look = lookFromEdit(edit);
   expect(look).not.toHaveProperty('shortcuts');
@@ -1896,19 +1947,25 @@ test.each(feedLooks)('under the $name Look the Subtitles sit 40 below the window
     const left = Math.min(...caps.map(c => c.x)), right = Math.max(...caps.map(c => c.x + c.w));
     expect((left + right) / 2).toBeCloseTo(540, 6);
     expect(Math.min(...caps.map(c => c.y))).toBeGreaterThan(band.y + band.h);
-    // Keycaps rise 12 into place as they appear.
-    expect(Math.max(...caps.map(c => c.y + c.h)) + 12).toBeLessThanOrEqual(clear);
+    // Keycaps pop up about their middle, at most 2% past their size.
+    expect(Math.max(...caps.map(c => c.y + c.h)) + 0.01 * caps[0].h).toBeLessThanOrEqual(clear);
   }
 });
 
-test('under the default styling the Subtitles sit 40 above the Final\'s bottom and keycaps at its bottom right', () => {
+test('under the default styling the Subtitles sit 40 above the Final\'s bottom and keycaps centered just above a row of them', () => {
   const { edit } = forRender(withDefaults({}), tmpdir()), frame = { width: 1920, height: 1080 };
   const window = windowBox(layout(edit, pageViewport, 44));
   const [band] = drawnBoxes(drawSubtitles, { ...frame, window, rows: ['Open the editor.'], params: { ...edit.subtitles, band: '#000000' } });
   expect(band.y + band.h).toBeCloseTo(1080 - 40, 6);
   const caps = drawnBoxes(drawKeycaps, { ...frame, window, keys: ['Meta', 'K'], count: 1, params: edit.keycaps });
-  expect(Math.max(...caps.map(c => c.x + c.w))).toBeCloseTo(1920 - 80, 6);
-  expect(Math.max(...caps.map(c => c.y + c.h))).toBeCloseTo(1080 - 40, 6);
+  const left = Math.min(...caps.map(c => c.x)), right = Math.max(...caps.map(c => c.x + c.w)), bottom = Math.max(...caps.map(c => c.y + c.h));
+  expect((left + right) / 2).toBeCloseTo(960, 6);
+  expect(bottom).toBeCloseTo(1080 - 160, 6);
+  // Clear of a row of Subtitles, popping up past their size included.
+  expect(bottom + 0.01 * caps[0].h).toBeLessThan(band.y);
+  // `align: 'right'` puts them `right` from the Final's right edge.
+  const righted = drawnBoxes(drawKeycaps, { ...frame, window, keys: ['Meta', 'K'], count: 1, params: { ...edit.keycaps, align: 'right' } });
+  expect(Math.max(...righted.map(c => c.x + c.w))).toBeCloseTo(1920 - 80, 6);
 });
 
 test('a cue placed outside the window covers no target, so it stays put while the camera zooms', async () => {
@@ -3485,6 +3542,18 @@ test('a Take of Apps has no browser chrome or address bar by default, unless the
   expect(named.frame.chrome).toEqual({ draw: 'macos' });
 });
 
+test('in a Take of Apps, a new line typed into a field of one line submits it, a Shortcut, and Enter pressed there is one too', async () => {
+  const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] };
+  const d = createAppDirector({ startedAt: Date.now(), helper: fakeHelper(textEdit(), { focused: { role: 'AXTextField' } }) }, notes);
+  await d.type({ x: 100, y: 70 }, 'board\n', { msPerChar: 5 });
+  await d.press('Enter');
+  await d.press('Tab');
+  expect(notes.events.filter(e => e.type === 'shortcut').map(e => e.keys)).toEqual([['Enter'], ['Enter']]);
+  const [typed] = notes.events.filter(e => e.type === 'shortcut'), typing = notes.events.find(e => e.type === 'type');
+  expect(typed.t).toBeGreaterThanOrEqual(typing.t);
+  expect(typed.t).toBeLessThanOrEqual(typing.end);
+});
+
 test('the Director of a Take of Apps keeps time, says Lines, fast-forwards and focuses', async () => {
   const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] };
   const d = createAppDirector({ startedAt: Date.now(), helper: fakeHelper(textEdit()) }, notes);
@@ -4244,14 +4313,16 @@ test('the App Director glides the real pointer at the capture rate, presses wher
   expect(notes.events.map(e => e.type)).toEqual(['click', 'click', 'type']);
   expect(notes.events[2]).toMatchObject({ box: { x: 20, y: 60, width: 1160, height: 680 } });
 
-  // A Shortcut is noted as a page would note it; a key alone in a text field is typing, not a Shortcut.
-  await d.press('Meta+B');
+  // A Shortcut is noted as a page would note it, with the name it is pressed with; a key alone in a text
+  // field is typing, not a Shortcut, unless it acts, as Escape does. In a text area Enter is typing (above).
+  await d.press('Meta+B', { name: 'Bold' });
   await d.press('ArrowLeft');
-  expect(helper.posted.filter(p => p.key).slice(-4).map(p => p.key)).toEqual([
+  await d.press('Escape');
+  expect(helper.posted.filter(p => p.key).slice(-6, -2).map(p => p.key)).toEqual([
     { keyCode: 11, modifiers: ['command'], down: true }, { keyCode: 11, modifiers: ['command'], down: false },
     { keyCode: 123, modifiers: [], down: true }, { keyCode: 123, modifiers: [], down: false },
   ]);
-  expect(notes.events.filter(e => e.type === 'shortcut').map(e => e.keys)).toEqual([['Meta', 'B']]);
+  expect(notes.events.filter(e => e.type === 'shortcut').map(({ keys, name }) => ({ keys, name }))).toEqual([{ keys: ['Meta', 'B'], name: 'Bold' }, { keys: ['Escape'], name: undefined }]);
 
   // A point in Desktop points works where the App exposes no element; a drag notes where it went.
   await d.click({ x: 600, y: 400 });

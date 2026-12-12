@@ -419,7 +419,8 @@ export const FINISH = Symbol('finish');
  * Timed, viewport-aligned interactions shared by all scenarios, moving like a person (see motion.js).
  * `tabs` are the Tabs Capture follows (follow-tabs.js); the Director acts only on the one in front.
  * `notes` collects the camera's focus targets and `wide` windows, each scroll (`scrolls`, { t, end }),
- * each Select All `type` pressed to replace a field's text (`replaced`, { t, end, tab }), each switch
+ * each Select All `type` pressed to replace a field's text (`replaced`, { t, end, tab }), each `press`
+ * given a name (`named`, { t, end, tab, name }), each switch
  * to a tab of the strip (`switches`, { t, press, end, tab, to, x, y }: the glide from `t` to where it aimed
  * in Tab `tab`'s CSS pixels, the press from `press` to `end`, bringing in Tab `to`),
  * where each Line starts (`said`),
@@ -432,8 +433,8 @@ export const FINISH = Symbol('finish');
  * page change (clockOf, cameraFree).
  */
 export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1, seed = 1, signal, edit = DEFAULT_STYLE }, notes) {
-  const { wide: wideWindows, pointer, elements = [], masks = [], scrolls = [], replaced = [], switches = [] } = notes;
-  Object.assign(notes, { elements, masks, scrolls, replaced, switches });
+  const { wide: wideWindows, pointer, elements = [], masks = [], scrolls = [], replaced = [], named = [], switches = [] } = notes;
+  Object.assign(notes, { elements, masks, scrolls, replaced, named, switches });
   const rand = random(seed), first = tabs.front;
   // Its own stream, so where the hand rests leaves every move, pause and keystroke a seed picks as it was.
   let cursor = { ...restSpot(first.viewport, random(seed)), tab: first.id };
@@ -608,12 +609,18 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
       await pause('afterRelease');
     });
   }
-  /** Presses a key or combination, such as 'Meta+K', on whatever has focus; the Final shows it as keycaps. */
+  /**
+   * Presses a key or combination on whatever has focus; the page sees it, and a Shortcut reaches the
+   * Timeline from there. A `name` is noted with the span of the press (`named`), for the Shortcut in it.
+   */
   function press(keys, opts) {
-    return act(options(opts), async () => {
+    const { name, ...rest } = options(opts);
+    return act(rest, async () => {
       const { page } = await inFront();
       await pause('beforeKey');
+      const start = time();
       await page.keyboard.press(keys, { delay: pauseMs('press', speed, rand) }).catch(error => { if (!page.isClosed()) throw error; });
+      if (name) named.push({ t: start, end: time(), tab: tabs.front.id, name: String(name) });
       await pause('afterKey');
     });
   }

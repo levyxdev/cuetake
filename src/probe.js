@@ -1,4 +1,4 @@
-import { shortcutKeys } from './shortcuts.js';
+import { shortcutKeys, typesIn } from './shortcuts.js';
 import { contentOf } from './frames.js';
 import { isPassageMatch } from './masks.js';
 
@@ -92,7 +92,8 @@ function probe(contentOf, textField, passagePattern, passageLines) {
   on('keydown', e => {
     const element = focused();
     const { key, code, ctrlKey, altKey, shiftKey, metaKey, repeat } = e;
-    send({ kind: 'key', ms: at(e), ...framed(element), key, code, ctrlKey, altKey, shiftKey, metaKey, repeat, field: Boolean(element && textField(element)) });
+    const field = Boolean(element && textField(element)), multiline = field && (element.isContentEditable || element.localName === 'textarea');
+    send({ kind: 'key', ms: at(e), ...framed(element), key, code, ctrlKey, altKey, shiftKey, metaKey, repeat, field, multiline });
     sampleShape(at(e));
   });
   on('keyup', e => sampleShape(at(e)));
@@ -469,18 +470,18 @@ export async function collectTimeline(page, startedAtMs) {
       ? { type: 'drag', t: t(down.ms), end: t(up.ms), from: { x: down.x, y: down.y }, to: { x: up.x, y: up.y }, ...text }
       : { type: 'click', t: t(down.ms), end: t(up?.ms ?? down.ms), x: down.x, y: down.y, box: down.box, ...text, ...(down.button === 'right' && { button: 'right' }) });
   }
-  // Consecutive keys into the same field within a second form one typing burst.
+  // Consecutive keys typed into the same field within a second form one typing burst, which the camera
+  // follows. A Shortcut is no typing: it acts, often by opening something other than the element it was pressed on.
   const keys = raw.keys.filter(k => k.ms >= startedAtMs), typing = [];
   for (const key of keys) {
+    const shown = shortcutKeys(key);
+    if (shown) events.push({ type: 'shortcut', t: t(key.ms), keys: shown });
+    if (!typesIn(key)) continue;
     const last = typing.at(-1);
     if (last && t(key.ms) - last.end <= 1 && JSON.stringify(last.box) === JSON.stringify(key.box)) last.end = t(key.ms);
     else typing.push({ type: 'type', t: t(key.ms), end: t(key.ms), box: key.box, ...(key.fontSize !== undefined && { fontSize: key.fontSize }) });
   }
   events.push(...typing);
-  for (const key of keys) {
-    const shown = shortcutKeys(key);
-    if (shown) events.push({ type: 'shortcut', t: t(key.ms), keys: shown });
-  }
   const before = raw.shapes.filter(([ms]) => ms < startedAtMs).at(-1);
   const shapes = [...(before ? [[0, before[1]]] : []), ...raw.shapes.filter(([ms]) => ms >= startedAtMs).map(([ms, shape]) => [t(ms), shape])];
   const times = list => [...new Set(list.filter(ms => ms >= startedAtMs).map(t))];

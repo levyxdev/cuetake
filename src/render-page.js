@@ -1181,7 +1181,7 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
     return [left, top, Math.max(0, Math.min(stage.width, Math.max(...points.map(p => p[0]))) - left), Math.max(0, Math.min(stage.height, Math.max(...points.map(p => p[1]))) - top)];
   };
   const effectTextures = [];
-  let subtitleTexture = null, shown = -1, shownOnCard = null, top = false, raise = 0, keycapTexture = null, keycapsShown = null, badgeTexture = null, badgeShown = null;
+  let subtitleTexture = null, shown = -1, shownOnCard = null, top = false, raise = 0, keycapTexture = null, keycapsShown = null, keycapMiddle = null, badgeTexture = null, badgeShown = null;
   /**
    * Draws the Take at Final time `t` into the compositor's frame, with its Subtitles unless `held`: the frame
    * a card holds, `first` for the Start card, without the Title, which comes in with the Take, or `last` for
@@ -1212,9 +1212,14 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
       raise = top ? stage.height - 2 * area[1] - area[3] : 0;
     }
     shown = cue;
-    // Each show is drawn once, and again when its count goes up; CueTake fades it and lifts it into place.
+    // Each show is drawn once, and again when its count goes up; CueTake fades it in and grows it into
+    // place about the middle of what it drew (keycapMiddle), so it pops up where the viewer will read it.
     const keycap = keycapDrawing && keys.at(t), drawnAs = keycap && `${keycap.index}×${keycap.count}`;
-    if (keycap && drawnAs !== keycapsShown) keycapTexture = compositor.sprite(keycapDrawing.canvas({ keys: keycap.keys, count: keycap.count }), keycapTexture, false);
+    if (keycap && drawnAs !== keycapsShown) {
+      const canvas = keycapDrawing.canvas({ keys: keycap.keys, ...(keycap.name && { name: keycap.name }), count: keycap.count }), area = drawnArea(canvas);
+      keycapTexture = compositor.sprite(canvas, keycapTexture, false);
+      keycapMiddle = area ? [area[0] + area[2] / 2, area[1] + area[3] / 2] : [stage.width / 2, stage.height / 2];
+    }
     keycapsShown = drawnAs ?? keycapsShown;
     // A badge is drawn once per rate; CueTake fades it in and out with its span.
     const badge = badgeDrawing && badgeAt(map, t, fastForwardBadge.minSeconds);
@@ -1229,7 +1234,10 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
       return [effectTextures[i], [...at(press.x - effect.reach, press.y - effect.reach), 2 * effect.reach * stage.scale, 2 * effect.reach * stage.scale]];
     });
     compositor.frame(views, shownNow, draw => { for (const [texture, rect] of sparks) draw(texture, rect); }, cursors, cursors.length > 1 ? areaOf(cursors) : null, cue >= 0 || keycap || badge ? draw => {
-      if (keycap) draw(keycapTexture, [0, keycap.rise * unit, stage.width, stage.height], keycap.opacity);
+      if (keycap) {
+        const [mx, my] = keycapMiddle, k = keycap.scale;
+        draw(keycapTexture, [mx * (1 - k), my * (1 - k), stage.width * k, stage.height * k], keycap.opacity);
+      }
       if (badge) draw(badgeTexture, [0, 0, stage.width, stage.height], badge.opacity);
       if (cue >= 0) draw(subtitleTexture, [0, raise, stage.width, stage.height]);
     } : null, title && held !== 'first' && { sheet: title, time: t - timing.take.start, duration: timing.take.end - timing.take.start });
@@ -1554,7 +1562,7 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
     })) }),
     // How long finding each masked element in its Source's frames took (follow.js).
     ...(followed.seconds !== null && { following: { seconds: followed.seconds } }),
-    ...(scene.keycapShows.length && { keycaps: scene.keycapShows.map((show, i) => ({ t: show.t, keys: show.keys, presses: show.presses.length, frames: keycapFrames[i] ?? null })) }),
+    ...(scene.keycapShows.length && { keycaps: scene.keycapShows.map((show, i) => ({ t: show.t, keys: show.keys, ...(show.name && { name: show.name }), presses: show.presses.length, frames: keycapFrames[i] ?? null })) }),
     // `encoderDelay`: the samples the encoder delays its input by (AAC's priming), which the MP4's edit list skips.
     ...(audio && { audio: { codec: audio.codec, sampleRate: SAMPLE_RATE, channels: 1, bitrate: AUDIO_BITRATE, encoderDelay: audio.delay } }),
     // Where the viewer hears the Sound, in Final seconds.

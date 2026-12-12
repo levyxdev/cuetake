@@ -41,9 +41,9 @@ export const DEFAULT_STYLE = {
   // With `inWindow` the camera zooms inside the window's box at zoom 1 instead of across the Final (stage.js).
   camera: { maxZoom: 3, minZoom: 1.2, textSize: 40, appTextSize: 13, padding: 36, margin: 48, lead: 0.6, hold: 1.5, chainGap: 2, response: 0.6, rest: 0.3, follow: true, endWide: 1.5, inWindow: false },
   // Shortcuts show as keycaps over the Final, outside the camera, for `duration` seconds after each
-  // press; presses of the same keys meanwhile count up. A key pressed without Control, Alt, Shift or
-  // Meta shows only with `singleKeys`. `false` shows none.
-  keycaps: { draw: 'keycaps', duration: 1.5, singleKeys: false },
+  // press; presses of the same keys meanwhile count up. `singleKeys: false` hides a key pressed without
+  // Control, Alt, Shift or Meta; a Shortcut's own `show` overrides it. `false` shows none.
+  keycaps: { draw: 'keycaps', duration: 1.5, singleKeys: true },
   // Drawn over the Final, outside the camera, while a Line is spoken; `burn: false` keeps them to the
   // subtitle files. A cue over the window that would cover a target the camera frames, or the point a click
   // lands on, moves to the top; one outside the window, such as one placed `below` it, stays put. Rows hold up to `maxChars`, by default what fits 90% of the Final's width at `fontSize`
@@ -181,8 +181,8 @@ export function addressBar(config, timeline) {
 /**
  * The first Edit of a Take. Each Line starts where the Scenario said it (`d.say`); its text, audio and
  * word timings stay in the Take's Narration, since they change only with new audio. The Shortcuts the
- * Timeline recorded are the ones shown, so one can be relabeled or removed without recording again, and
- * so are the waits the Scenario fast-forwarded (`d.fastForward`), so one can be retimed (time-map.js),
+ * Timeline recorded are the ones shown, so one can be relabeled, named, hidden or shown (`show`)
+ * without recording again, and so are the waits the Scenario fast-forwarded (`d.fastForward`), so one can be retimed (time-map.js),
  * the elements it masked (`d.mask`), so a mask can be retimed, restyled or removed (masks.js), and
  * where it hid the Cursor (`d.hideCursor`), so a span can be retimed or removed (cursor.js), and where
  * the viewer hears the Sound (`d.unmute`), so a span can be retimed, removed or added (sound.js). The
@@ -195,7 +195,7 @@ export function createEdit(config, timeline, focus, wide = []) {
     // of Apps shows the App's own windows, without chrome, unless the config names one (ADR 0009).
     frame: config.app ? { chrome: false, ...config.frame } : { ...config.frame, ...addressBar(config, timeline) },
     camera: { ...config.camera, targets: cameraTargets(timeline, focus, wide), scrolls: timeline.events.filter(event => event.type === 'scroll').map(({ t, end }) => ({ start: t, end })) }, tabs: config.tabs,
-    shortcuts: timeline.events.filter(event => event.type === 'shortcut').map(({ t, keys }) => ({ t, keys })),
+    shortcuts: timeline.events.filter(event => event.type === 'shortcut').map(({ t, keys, name }) => ({ t, keys, ...(name && { name }) })),
     fastForward: timeline.events.filter(event => event.type === 'fastForward').map(({ t, end, rate, badge }) => ({ start: t, end, rate, ...(badge !== undefined && { badge }) })),
     cursorHidden: spansOf(timeline, 'cursorHidden'),
     sound: { heard: spansOf(timeline, 'soundHeard') },

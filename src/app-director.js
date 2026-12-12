@@ -8,9 +8,11 @@ import { macKeys } from './mac-keys.js';
 import { shortcutKeys } from './shortcuts.js';
 import { withWebViews } from './web-views.js';
 
-// The AX roles of an element that takes typing, where a key pressed alone is typing, not a Shortcut.
+// The AX roles of an element that takes typing, where a key pressed alone is typing, not a Shortcut,
+// unless it acts (shortcuts.js); in a text area, which takes more than one line, Enter is typing too.
 const FIELDS = new Set(['AXTextField', 'AXTextArea', 'AXComboBox', 'AXSearchField']);
 const isField = ({ role, subrole } = {}) => FIELDS.has(role) || FIELDS.has(subrole);
+const fieldOf = element => ({ field: isField(element), multiline: element?.role === 'AXTextArea' || element?.subrole === 'AXTextArea' });
 // Characters typed as their key, since a text field takes them as a key press, not as text.
 const TYPED_AS_KEYS = { '\n': 'Enter', '\t': 'Tab' };
 // How many times d.scroll turns toward a passage the App has not laid out before it searches for it instead.
@@ -188,15 +190,19 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     await wait(hold);
     await helper.request({ key: { keyCode, modifiers, down: false } });
   }
-  /** Presses a key or combination, such as 'Meta+K', on whatever has focus; the Final shows a Shortcut as keycaps. */
+  /**
+   * Presses a key or combination, such as 'Meta+K', on whatever has focus; the Final shows a Shortcut as
+   * keycaps, with its `name`, if given, after them.
+   */
   function press(keys, opts) {
-    return act(options(opts), async () => {
+    const { name, ...rest } = options(opts);
+    return act(rest, async () => {
       const { down: keydown } = macKeys(keys);
       await pause('beforeKey');
       const focused = await helper.request({ focused: {} }) ?? {}, t = now();
       await key(keys, pauseMs('press', speed, rand));
-      const shown = shortcutKeys({ ...keydown, field: isField(focused) });
-      if (shown) notes.events.push({ type: 'shortcut', t, keys: shown });
+      const shown = shortcutKeys({ ...keydown, ...fieldOf(focused) });
+      if (shown) notes.events.push({ type: 'shortcut', t, keys: shown, ...(name && { name: String(name) }) });
       await pause('afterKey');
     });
   }
@@ -238,9 +244,12 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
         await pause('afterKey');
         if (!chars.length) await key('Backspace', 0);
       }
+      // A new line typed into a field of one line submits it, a Shortcut, as when pressed (shortcuts.js).
+      const into = chars.includes('\n') ? fieldOf(await helper.request({ focused: {} }) ?? {}) : null;
       const t = now();
       for (let i = 0; i < chars.length; i++) {
         if (i) await wait(delays[i - 1]);
+        if (chars[i] === '\n' && shortcutKeys({ ...macKeys('Enter').down, ...into })) notes.events.push({ type: 'shortcut', t: now(), keys: ['Enter'] });
         if (TYPED_AS_KEYS[chars[i]]) await key(TYPED_AS_KEYS[chars[i]], 0);
         else await helper.request({ text: chars[i] });
       }

@@ -34,7 +34,7 @@ The Director already pauses like a person around each press and key, so consecut
 
 ## Camera
 
-The camera works like Screen Studio's auto zoom. It follows the clicks, typing and drags the page observed, whether they came from the Director or from Playwright input directly, and in any frame: input inside an iframe, such as an embedded checkout or sign-in, is placed where the iframe shows on the page, through scrolling, fixed positioning and scaling. An iframe that is rotated, skewed or 3D-transformed is placed as if it were only scaled, and verification warns; record once it is upright, after any opening animation.
+The camera works like Screen Studio's auto zoom. It follows the clicks, typing into text fields and drags the page observed, whether they came from the Director or from Playwright input directly, and in any frame: input inside an iframe, such as an embedded checkout or sign-in, is placed where the iframe shows on the page, through scrolling, fixed positioning and scaling. An iframe that is rotated, skewed or 3D-transformed is placed as if it were only scaled, and verification warns; record once it is upright, after any opening animation. A Shortcut draws no zoom: what it opens is rarely where it was pressed, so the camera follows the next action, such as typing into the search it opened ([scenarios.md](scenarios.md)).
 
 - It arrives `lead` (0.6) seconds before each action, so the zoom is in place when the action happens.
 - Actions whose zoom windows sit within `chainGap` (2) seconds share one zoom segment: the camera stays zoomed and moves between them instead of zooming out and back in, except across a scroll, a page change or a Tab switch. A segment holds one zoom, the closest that fits every target in it.

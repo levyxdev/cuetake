@@ -193,6 +193,10 @@ export function timelineOf(take, stopped, observed, notes, startedAtMs) {
   // The Select All d.type pressed to replace a field's text is typing, not a Shortcut. The page timed it by its own clock.
   const selectedAll = event => event.type === 'shortcut' && isSelectAll(event.keys)
     && (notes.replaced ?? []).some(({ t, end, tab }) => tab === event.tab && event.t >= t - CLOCK_SLACK_S && event.t <= end + CLOCK_SLACK_S);
+  // A Shortcut d.press pressed with a name carries it. The page timed the key by its own clock.
+  const nameOf = event => event.type === 'shortcut'
+    && (notes.named ?? []).find(({ t, end, tab }) => tab === event.tab && event.t >= t - CLOCK_SLACK_S && event.t <= end + CLOCK_SLACK_S)?.name;
+  const named = event => { const name = nameOf(event); return name ? { ...event, name } : event; };
   // Each Tab's title and favicon as its page changed them; each favicon, a data URL, is kept once and named by its index.
   const favicons = [];
   const faviconOf = url => {
@@ -206,7 +210,7 @@ export function timelineOf(take, stopped, observed, notes, startedAtMs) {
     tabs: stopped.tabs.map(({ id, opener, opened, closed, viewport, url, start }) => ({ id, opener, opened, closed, viewport, url, start })),
     pointer: pointer.sort((a, b) => a[0] - b[0]), shapes, ...(favicons.length && { favicons }), ...((frameInput.turned.length || frameInput.unplaced.length) && { frameInput }), ...(elements.length && { elements }),
     events: [
-      ...[...observed].flatMap(([tab, seen]) => inTab(seen.events, tab)).filter(event => !selectedAll(event)),
+      ...[...observed].flatMap(([tab, seen]) => inTab(seen.events, tab)).filter(event => !selectedAll(event)).map(named),
       ...notes.focus.map(f => ({ type: 'focus', ...f })), ...notes.said.map(line => ({ type: 'say', ...line })), ...notes.forwarded.map(span => ({ type: 'fastForward', ...span })), ...(notes.masks ?? []).map(mask => ({ type: 'mask', ...mask })),
       ...(notes.scrolls ?? []).map(span => ({ type: 'scroll', ...span })), ...(notes.hidden ?? []).map(span => ({ type: 'cursorHidden', ...span })),
       ...(notes.heard ?? []).map(span => ({ type: 'soundHeard', ...span })),
