@@ -1,0 +1,34 @@
+// The keyboard beats of showcase.mjs on their own: typing filters a table, typing over the query, then ⌘K
+// opens a command palette and Enter in it routes to the Board without a reload. About 11 s. Check:
+// - #130: whether a viewer notices ⌘K and the Enter that changes the page (keycaps, single keys).
+// - #117: the second `type` types over the field without clicking it again.
+// Same Orbit fixture and Look as showcase.mjs, which this borrows.
+import { config as showcase } from './showcase.mjs';
+export { prepare } from './showcase.mjs';
+
+export const config = { ...showcase, name: 'showcase-keys' };
+
+export async function run(d) {
+  const page = d.page;
+  await d.wait(800);
+
+  // Type, then type over: the search filters the releases, then narrows them again.
+  const q = page.getByLabel('Search releases');
+  await d.type(q, 'v2.5');
+  await d.wait(1000);
+  await d.type(q, 'v2.4', { replace: true });
+  const rows = await page.locator('#releases tr:not([hidden])').count();
+  if (rows !== 2) throw new Error(`The search for v2.4 shows ${rows} rows`);
+  await d.wait(1200);
+
+  // Palette: a Shortcut opens it, a query picks Board, Enter routes there.
+  await d.press('Meta+K');
+  const cmd = page.getByLabel('Command');
+  await cmd.waitFor();
+  await d.type(cmd, 'board');
+  await d.wait(500);
+  await d.press('Enter');
+  await page.locator('#board').waitFor();
+  await d.wait(1800);
+  return { releasesShown: rows, path: new URL(page.url()).pathname };
+}
