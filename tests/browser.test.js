@@ -823,28 +823,27 @@ export async function run(d) {
     expect(back).toMatchObject({ tab: 0 });
     expect(back.t).toBeGreaterThanOrEqual(glide.end);
     const opened = timeline.tabs[1].opened;
-    // The bar's row holds the tabs from x 80, the one in front, a white address field, twice as wide as the
-    // other, a grey tab: alone, the first tab spans 80 to 500; with the second in front, 80 to 261 and
-    // 267 to 628; with the first back in front, 80 to 441 and 447 to 628. Each favicon is 10 px into its tab.
+    // Alone, the first tab is the address field, white, centered from 80 to 560; with the second, the two share
+    // the row, 80 to 351 and 357 to 628, the one in front white and the other grey. Each favicon is 10 px into
+    // its tab.
     const fill = ([r]) => r > 238 ? 'front' : 'behind';
     const green = ([r, g, b]) => g > 150 && r < 80 && b < 80, blue = ([r, g, b]) => b > 150 && r < 80 && g < 80;
-    // Points in the Final: the first tab's fill and favicon, the second's favicon where it opens in front and
-    // where it moves behind, the second's fill, and the page.
-    const points = [[240, 11], [98, 22], [284, 22], [465, 22], [600, 11], [320, 300]];
+    // Points in the Final: the first tab's fill and favicon, the second's favicon and fill, and the page.
+    const points = [[240, 11], [98, 22], [375, 22], [600, 11], [320, 300]];
     // From the first frame the bar holds the first tab alone, in front.
-    const [first, firstIcon, opening, , , page] = await pixelsAt(browser, await extractFrame(final, 0.05), points);
+    const [first, firstIcon, opening, , page] = await pixelsAt(browser, await extractFrame(final, 0.05), points);
     expect(fill(first)).toBe('front'); expect(green(firstIcon)).toBe(true); expect(blue(opening)).toBe(false);
     expect(page[0]).toBeGreaterThan(180);
     // The new tab appears as it opens, in front.
-    const [behind, behindIcon, secondIcon, , second, docs] = await pixelsAt(browser, await extractFrame(final, opened + 0.3), points);
+    const [behind, behindIcon, secondIcon, second, docs] = await pixelsAt(browser, await extractFrame(final, opened + 0.3), points);
     expect(fill(behind)).toBe('behind'); expect(green(behindIcon)).toBe(true); expect(blue(secondIcon)).toBe(true);
     expect(fill(second)).toBe('front'); expect(docs[2]).toBeGreaterThan(180);
-    // The Cursor presses the first tab, centered on 170, 22, while the window still shows the second, which
+    // The Cursor presses the first tab, centered on 215, 22, while the window still shows the second, which
     // then gives way to the first.
-    const [onTab, still] = await pixelsAt(browser, await extractFrame(final, (glide.press + glide.end) / 2), [[170, 22], [320, 300]]);
+    const [onTab, still] = await pixelsAt(browser, await extractFrame(final, (glide.press + glide.end) / 2), [[215, 22], [320, 300]]);
     expect(onTab[0]).toBeGreaterThan(200); expect(onTab[1]).toBeLessThan(80); expect(onTab[2]).toBeGreaterThan(200);
     expect(still[2]).toBeGreaterThan(180);
-    const [front, , , movedIcon, moved, shown] = await pixelsAt(browser, await extractFrame(final, back.t + 0.15), points);
+    const [front, , movedIcon, moved, shown] = await pixelsAt(browser, await extractFrame(final, back.t + 0.15), points);
     expect(fill(front)).toBe('front'); expect(blue(movedIcon)).toBe(true); expect(fill(moved)).toBe('behind');
     expect(shown[0]).toBeGreaterThan(180); expect(shown[2]).toBeLessThan(80);
 
@@ -866,7 +865,7 @@ export async function run(d) {
     expect(popupTimeline.events.filter(event => event.type === 'switch')).toEqual([]);
     expect(popupTimeline.events.findLast(event => event.type === 'front')).toMatchObject({ tab: 0 });
     // Tabs would show from the first frame, while the camera is still wide (later it zooms on the click): the
-    // first tab's favicon at 98, 22, where the bar alone is grey, left of its centered address field.
+    // first tab's favicon at 98, 22, where the address field alone is white.
     const [[r, g, b], pageTop] = await pixelsAt(browser, await extractFrame(join(popupTake, 'final.mp4'), 0.05), [[98, 22], [600, 60]]);
     expect(Math.max(r, g, b) - Math.min(r, g, b)).toBeLessThan(30); expect(r).toBeGreaterThan(200);
     expect(pageTop[0]).toBeGreaterThan(180); expect(pageTop[2]).toBeLessThan(80);

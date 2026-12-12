@@ -4,19 +4,45 @@
 // rounded top.
 export const height = 44;
 
-const LIGHTS = 80, RIGHT = 12, GAP = 6, TOP = 7, TAB = 200, FRONT = 420, CORNER = 8;
+const LIGHTS = 80, RIGHT = 12, GAP = 6, TOP = 7, FIELD = 480, FIELD_HEIGHT = 28, FRONT_MIN = 260, TAB_MIN = 110, CORNER = 8;
+
+/** The address field alone in the bar: centered, up to FIELD px, narrower in a narrow window, such as a popup's, to stay clear of the lights. */
+function lone(width) {
+  const w = Math.min(FIELD, width - 160);
+  return { x: (width - w) / 2, y: (height - FIELD_HEIGHT) / 2, width: w, height: FIELD_HEIGHT };
+}
 
 /**
- * Where the bar draws each of `count` tabs in a window `width` CSS px wide, the tab at `front` in front:
- * { x, y, width, height } from the bar's top left. The tab in front, which holds the address, takes two
- * shares of the row and each other tab one, up to FRONT and TAB px.
+ * Each of `count` tabs, the one at `front` in front, in a bar `width` CSS px wide, and the row they show in,
+ * from `left` to `right`. One tab is the address field alone. Several share the row evenly, the tab in
+ * front at least FRONT_MIN px and the others at least TAB_MIN; where they cannot all fit, the row is
+ * scrolled just enough to show the tab in front whole, and the tabs past its ends are cut off.
  */
-export function tabBoxes(width, count, front) {
-  const room = Math.max(0, width - LIGHTS - RIGHT - GAP * (count - 1)), share = room / (count + 1);
-  const widths = Array.from({ length: count }, (_, i) => i === front ? Math.min(FRONT, 2 * share) : Math.min(TAB, share));
-  let x = LIGHTS;
-  return widths.map(w => { const box = { x, y: TOP, width: w, height: height - 2 * TOP }; x += w + GAP; return box; });
+function rowOf(width, count, front) {
+  if (count === 1) return { boxes: [lone(width)], left: 0, right: width };
+  const left = LIGHTS, right = width - RIGHT, room = Math.max(0, right - left - GAP * (count - 1));
+  const first = Math.min(Math.max(room / count, FRONT_MIN), room), rest = Math.max(TAB_MIN, (room - first) / (count - 1));
+  let x = left;
+  const boxes = Array.from({ length: count }, (_, i) => {
+    const box = { x, y: TOP, width: i === front ? first : rest, height: height - 2 * TOP };
+    x += box.width + GAP;
+    return box;
+  });
+  const shown = boxes[front], shift = Math.max(0, Math.min(shown.x + shown.width - right, shown.x - left));
+  return { boxes: boxes.map(box => ({ ...box, x: box.x - shift })), left, right };
 }
+
+/** The part of each box inside the row, a tab cut off wholly as no width at the row's end. */
+const visible = ({ boxes, left, right }) => boxes.map(box => {
+  const x = Math.min(Math.max(box.x, left), right), end = Math.max(Math.min(box.x + box.width, right), left);
+  return { ...box, x, width: end - x };
+});
+
+/**
+ * Where the bar shows each of `count` tabs in a window `width` CSS px wide, the tab at `front` in front:
+ * { x, y, width, height } from the bar's top left, the part of each tab the row shows.
+ */
+export const tabBoxes = (width, count, front) => visible(rowOf(width, count, front));
 
 /** `text` cut with an ellipsis to fit `room` px in the context's font. */
 function fitted(ctx, text, room) {
@@ -34,11 +60,11 @@ function lights(ctx) {
 }
 
 /**
- * The address field's rounded box, and in it a padlock and `url`, centered right of `inset` px: a pill alone
- * in the bar, or the tab in front, with a tab's corners, its favicon in the inset and `url` cut to fit.
+ * The address field's rounded box, and in it a padlock and `url`, centered right of `inset` px: as a tab,
+ * its favicon in the inset and `url` cut to fit.
  */
-function field(ctx, { x, y, width: w, height: h }, url, t, inset = 0) {
-  ctx.beginPath(); ctx.roundRect(x, y, w, h, inset ? CORNER : h / 2);
+function field(ctx, { x, y, width: w, height: h }, url, t, inset = 0, radius = h / 2) {
+  ctx.beginPath(); ctx.roundRect(x, y, w, h, radius);
   ctx.fillStyle = t.field; ctx.fill(); ctx.strokeStyle = t.fieldLine; ctx.lineWidth = 0.8; ctx.stroke();
   ctx.font = '13px system-ui, -apple-system, sans-serif'; ctx.textBaseline = 'middle';
   const text = inset ? fitted(ctx, url, w - inset - 40) : url, left = x + inset + (w - inset) / 2 - (ctx.measureText(text).width + 16) / 2, middle = y + h / 2;
@@ -56,12 +82,16 @@ function icon(ctx, favicon, x, middle, t) {
   ctx.ellipse(x + 8, middle, 2.8, 6.5, 0, 0, 2 * Math.PI); ctx.stroke();
 }
 
-/** Each tab with its favicon: the tab in front as the address field showing `url`, each other with its title. */
+/**
+ * Each tab with its favicon: the tab in front as the address field showing `url`, a pill when alone, each
+ * other with its title. Returns the part of each tab the row shows.
+ */
 function row(ctx, width, url, tabs, t) {
-  const boxes = tabBoxes(width, tabs.length, tabs.findIndex(tab => tab.front));
+  const laid = rowOf(width, tabs.length, tabs.findIndex(tab => tab.front));
+  ctx.save(); ctx.beginPath(); ctx.rect(laid.left, 0, laid.right - laid.left, height); ctx.clip();
   tabs.forEach((tab, i) => {
-    const box = boxes[i], middle = box.y + box.height / 2;
-    if (tab.front) field(ctx, box, url, t, 26);
+    const box = laid.boxes[i], middle = box.y + box.height / 2;
+    if (tab.front) field(ctx, box, url, t, 26, tabs.length === 1 ? box.height / 2 : CORNER);
     else {
       ctx.beginPath(); ctx.roundRect(box.x, box.y, box.width, box.height, CORNER);
       ctx.fillStyle = t.tab; ctx.fill();
@@ -70,7 +100,8 @@ function row(ctx, width, url, tabs, t) {
     }
     icon(ctx, tab.favicon, box.x + 10, middle, t);
   });
-  return boxes;
+  ctx.restore();
+  return visible(laid);
 }
 
 export function draw(ctx, { width, url, tabs, params }) {
@@ -82,7 +113,5 @@ export function draw(ctx, { width, url, tabs, params }) {
   lights(ctx);
   // Where each tab is, so CueTake presses the one a switch brings in front.
   if (tabs) return row(ctx, width, url, tabs, t);
-  // The field narrows in a narrow window, such as a popup's, to stay clear of the lights.
-  const w = Math.min(420, width - 160), h = 28;
-  field(ctx, { x: (width - w) / 2, y: (height - h) / 2, width: w, height: h }, url, t);
+  field(ctx, lone(width), url, t);
 }
