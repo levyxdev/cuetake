@@ -15,7 +15,7 @@ import { startDesktop } from './app-capture.js';
 import { desktopWarnings } from './desktop.js';
 import { collectTimeline } from './probe.js';
 import { isSelectAll } from './shortcuts.js';
-import { createEdit, evenSize, merge, withContent, withDefaults } from './edit.js';
+import { createEdit, DEFAULT_STYLE, evenSize, merge, withContent, withDefaults } from './edit.js';
 import { loadLook, lookParts, resolvedLook, applyLook, lookFromEdit, saveLook, summarize } from './look.js';
 import { ensureHome } from './home.js';
 import { absolute, BUILTINS, bundle, forRender } from './styles.js';
@@ -153,6 +153,23 @@ function voicedLines(edit, narration, dir) {
 export function captureScale(chosen, gpu) {
   if (chosen !== undefined) return { resolutionScale: chosen, lowered: false };
   return gpu?.accelerated === false ? { resolutionScale: 1, lowered: true } : { resolutionScale: CAPTURE_SCALE, lowered: false };
+}
+
+/** The short side of a Final composed where Chromium draws without a GPU, in output pixels. */
+const UNACCELERATED_SHORT_SIDE = 1080;
+/**
+ * The Final's size for the first Edit: `config.output` (the Scenario's over its Look's) over the default.
+ * Where Chromium draws without a GPU, Render composes on the CPU, several times slower at 4K, and the
+ * Source is most often captured at resolutionScale 1 (captureScale), so a larger Final adds little of
+ * the page: unless the
+ * Scenario itself (`own`) names a width or height, a short side over 1080 comes down to 1080, keeping
+ * the proportions.
+ */
+export function finalOutput(config, own, gpu) {
+  const output = { ...DEFAULT_STYLE.output, ...config.output }, { width, height } = output;
+  const chosen = own?.output?.width !== undefined || own?.output?.height !== undefined;
+  if (chosen || gpu?.accelerated !== false || Math.min(width, height) <= UNACCELERATED_SHORT_SIDE) return { width, height, lowered: false };
+  return { ...outputSize(atShortSide({ output }, UNACCELERATED_SHORT_SIDE)), lowered: true };
 }
 
 /** Seconds the page's clock may differ from the Director's when both time one key press. */
@@ -410,6 +427,8 @@ export async function recordScenario(scenarioPath, outputDir, options = {}) {
   const gpu = ready.checks.find(check => check.name === 'gpu');
   const { resolutionScale, lowered } = config.app ? { resolutionScale: config.capture.resolutionScale, lowered: false } : captureScale(given.capture?.resolutionScale, gpu);
   config.capture.resolutionScale = resolutionScale;
+  const final = config.app ? { lowered: false } : finalOutput(config, scenario.config, gpu);
+  if (final.lowered) config.output = { ...config.output, width: final.width, height: final.height };
   const dir = resolve(outputDir || join(await ensureHome(), 'takes', config.name, new Date().toISOString().replace(/[:.]/g, '-')));
   await fs.mkdir(resolve(dir, '..'), { recursive: true });
   await fs.mkdir(dir); // EEXIST is intentional, including for empty existing folders.
@@ -441,6 +460,7 @@ export async function recordScenario(scenarioPath, outputDir, options = {}) {
     ...(look && { look: { name: look.name, from: options.look ? '--look' : "the Scenario's look" } }),
     ...(lowered && { capture: { resolutionScale, note: `Chromium draws without a GPU here (${gpu.renderer}), so Capture used resolutionScale 1; set capture.resolutionScale to ${CAPTURE_SCALE} in the Scenario to override` } }),
     ...(config.app && { capture: { resolutionScale: config.capture.resolutionScale, note: 'The Desktop records at the scale of the display it sits on' } }),
+    ...(final.lowered && { output: { width: final.width, height: final.height, note: `Chromium draws without a GPU here, so the Final is ${final.width}×${final.height}, 1080 pixels on its short side, which Render composes several times faster; to raise it, set output in edit.json and run cuetake render, or name output in the Scenario` } }),
     ...(config.app && appReport(captured) && { app: appReport(captured) }),
     ...(unplaced.length && { unplaced: { lines: unplaced, note: 'These Lines were never said and have no start; add d.say, a start in edit.json, or a startCard or endCard to speak them on a card' } }),
     ...waitingForCards(waiting, dir),

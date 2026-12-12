@@ -2,7 +2,7 @@ import { test, expect } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import pkg from '../package.json' with { type: 'json' };
-import { scenarioSchema, summarizeFrames, captureWarnings, timelineWarnings, captureScale, narrationSchema, timelineOf, desktopTimelineOf, appReport, recordScenario, atScenario, scenarioOverLook, scenarioLook, saveLookFromTake, applyLookToTake, placeLines } from '../src/pipeline.js';
+import { scenarioSchema, summarizeFrames, captureWarnings, timelineWarnings, captureScale, finalOutput, narrationSchema, timelineOf, desktopTimelineOf, appReport, recordScenario, atScenario, scenarioOverLook, scenarioLook, saveLookFromTake, applyLookToTake, placeLines } from '../src/pipeline.js';
 import { placeRecords } from '../src/probe.js';
 import { captureSeconds } from '../src/tab-capture.js';
 import { drawsWithGpu } from '../src/environment.js';
@@ -285,6 +285,19 @@ test('lowers the resolution scale only when Chromium has no GPU and nothing chos
   expect(captureScale(undefined, { ...software, accelerated: null })).toEqual({ resolutionScale: 2, lowered: false });
   expect(captureScale(3, { ...software, accelerated: true })).toEqual({ resolutionScale: 3, lowered: false });
   expect(captureScale(1, undefined)).toEqual({ resolutionScale: 1, lowered: false });
+});
+
+test('brings the Final down to a 1080-pixel short side only when Chromium has no GPU and the Scenario names no output', () => {
+  const software = { name: 'gpu', ok: true, accelerated: false, renderer: 'SwiftShader' };
+  const size = (output, scenarioOutput, gpu) => finalOutput({ output }, { output: scenarioOutput }, gpu);
+  expect(size(undefined, undefined, software)).toEqual({ width: 1920, height: 1080, lowered: true });
+  expect(size({ width: 1800, height: 3900 }, undefined, software)).toEqual({ width: 1080, height: 2340, lowered: true });
+  expect(size({ width: 2160, height: 2880 }, undefined, software)).toEqual({ width: 1080, height: 1440, lowered: true });
+  expect(size({ width: 1280, height: 720 }, undefined, software)).toEqual({ width: 1280, height: 720, lowered: false });
+  expect(size({ width: 3840, height: 2160 }, { width: 3840, height: 2160 }, software)).toEqual({ width: 3840, height: 2160, lowered: false });
+  expect(size({ width: 3840, height: 2160, quality: 18 }, { quality: 18 }, software)).toEqual({ width: 1920, height: 1080, lowered: true });
+  expect(size(undefined, undefined, { ...software, accelerated: true })).toEqual({ width: 3840, height: 2160, lowered: false });
+  expect(size(undefined, undefined, { ...software, accelerated: null })).toEqual({ width: 3840, height: 2160, lowered: false });
 });
 
 const viewport = { width: 320, height: 240 };
