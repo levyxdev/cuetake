@@ -30,6 +30,7 @@ const pageFiles = {
   '/tabs.js': { path: fileURLToPath(new URL('./tabs.js', import.meta.url)), type: 'text/javascript' },
   '/shutter.js': { path: fileURLToPath(new URL('./shutter.js', import.meta.url)), type: 'text/javascript' },
   '/masks.js': { path: fileURLToPath(new URL('./masks.js', import.meta.url)), type: 'text/javascript' },
+  '/follow.js': { path: fileURLToPath(new URL('./follow.js', import.meta.url)), type: 'text/javascript' },
   '/desktop.js': { path: fileURLToPath(new URL('./desktop.js', import.meta.url)), type: 'text/javascript' },
   '/sound.js': { path: fileURLToPath(new URL('./sound.js', import.meta.url)), type: 'text/javascript' },
   '/click-sound.js': { path: fileURLToPath(new URL('./click-sound.js', import.meta.url)), type: 'text/javascript' },

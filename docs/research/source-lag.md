@@ -76,6 +76,8 @@ These numbers are for Chromium's web content. A native AppKit view computes its 
 
 ## Proposal
 
+**Superseded by ADR 0017 (#133):** Masks follow their element by the Source's own pixels, with no margin, so neither a measured delay nor a larger margin is used. The proposal below is kept as it was written.
+
 1. **Pages.**
    - Render measures the Take's own delay from the Masks it draws. At each change of a masked element's box, it finds the first Source frame whose pixels change in the new box, and takes the median over the Take.
    - It then covers each box from its Timeline time plus that delay, with one frame (17 ms) either side, instead of `SLACK`.

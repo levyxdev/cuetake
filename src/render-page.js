@@ -33,6 +33,7 @@ import { loopCrop, loopCursor, loopHidden } from '/loop.js';
 import { gifWriter } from '/gif.js';
 import { cropAt, exposure, moments, shutterOf } from '/shutter.js';
 import { mergedPast, maskProblems, maskTrack } from '/masks.js';
+import { DRIFT, follower } from '/follow.js';
 import { drawnWindows, windowsAt } from '/desktop.js';
 import { SOUND_FADE, SOUND_LAG, audioPowers, heardInFinal, soundProblems } from '/sound.js';
 import { RELEASE, UNDER_LINE, clickPlays, clickSamples, clickSoundProblems } from '/click-sound.js';
@@ -1258,6 +1259,90 @@ const uploadStream = url => new WritableStream({
 });
 
 /**
+ * Each frame of a Source as follow.js reads it: in gray at its Tab's size in CSS px (`width` ×
+ * `height`), one byte a pixel, blurred by a 3×3 box. The GPU draws four pixels into each texel, which
+ * reads back as the pixels in order, row by row from the top.
+ */
+function grayFrames(width, height) {
+  const columns = Math.ceil(width / 4), gl = new OffscreenCanvas(1, 1).getContext('webgl2', { antialias: false, depth: false });
+  const compile = (type, text) => { const s = gl.createShader(type); gl.shaderSource(s, text); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(gl.VERTEX_SHADER, VERTEX));
+  gl.attachShader(p, compile(gl.FRAGMENT_SHADER, `#version 300 es
+precision highp float;
+uniform sampler2D uSource; uniform vec2 uSize; out vec4 color;
+// A CSS pixel's gray, sampled at its center: a Source drawn at a larger scale averages the device pixels under it.
+float luma(vec2 px) { return dot(texture(uSource, clamp(px, vec2(0.5), uSize - 0.5) / uSize).rgb, vec3(0.299, 0.587, 0.114)); }
+float gray(vec2 px) { float sum = 0.0; for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) sum += luma(px + vec2(dx, dy)); return sum / 9.0; }
+void main() { vec2 px = vec2(floor(gl_FragCoord.x) * 4.0 + 0.5, gl_FragCoord.y); color = vec4(gray(px), gray(px + vec2(1, 0)), gray(px + vec2(2, 0)), gray(px + vec2(3, 0))); }`));
+  gl.bindAttribLocation(p, 0, 'p'); gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  gl.useProgram(p); gl.uniform2f(gl.getUniformLocation(p, 'uSize'), width, height);
+  gl.bindVertexArray(gl.createVertexArray()); gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  const source = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, source);
+  for (const [key, value] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, key, value);
+  const target = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, target); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, columns, height);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer()); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, target, 0);
+  gl.viewport(0, 0, columns, height);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, source);
+  return {
+    read(frame) {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, frame);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      const data = new Uint8Array(columns * 4 * height);
+      gl.readPixels(0, 0, columns, height, gl.RGBA, gl.UNSIGNED_BYTE, data);
+      return { data, width, height, stride: columns * 4 };
+    },
+    dispose() { gl.getExtension('WEBGL_lose_context')?.loseContext(); },
+  };
+}
+
+/** Seconds before a Mask's span whose frames are followed too, so its element's template and place are known as it starts. */
+const FOLLOW_AHEAD = 5;
+
+/**
+ * The Timeline's `elements` with each one a Mask in `masks` follows, of any Edit, moved where its
+ * Source's frames show it (follow.js), from FOLLOW_AHEAD before its Masks' spans, up to Source second
+ * `until`. `apps` says the Take is of Apps, whose Source can show a change before its Timeline notes it.
+ * A followed element has `best` too, and the spans it was `lost`. Also `seconds`, how long following
+ * took, null where no Mask follows an element.
+ */
+async function followMasks(sourceUrls, tabs, elements, masks, { apps, until = Infinity }) {
+  const started = performance.now(), spans = new Map();
+  for (const { element, start = 0, end = Infinity } of masks) if (element !== undefined) spans.set(element, [...spans.get(element) ?? [], [start, end]]);
+  const followed = new Map();
+  for (const { tab, url } of sourceUrls) {
+    const mine = elements.filter(element => spans.has(element.id) && element.tab === tab), { viewport, start = 0 } = tabs.find(other => other.id === tab) ?? {};
+    if (!mine.length || !viewport) continue;
+    const drift = apps ? DRIFT.apps : DRIFT.page, follow = follower(mine, { width: viewport.width, height: viewport.height, drift, spans });
+    const wanted = s => mine.some(element => spans.get(element.id).some(([from, to]) => s >= from - FOLLOW_AHEAD && s <= to + 2));
+    // Whether a span starts from frame `s` up to the next frame, at `next`: frame `s` is then shown as it starts.
+    const opens = (s, next) => mine.some(element => spans.get(element.id).some(([from]) => s <= from && next > from));
+    const track = await new MB.Input({ formats: MB.ALL_FORMATS, source: new MB.UrlSource(url) }).getPrimaryVideoTrack();
+    const reader = frameReader(track, await track.getDecoderConfig()), gray = grayFrames(viewport.width, viewport.height);
+    try {
+      // The frame before a wanted one is held, since a still page adds none: it may be the one a span starts on.
+      let origin = null, held = null;
+      for (let frame = await reader.next(); frame; frame = await reader.next()) {
+        origin ??= frame.timestamp;
+        const s = start + (frame.timestamp - origin) / 1e6;
+        if (held && (wanted(s) || opens(held.s, s))) follow.push(held.s, gray.read(held.frame));
+        held?.frame.close();
+        held = null;
+        if (s > until + 2) { frame.close(); break; }
+        if (wanted(s)) { follow.push(s, gray.read(frame)); frame.close(); } else held = { s, frame };
+      }
+      if (held && opens(held.s, Infinity)) follow.push(held.s, gray.read(held.frame));
+      held?.frame.close();
+    } finally { reader.close(); gray.dispose(); }
+    for (const element of follow.end().elements) followed.set(element.id, element);
+  }
+  return { elements: elements.map(element => followed.get(element.id) ?? element), seconds: spans.size ? +((performance.now() - started) / 1000).toFixed(2) : null };
+}
+
+/**
  * Each Tab's Source read in order, for sample and hold: `at(seconds)` gives the latest frame at or
  * before that Source time of the Take, or the first before it. A Tab that records nothing is left out.
  */
@@ -1349,6 +1434,7 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
   const started = performance.now();
   const sources = await openSources(sourceUrls, tabs);
   const { timing, voice } = await prepareFinal(edit, narration, duration), { map } = timing, frameCount = timing.frames, seconds = timing.seconds;
+  const followed = await followMasks(sourceUrls, tabs, elements, edit.masks ?? [], { apps: !!windows });
   // Sound is heard only in the spans the Edit names, each moved into Final time, and never under a Line or in a fast-forward.
   const take = { map, duration };
   const soundIssues = soundProblems(edit.sound, { ...take, lines: voice?.placed ?? [], fastForward: edit.fastForward });
@@ -1397,7 +1483,7 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
   const cardFrames = {};
   const sizes = new Map([...sources].map(([tab, source]) => [tab, source.size]));
   const recorded = tabs.filter(tab => sources.has(tab.id)), uploaded = new Map();
-  const scene = await createScene(edit, viewport, { pointer, shapes, events, tabs: recorded, elements, windows }, sizes, sources.get(recorded[0].id).first, cues, timing), { compositor } = scene;
+  const scene = await createScene(edit, viewport, { pointer, shapes, events, tabs: recorded, elements: followed.elements, windows }, sizes, sources.get(recorded[0].id).first, cues, timing), { compositor } = scene;
   const crops = scene.crops(), camera = time => cropAt(crops, fps, time), blurred = { camera: 0, cursor: 0 };
   try {
     for (let i = 0; i < frameCount; i++) {
@@ -1435,7 +1521,11 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
     // Each fast-forward in Final seconds, with the first and last frame its badge was drawn on (null without a badge).
     ...(map.spans.length && { fastForwards: map.spans.map((span, i) => ({ ...span, frames: badgeFrames[i] ?? null })) }),
     // Each mask with its span in Final seconds and the first and last frame it was drawn on (null when its element never showed).
-    ...(edit.masks?.length && { masks: edit.masks.map(({ effect, element, box, start = 0, end }, i) => ({ effect, ...(element !== undefined ? { element } : { box }), start: map.outputAt(start), end: end === undefined ? timing.take.end : map.outputAt(end), frames: maskFrames[i] ?? null })) }),
+    ...(edit.masks?.length && { masks: edit.masks.map(({ effect, element, box, start = 0, end }, i) => ({
+      effect, ...(element !== undefined ? { element } : { box }), start: map.outputAt(start), end: end === undefined ? timing.take.end : map.outputAt(end), frames: maskFrames[i] ?? null,
+    })) }),
+    // How long finding each masked element in its Source's frames took (follow.js).
+    ...(followed.seconds !== null && { following: { seconds: followed.seconds } }),
     ...(scene.keycapShows.length && { keycaps: scene.keycapShows.map((show, i) => ({ t: show.t, keys: show.keys, presses: show.presses.length, frames: keycapFrames[i] ?? null })) }),
     // `encoderDelay`: the samples the encoder delays its input by (AAC's priming), which the MP4's edit list skips.
     ...(audio && { audio: { codec: audio.codec, sampleRate: SAMPLE_RATE, channels: 1, bitrate: AUDIO_BITRATE, encoderDelay: audio.delay } }),
@@ -1489,12 +1579,12 @@ window.cuetakeLoop = async ({ sources: sourceUrls, url, duration, viewport, poin
   const started = performance.now();
   const { file, width, height, fps, frames } = plan.outputs.find(output => output.format === format);
   const looped = { ...edit, output: { ...edit.output, width, height, fps }, camera: { ...edit.camera, endWide: 0 }, ...Object.fromEntries(Object.keys(CARDS).map(key => [key, false])) };
-  const sources = await openSources(sourceUrls, tabs);
+  const sources = await openSources(sourceUrls, tabs), followed = await followMasks(sourceUrls, tabs, elements, edit.masks ?? [], { apps: !!windows });
   const sizes = new Map([...sources].map(([tab, source]) => [tab, source.size]));
   const recorded = tabs.filter(tab => sources.has(tab.id)), uploaded = new Map();
   const writer = format === 'gif' ? gifFile(url, { width, height, fps }) : mp4Writer(url, { width, height, fps, frames, quality: edit.output.quality });
   try {
-    const scene = await createScene(looped, viewport, { pointer, shapes, events, tabs: recorded, elements, windows }, sizes, sources.get(recorded[0].id).first, [], finalTiming({ fastForward: edit.fastForward, duration, fps }), plan);
+    const scene = await createScene(looped, viewport, { pointer, shapes, events, tabs: recorded, elements: followed.elements, windows }, sizes, sources.get(recorded[0].id).first, [], finalTiming({ fastForward: edit.fastForward, duration, fps }), plan);
     const crops = scene.crops(), camera = loopCrop(plan, time => cropAt(crops, fps, time));
     await writer.start();
     for (let i = 0; i < frames; i++) {
@@ -1632,6 +1722,8 @@ window.cuetakePreview = async ({ sources: sourceUrls, duration, viewport, pointe
   const current = finals[0].timing, last = current.take.end - 1 / tiles[0].edit.output.fps;
   if (at !== null && at > current.seconds) throw new Error(`--at must be between 0 and ${+current.seconds.toFixed(3)} seconds of the Final`);
   const t = at ?? last, source = current.map.sourceAt(Math.min(t, current.take.end));
+  // Masks are drawn where the Source shows their elements, followed up to this moment as the Final follows them.
+  const followed = await followMasks(sourceUrls, tabs, elements, tiles.flatMap(({ edit }) => edit.masks ?? []), { apps: !!windows, until: source });
   /** The second of `timing`'s Final that shows what `t` shows in the current Edit's. */
   const momentIn = timing => t < current.take.start ? Math.min(t, timing.take.start) : t >= current.take.end ? timing.take.end + t - current.take.end : timing.take.start + t - current.take.start;
   // Each Tab's first frame, and its frame at `t`, the latest at or before it or else its first.
@@ -1655,7 +1747,7 @@ window.cuetakePreview = async ({ sources: sourceUrls, duration, viewport, pointe
     ctx.font = '600 22px system-ui, -apple-system, sans-serif'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#e5e7eb';
     for (const [i, { name, edit }] of tiles.entries()) {
       const { timing, voice } = finals[i], moment = momentIn(timing);
-      const scene = await createScene(edit, viewport, { pointer, shapes, events, tabs: recorded, elements, windows }, sizes, frames.get(recorded[0].id).first, voice?.cues ?? [], timing);
+      const scene = await createScene(edit, viewport, { pointer, shapes, events, tabs: recorded, elements: followed.elements, windows }, sizes, frames.get(recorded[0].id).first, voice?.cues ?? [], timing);
       // At `at` the camera moves as in the Final, blurred the same way; otherwise it is wide and still.
       const wide = { x: 0, y: 0, w: viewport.width, h: viewport.height }, path = at === null ? [] : scene.crops();
       for (const { tab } of scene.shown(moment)) scene.upload(tab, frames.get(tab).now);
