@@ -2,7 +2,7 @@ import { ease, landing, pauseMs, random, reach, restSpot, scrollMs, typingDelays
 import { boxOnPage, onPage, placeOf } from './frames.js';
 import { textField } from './probe.js';
 import { carried, isPopup, seenBy, windowMaps } from './tabs.js';
-import { height as barHeight, stripHeight, tabBoxes } from './styles/browser.js';
+import { height as barHeight, tabBoxes } from './styles/browser.js';
 import { EFFECT_NAMES, MASK_EFFECTS, hides, paramProblems, passageToJson, unknownParams } from './masks.js';
 import { wordInLine } from './narration.js';
 import { isAppLocator } from './app-locators.js';
@@ -797,7 +797,7 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
   }
   /**
    * Brings a Tab back in front, such as the one a closed tab's demo continues in. A tab of the window comes
-   * in front as a person brings it: the Director glides to its tab in the strip, where the built-in chrome
+   * in front as a person brings it: the Director glides to its tab in the bar, where the built-in chrome
    * draws it, presses it, and the window shows it as the button comes up. The browser's pointer cannot
    * reach the chrome, so the Director notes the glide it spent the time on (`switches`), and Render draws
    * it onto the Edit's chrome (ADR 0018). The camera is wide before it glides, as before a scroll. A popup
@@ -820,9 +820,9 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
     clock.assertCursorShown();
     await clock.beforeScroll();
     const front = await inFront();
-    const strip = all.filter(other => !other.closedMs && !isPopup(other, viewport)), box = tabBoxes(viewport.width, strip.length)[strip.indexOf(tab)];
-    // The strip's tabs lie above the page, in the window's CSS pixels, and over a popup in front in its own.
-    const spot = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2 - barHeight - stripHeight) };
+    const strip = all.filter(other => !other.closedMs && !isPopup(other, viewport)), box = tabBoxes(viewport.width, strip.length, strip.indexOf(shown))[strip.indexOf(tab)];
+    // The tabs lie in the bar above the page, in the window's CSS pixels, and over a popup in front in its own.
+    const spot = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2 - barHeight) };
     const aim = carried(spot, tab.id, front.id, windowMaps(all, viewport)), t = time();
     await glide(aim, { size: box.height });
     await pause('beforePress');

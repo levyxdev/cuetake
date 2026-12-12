@@ -779,24 +779,24 @@ test('Capture records each Tab the demo opens; the Director acts only in the one
   } finally { await cleanup(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 60_000);
 
-test('a Take that opens a new tab draws a tab strip from its first frame, and d.switchTo glides to the tab and presses it before the window changes', async () => {
+test('a Take that opens a new tab draws its tabs in the bar from its first frame, and d.switchTo glides to the tab and presses it before the window changes', async () => {
   const icon = encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#00c000"/></svg>');
   const server = await sites({
     '/': `<title>Settings</title><link rel="icon" href="data:image/svg+xml,${icon}"><body style="margin:0;background:rgb(220,30,30)"><a href="/docs" target="_blank" style="position:fixed;left:40px;top:40px;width:120px;height:40px">docs</a><button id="pop" onclick="window.open('/docs', 'pop', 'popup,width=300,height=200')" style="position:fixed;left:40px;top:120px;width:120px;height:40px">pop</button></body>`,
     '/docs': '<title>Docs</title><body style="margin:0;background:rgb(30,60,200)"></body>',
-    // A page naming no favicon shows its origin's, here served untyped, as /favicon.ico often is.
-    '/favicon.ico': { type: 'application/octet-stream', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') },
+    // A page naming no favicon shows its origin's, here a blue pixel served untyped, as /favicon.ico often is.
+    '/favicon.ico': { type: 'application/octet-stream', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC', 'base64') },
   });
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-strip-'));
   const browser = testBrowser();
   try {
-    // The window fills the Final, its chrome above the page: 82 CSS px with the strip, 44 without.
-    const config = chrome => ({
+    // The window fills the Final, its 44 CSS px chrome above the page, with tabs or without.
+    const config = {
       name: 'strip', url: `http://127.0.0.1:${server.port}/`, viewport: { width: 640, height: 400 }, capture: { fps: 30, resolutionScale: 1 },
-      output: { width: 640, height: 400 + chrome }, frame: { padding: 0, radius: 0, chrome: { draw: 'browser' }, background: [], effects: [] }, camera: { endWide: 0 },
+      output: { width: 640, height: 444 }, frame: { padding: 0, radius: 0, chrome: { draw: 'browser' }, background: [], effects: [] }, camera: { endWide: 0 },
       cursor: { draw: 'dot', color: '#ff00ff', size: 24 },
-    });
-    await fs.writeFile(join(dir, 'tabs.mjs'), `export const config = ${JSON.stringify(config(82))};
+    };
+    await fs.writeFile(join(dir, 'tabs.mjs'), `export const config = ${JSON.stringify(config)};
 export async function run(d) {
   const first = d.page;
   await d.wait(600);
@@ -823,25 +823,34 @@ export async function run(d) {
     expect(back).toMatchObject({ tab: 0 });
     expect(back.t).toBeGreaterThanOrEqual(glide.end);
     const opened = timeline.tabs[1].opened;
-    // Points in the Final: the strip right of the tabs; the first tab and where the second is drawn, below their text; the page.
-    const points = [[600, 20], [200, 34], [440, 34], [320, 300]];
-    // From the first frame the strip holds the first tab alone, in front.
-    const [strip, firstTab, empty, page] = await pixelsAt(browser, await extractFrame(final, 0.05), points);
-    expect(strip[0]).toBeLessThan(233); expect(firstTab[0]).toBeGreaterThan(233); expect(empty[0]).toBeLessThan(233);
+    // The bar's row holds the tabs from x 80, the one in front, a white address field, twice as wide as the
+    // other, a grey tab: alone, the first tab spans 80 to 500; with the second in front, 80 to 261 and
+    // 267 to 628; with the first back in front, 80 to 441 and 447 to 628. Each favicon is 10 px into its tab.
+    const fill = ([r]) => r > 238 ? 'front' : 'behind';
+    const green = ([r, g, b]) => g > 150 && r < 80 && b < 80, blue = ([r, g, b]) => b > 150 && r < 80 && g < 80;
+    // Points in the Final: the first tab's fill and favicon, the second's favicon where it opens in front and
+    // where it moves behind, the second's fill, and the page.
+    const points = [[240, 11], [98, 22], [284, 22], [465, 22], [600, 11], [320, 300]];
+    // From the first frame the bar holds the first tab alone, in front.
+    const [first, firstIcon, opening, , , page] = await pixelsAt(browser, await extractFrame(final, 0.05), points);
+    expect(fill(first)).toBe('front'); expect(green(firstIcon)).toBe(true); expect(blue(opening)).toBe(false);
     expect(page[0]).toBeGreaterThan(180);
     // The new tab appears as it opens, in front.
-    const [, behind, second, docs] = await pixelsAt(browser, await extractFrame(final, opened + 0.3), points);
-    expect(behind[0]).toBeLessThan(233); expect(second[0]).toBeGreaterThan(233); expect(docs[2]).toBeGreaterThan(180);
-    // The Cursor presses the first tab while the window still shows the second, which then gives way to the first.
-    const [onTab, still] = await pixelsAt(browser, await extractFrame(final, (glide.press + glide.end) / 2), [[200, 22], [320, 300]]);
+    const [behind, behindIcon, secondIcon, , second, docs] = await pixelsAt(browser, await extractFrame(final, opened + 0.3), points);
+    expect(fill(behind)).toBe('behind'); expect(green(behindIcon)).toBe(true); expect(blue(secondIcon)).toBe(true);
+    expect(fill(second)).toBe('front'); expect(docs[2]).toBeGreaterThan(180);
+    // The Cursor presses the first tab, centered on 170, 22, while the window still shows the second, which
+    // then gives way to the first.
+    const [onTab, still] = await pixelsAt(browser, await extractFrame(final, (glide.press + glide.end) / 2), [[170, 22], [320, 300]]);
     expect(onTab[0]).toBeGreaterThan(200); expect(onTab[1]).toBeLessThan(80); expect(onTab[2]).toBeGreaterThan(200);
     expect(still[2]).toBeGreaterThan(180);
-    const [, , , shown] = await pixelsAt(browser, await extractFrame(final, back.t + 0.15), points);
+    const [front, , , movedIcon, moved, shown] = await pixelsAt(browser, await extractFrame(final, back.t + 0.15), points);
+    expect(fill(front)).toBe('front'); expect(blue(movedIcon)).toBe(true); expect(fill(moved)).toBe('behind');
     expect(shown[0]).toBeGreaterThan(180); expect(shown[2]).toBeLessThan(80);
 
-    // A Take that opens only a popup window draws no strip: its chrome is the bar alone, and switching back to
-    // the page beneath the popup presses no tab.
-    await fs.writeFile(join(dir, 'popup.mjs'), `export const config = ${JSON.stringify({ ...config(44), name: 'popup' })};
+    // A Take that opens only a popup window draws no tabs: its bar holds the address field alone, and switching
+    // back to the page beneath the popup presses no tab.
+    await fs.writeFile(join(dir, 'popup.mjs'), `export const config = ${JSON.stringify({ ...config, name: 'popup' })};
 export async function run(d) {
   const first = d.page, opened = d.page.waitForEvent('popup');
   await d.click(d.page.locator('#pop'));
@@ -856,10 +865,10 @@ export async function run(d) {
     const popupTimeline = JSON.parse(await fs.readFile(join(popupTake, 'timeline.json'), 'utf8'));
     expect(popupTimeline.events.filter(event => event.type === 'switch')).toEqual([]);
     expect(popupTimeline.events.findLast(event => event.type === 'front')).toMatchObject({ tab: 0 });
-    // A strip would show from the first frame, while the camera is still wide (later it zooms on the click):
-    // the chrome above 44 CSS px, and the red page below it, where a strip would push the bar.
-    const [bar, pageTop] = await pixelsAt(browser, await extractFrame(join(popupTake, 'final.mp4'), 0.05), [[600, 10], [600, 60]]);
-    expect(bar[2]).toBeGreaterThan(200);
+    // Tabs would show from the first frame, while the camera is still wide (later it zooms on the click): the
+    // first tab's favicon at 98, 22, where the bar alone is grey, left of its centered address field.
+    const [[r, g, b], pageTop] = await pixelsAt(browser, await extractFrame(join(popupTake, 'final.mp4'), 0.05), [[98, 22], [600, 60]]);
+    expect(Math.max(r, g, b) - Math.min(r, g, b)).toBeLessThan(30); expect(r).toBeGreaterThan(200);
     expect(pageTop[0]).toBeGreaterThan(180); expect(pageTop[2]).toBeLessThan(80);
   } finally { await browser.close(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 120_000);

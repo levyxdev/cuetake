@@ -43,7 +43,7 @@ One recording attempt and everything it produces, kept together in its own folde
 _Avoid_: recording, run, project
 
 **Tab**:
-One page or Desktop a Take shows: the start page, or one the demo opened, as a new tab or a popup window; a Take of Apps shows a single Tab, its Desktop. One Tab is in front at each moment. A Take that ever shows a new tab beside its first draws a strip of tabs in the window's chrome throughout, which the Cursor presses to switch.
+One page or Desktop a Take shows: the start page, or one the demo opened, as a new tab or a popup window; a Take of Apps shows a single Tab, its Desktop. One Tab is in front at each moment. A Take that ever shows a new tab beside its first draws a strip of tabs in the window's chrome throughout, in place of its address field, which the tab in front holds; the Cursor presses a tab to switch.
 _Avoid_: page, window, popup
 
 **Capture**:

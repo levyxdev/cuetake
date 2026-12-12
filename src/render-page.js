@@ -607,36 +607,31 @@ function createCompositor(stage, brand) {
 }
 
 /**
- * The chrome bar: drawing code exporting `height` (CSS px), and `stripHeight`, what a strip of tabs adds
- * above the bar, both numbers or functions of the item's parameters, and `draw(ctx, { width, height,
- * radius, url, tabs, params, files })`, or an image as wide as the window. `canvas(width, scale, radius,
- * url, tabs)` rasterizes it `width` CSS px wide, the window's or a popup window's, with the address bar
- * showing `url`, clipped to the window's rounded top, and with the strip when `tabs` lists the tabs it
- * shows ({ title, favicon, front }, favicon an image or null), or null without one, as a popup window's or
- * a Take showing one tab of the window. It returns the canvas and `boxes`, the box of each tab in the
- * strip ({ x, y, width, height } in CSS px from the chrome's top left) as `draw` returns them, or null.
- * `heightOf(strip)` is the chrome's height with the strip or without.
+ * The chrome bar: drawing code exporting `height` (CSS px), a number or a function of the item's
+ * parameters, and `draw(ctx, { width, height, radius, url, tabs, params, files })`, or an image as wide as
+ * the window. `canvas(width, scale, radius, url, tabs)` rasterizes it `width` CSS px wide, the window's or
+ * a popup window's, showing `url`, clipped to the window's rounded top, and with the tabs of the window
+ * when `tabs` lists them ({ title, favicon, front }, favicon an image or null), or null without, as a popup
+ * window's or a Take showing one tab of the window. It returns the canvas and `boxes`, the box of each tab
+ * ({ x, y, width, height } in CSS px from the chrome's top left) as `draw` returns them, or null.
  */
 async function loadChrome(item, windowWidth) {
-  let height, strip = 0, paint;
+  let height, paint;
   if (item.kind === 'image') {
     const image = await loadImage(item, item.url);
     height = item.height ?? image.naturalHeight * windowWidth / image.naturalWidth;
     paint = (ctx, width) => ctx.drawImage(image, 0, 0, width, height);
   } else {
     const module = await loadModule(item), files = await loadFiles(item), params = paramsOf(item);
-    const valueOf = value => (typeof value === 'function' ? value(params) : value) ?? 0;
-    height = item.height ?? valueOf(module.height);
-    strip = valueOf(module.stripHeight);
-    paint = (ctx, width, radius, url, tabs) => module.draw(ctx, { width, height: height + (tabs ? strip : 0), radius, url, tabs, params, files });
+    height = item.height ?? (typeof module.height === 'function' ? module.height(params) : module.height) ?? 0;
+    paint = (ctx, width, radius, url, tabs) => module.draw(ctx, { width, height, radius, url, tabs, params, files });
   }
-  const heightOf = tabs => height + (tabs ? strip : 0);
   return {
-    heightOf,
+    height,
     canvas(width, scale, radius, url, tabs = null) {
-      const tall = heightOf(tabs), ctx = canvas2d(width * scale, tall * scale);
+      const ctx = canvas2d(width * scale, height * scale);
       ctx.scale(scale, scale);
-      ctx.beginPath(); ctx.roundRect(0, 0, width, tall + radius, [radius, radius, 0, 0]); ctx.clip();
+      ctx.beginPath(); ctx.roundRect(0, 0, width, height + radius, [radius, radius, 0, 0]); ctx.clip();
       let boxes;
       try { boxes = paint(ctx, width, radius, url, tabs); } catch (error) { throw fail(item, error); }
       return { canvas: ctx.canvas, boxes: Array.isArray(boxes) ? boxes : null };
@@ -1029,9 +1024,9 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
   // Where the Scenario hid the Cursor, and from when the camera heads back wide, in Final time.
   const cursorHidden = cursorHiddenSpans(edit.cursorHidden, t => map.outputAt(t), { duration: map.duration, endWide });
   const chrome = frame.chrome ? await loadChrome(frame.chrome, viewport.width) : null;
-  // A Take that ever shows a second tab of the window draws the strip from its first frame (ADR 0018), so the chrome keeps its height.
+  // A Take that ever shows a second tab of the window draws its tabs from its first frame (ADR 0018).
   const strip = tabStrip({ tabs, events, viewport, favicons });
-  const windowChrome = chrome ? chrome.heightOf(strip) : 0;
+  const windowChrome = chrome ? chrome.height : 0;
   const stage = layout(edit, viewport, windowChrome);
   const brand = brandOf(firstFrame), compositor = createCompositor(stage, brand);
   const pages = new Map();
@@ -1074,7 +1069,7 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
   const chromeFor = (width, url, tabs = null) => {
     const key = `${width} ${url} ${JSON.stringify(tabs?.map(({ tab, title, favicon, front }) => [tab, title, favicons.indexOf(favicon?.src), front]) ?? null)}`;
     if (!chromeDrawings.has(key)) {
-      const { canvas, boxes } = chrome.canvas(width, fitting(width, chrome.heightOf(tabs)), stage.radius / stage.scale, url, tabs);
+      const { canvas, boxes } = chrome.canvas(width, fitting(width, chrome.height), stage.radius / stage.scale, url, tabs);
       chromeDrawings.set(key, { texture: compositor.sprite(canvas), boxes });
     }
     return chromeDrawings.get(key);
@@ -1083,7 +1078,7 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
   const windowOf = ({ tab, popup, opacity, scale }, source, effects) => {
     const url = addressAt(tab, source);
     if (!popup) return { page: pages.get(tab), pageRect: stage.page, window: stage.window, radius: stage.radius, opacity, effects, chrome: chrome && { texture: chromeFor(viewport.width, url, stripAt(source)).texture, rect: [stage.window.x, stage.window.y, stage.window.w, stage.chrome] } };
-    const m = maps.get(tab), { width, height } = byId.get(tab).viewport, bar = chrome ? chrome.heightOf(null) * m.scale : 0;
+    const m = maps.get(tab), { width, height } = byId.get(tab).viewport, bar = chrome ? chrome.height * m.scale : 0;
     const [x, y] = at(m.x, m.y - bar), w = width * m.scale * stage.scale, h = (height * m.scale + bar) * stage.scale;
     const window = { x: x + w * (1 - scale) / 2, y: y + h * (1 - scale) / 2, w: w * scale, h: h * scale }, top = bar * stage.scale * scale;
     return {
@@ -1129,8 +1124,8 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
   };
   const cursorSprites = cursor ? await loadCursor(cursor) : {};
   const cursorTextures = Object.fromEntries(Object.entries(cursorSprites).map(([shape, sprite]) => [shape, sprite.canvases(fitting(sprite.size.w, sprite.size.h)).map(canvas => compositor.sprite(canvas))]));
-  // Each switch to a tab of the strip: the Cursor glides onto the tab where the Edit's chrome draws it, at the
-  // moment it presses, in the window's CSS pixels above the page, and presses it (stripSwitches).
+  // Each switch to a tab of the window: the Cursor glides onto the tab where the Edit's chrome draws it, at
+  // the moment it presses, in the window's CSS pixels above the page, and presses it (stripSwitches).
   const tabSpot = event => {
     const tabs = chrome && stripAt(event.press), index = tabs?.findIndex(shown => shown.tab === event.to) ?? -1;
     const front = tabs?.find(shown => shown.front)?.tab ?? event.to;
