@@ -32,7 +32,7 @@ import { deadTime } from '../src/dead-time.js';
 import { finalTiming, finalCues, cardProblems, CARD_BEAT } from '../src/cards.js';
 import { loopPlan, loopCrop, loopCursor, loopHidden, loopFileProblems } from '../src/loop.js';
 import { gifWriter } from '../src/gif.js';
-import { finalCamera, cameraMoves } from '../src/final-camera.js';
+import { finalCamera, cameraFreeAt, cameraMoves } from '../src/final-camera.js';
 import { windowsAt, drawnWindows, desktopWarnings, titleBarSpot, desktopFor } from '../src/desktop.js';
 import { createAppDirector } from '../src/app-director.js';
 import { clockOf } from '../src/director.js';
@@ -575,6 +575,13 @@ test('after a page change inside a fast-forward, a focus waits by the Final\'s c
   expect(map.outputAt(notes.focus[0].t)).toBeGreaterThanOrEqual(due);
   expect(map.outputAt(notes.focus[0].t)).toBeLessThan(due + 0.1);
   expect(notes.focus[0].t).toBeLessThan(2.2);
+});
+
+test('a page a click brought takes the camera from when the click is seen whole, so the next action waits that much longer', () => {
+  const clicked = { type: 'click', t: 1.6, end: 1.7, box: small(20, 20), tab: 0 };
+  const route = loadedAt({ t: 1.7, end: 1.7, commit: 1.7, sameDocument: true }), map = timeMap([], 10);
+  const alone = cameraFreeAt(route, quickCamera, map);
+  expect(cameraFreeAt({ ...route, events: [clicked, ...route.events] }, quickCamera, map)).toBeCloseTo(alone + PRESS_OUT, 5);
 });
 
 test('while a page is still loading, a focus waits for it to load, then for the camera to rest and head in', async () => {

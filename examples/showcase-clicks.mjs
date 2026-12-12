@@ -1,18 +1,20 @@
 // The click pace of showcase.mjs on its own (#139, ADR 0019): the Cursor and the camera set off together and
 // come to rest together, then the press; and nothing takes the camera from a click, nor the window from it,
 // until its spring-back has ended. About 30 s. Check the frames around each click:
-// - Board: a same-document route from the sidebar, zoomed; the camera still at the press, the Board shown
-//   under the zoom after the release, then the camera easing out.
-// - Drag: the grab of the card with the camera still, the card carried, then the release seen whole.
+// - Board: a same-document route from the sidebar, zoomed; the camera still at the press, the Board
+//   drawn under the zoom as the page routes, the camera easing out once the Cursor has sprung back.
+// - Drag: the camera held wide after the route until it may head in, then the grab of the card with the
+//   camera still, the card carried, and the release seen whole.
 // - Settings: a full page load from the sidebar, zoomed; the click seen whole before the slow load.
 // - Workspace name: typing clicks the field once the camera has come to rest on it.
-// - Switch, theme, Dark: the switch, then two clicks in one zoom, where the camera stays and the Cursor keeps
-//   its own speed.
+// - Switch, theme, Dark: three clicks in one zoom, the camera panning to each, Cursor and camera at rest
+//   together at each press.
 // - Read the docs: the press and release seen zoomed, the new Tab fading in only once the Cursor has sprung
 //   back.
-// - Connect GitHub, Authorize: the popup scaling in only once the Cursor has sprung back; Authorize's click
-//   seen whole before the popup closes.
-// In each, the Final's frame metadata shows the camera at rest at the press and the Cursor on the target.
+// - Connect GitHub, Authorize: the popup scaling in only once the Cursor has sprung back; on Authorize the
+//   camera is already there, so the Cursor goes at its own speed, and the click is seen whole before the
+//   popup closes.
+// At each press the camera is at rest and the Cursor on the target.
 // Same Orbit fixture and Look as showcase.mjs, which this borrows.
 import { config as showcase, prepare } from './showcase.mjs';
 

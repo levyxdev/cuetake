@@ -444,9 +444,13 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
   const rand = random(seed), first = tabs.front;
   // Its own stream, so where the hand rests leaves every move, pause and keystroke a seed picks as it was.
   let cursor = { ...restSpot(first.viewport, random(seed)), tab: first.id };
+  // What the camera takes so far as the Director made it, in the Timeline's shape (clicks, drags and
+  // typing in their Tab's CSS pixels): it tells before an action whether the camera moves for it, and
+  // holds back what a press brought until the press is seen whole (cursor.js afterPress).
+  const aims = [];
   /**
    * The Timeline so far, as far as the camera needs it after a page change: the Tabs, which is in front
-   * from when, and each navigation of a Tab still open, one still loading ending at Infinity.
+   * from when, each navigation of a Tab still open, one still loading ending at Infinity, and the aims.
    */
   const timelineSoFar = () => {
     const list = tabs.list();
@@ -455,6 +459,7 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
       events: [
         ...list.filter(tab => !tab.closedMs).flatMap(tab => navigationsSince(tab.page, startedAt).map(navigation => ({ type: 'navigate', ...navigation, tab: tab.id }))),
         ...tabs.fronts.filter(front => front.ms > startedAt).map(front => ({ type: 'front', t: (front.ms - startedAt) / 1000, tab: front.tab })),
+        ...aims,
       ],
     };
   };
@@ -552,9 +557,6 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
       if (follow === false) wideWindows.push({ start, end: time() });
     }
   }
-  // What the camera takes so far as the Director made it, in the Timeline's shape (clicks, drags and
-  // typing in their Tab's CSS pixels), to tell before an action whether the camera moves for it.
-  const aims = [];
   // What the camera needs of the stage, as Render will lay out the Final (stage.js cameraStage), the
   // built-in chrome's height taken for any chrome the Edit draws.
   const stage = cameraStage(layout(edit, first.viewport, edit.frame?.chrome ? barHeight : 0));
@@ -572,7 +574,7 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
     if (!following || own >= settle) return own;
     const setOff = time(), sofar = timelineSoFar();
     const target = { type: 'click', t: setOff + own / 1000 + PRESS_AFTER_S, end: setOff + own / 1000 + PRESS_AFTER_S, setOff, box, tab, ...(fontSize > 0 && { fontSize }) };
-    const timeline = { ...sofar, events: [...sofar.events, ...switches.map(glide => ({ type: 'switch', ...glide })), ...aims, target] };
+    const timeline = { ...sofar, events: [...sofar.events, ...switches.map(glide => ({ type: 'switch', ...glide })), target] };
     const camera = { ...edit.camera, targets: cameraTargets(timeline, notes.focus, wideWindows), scrolls: scrolls.map(({ t, end }) => ({ start: t, end })) };
     return cameraMoves(timeline, { ...edit, camera }, clock.finalSoFar(), stage, target) ? settle : own;
   }
