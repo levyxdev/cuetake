@@ -10,17 +10,19 @@ import { retimed } from './time-map.js';
 
 /**
  * The camera of a Take from its Timeline's `viewport`, `tabs`, `pointer` and `events`, its Edit and its
- * time map: where each Tab sits in the window (`maps`), the input placed there (`placed`), the camera's
- * `targets` and the zoom segments made of them, both in Final time, the Tabs shown (`shownTabs`), and
- * `crops(fps)`, the camera's crop for every output frame. It follows the pointer at each moment's Source
+ * time map, and the stage's `textScale` and `zoomBox` (stage.js cameraStage): where each Tab sits in the
+ * window (`maps`), the input placed there (`placed`), the camera's `targets` and the zoom segments made of
+ * them, both in Final time, the Tabs shown (`shownTabs`), and `crops(fps)`, the camera's crop for every
+ * output frame. It follows the pointer at each moment's Source
  * time, holds what it framed through a tab's transition and leaves once the window shows the new tab
  * whole, steps back where a page it shows navigates, leaves what it framed on a Tab as the Tab stops
  * showing, and is wide for each switch's glide to the strip (tabTrack). An action zooms only until
  * its text shows at the camera's `textSize`, from `textScale`, 1080p pixels a window CSS pixel at zoom 1
  * (stage.js textScale); in a Take of Apps (`windows`), an action whose element gave no font size is
- * taken to hold `appTextSize` points of text.
+ * taken to hold `appTextSize` points of text. What it shows is a crop of the stage's `zoomBox`, in window CSS
+ * pixels (stage.js zoomArea), the viewport whole without one.
  */
-export function finalCamera({ viewport, tabs, pointer, events, windows }, edit, map, textScale) {
+export function finalCamera({ viewport, tabs, pointer, events, windows }, edit, map, { textScale, zoomBox } = {}) {
   const { camera } = edit;
   const sized = windows ? camera.targets.map(target => target.still || target.fontSize ? target : { ...target, fontSize: camera.appTextSize }) : camera.targets;
   const maps = windowMaps(tabs, viewport, edit.tabs.placement), placed = inWindow({ pointer, events }, sized, maps);
@@ -30,7 +32,7 @@ export function finalCamera({ viewport, tabs, pointer, events, windows }, edit, 
   return {
     maps, placed, targets, shownTabs,
     segments: zoomSegments(targets, viewport, camera, map.duration, around),
-    crops: fps => cameraTrack({ targets, viewport, camera, duration: map.duration, fps, pointerAt: t => pointerAt(placed.pointer, map.sourceAt(t)), ...around }),
+    crops: fps => cameraTrack({ targets, viewport, camera, duration: map.duration, fps, pointerAt: t => pointerAt(placed.pointer, map.sourceAt(t)), zoomBox, ...around }),
   };
 }
 

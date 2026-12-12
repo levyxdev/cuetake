@@ -62,18 +62,28 @@ export const pageBox = stage => inUnits(stage, stage.page);
 export const onScreen = (p, view, stage) => [(p[0] - view.x) * view.zoom + stage.width / 2, (p[1] - view.y) * view.zoom + stage.height / 2];
 
 /**
- * The camera for a viewport crop: the stage point at the Final's center and the zoom. Zoom 1 shows
- * the whole stage. Zoomed, the view fills the stage's `zoomBox` and stays inside it: the whole stage,
- * so the Background shows beside the page near its edges, or the window's box, so nothing outside the
- * window comes into view. A view in the window's box is given as the full-Final view that draws the
- * same there, which the compositor clips to the box.
+ * The stage's `zoomBox` in the window's CSS pixels, from the page's top left corner: what the camera shows
+ * at zoom 1 and keeps inside as it zooms (camera.js cropAround), beside the page where it holds the chrome
+ * or the Final around the window.
  */
-export function cameraView(crop, stage, viewport) {
-  const zoom = viewport.width / crop.w, box = stage.zoomBox;
-  const half = { x: box.w / (2 * zoom), y: box.h / (2 * zoom) };
-  const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
-  const x = clamp(stage.page.x + (crop.x + crop.w / 2) * stage.scale, box.x + half.x, box.x + box.w - half.x);
-  const y = clamp(stage.page.y + (crop.y + crop.h / 2) * stage.scale, box.y + half.y, box.y + box.h - half.y);
+export const zoomArea = stage => ({
+  x: (stage.zoomBox.x - stage.page.x) / stage.scale, y: (stage.zoomBox.y - stage.page.y) / stage.scale,
+  width: stage.zoomBox.w / stage.scale, height: stage.zoomBox.h / stage.scale,
+});
+
+/** What the camera needs of the stage (final-camera.js), as Render reports it for verify: its `textScale` and its `zoomBox` (zoomArea). */
+export const cameraStage = stage => ({ textScale: textScale(stage), zoomBox: zoomArea(stage) });
+
+/**
+ * The camera for its crop (camera.js), the part of the stage's zoomBox it shows in window CSS pixels: the
+ * stage point at the Final's center and the zoom. The zoomBox whole, at zoom 1, shows the whole stage;
+ * zoomed, the view fills the zoomBox: the whole stage, so the Background shows beside the page near its
+ * edges, or the window's box, so nothing outside the window comes into view. A view in the window's box
+ * is given as the full-Final view that draws the same there, which the compositor clips to the box.
+ */
+export function cameraView(crop, stage) {
+  const box = stage.zoomBox, zoom = box.w / (crop.w * stage.scale);
+  const x = stage.page.x + (crop.x + crop.w / 2) * stage.scale, y = stage.page.y + (crop.y + crop.h / 2) * stage.scale;
   return { x: x - (box.x + box.w / 2 - stage.width / 2) / zoom, y: y - (box.y + box.h / 2 - stage.height / 2) / zoom, zoom };
 }
 
@@ -83,7 +93,7 @@ export function cameraView(crop, stage, viewport) {
  * as far from the top, and there they would cover none they do not cover at the bottom. A target counts
  * while the camera frames it, from `start` to `end`; its box is in window CSS pixels (zero-sized for a
  * point) and its times in Final seconds. `cropAt(t)` is the camera's
- * viewport crop at Final time `t`. A cue placed outside the window at zoom 1, such as below it, covers
+ * crop at Final time `t` (cameraView). A cue placed outside the window at zoom 1, such as below it, covers
  * no target, so it stays put whatever the camera shows under it.
  */
 export function cueOnTop(cue, targets, area, camera) {
@@ -94,10 +104,10 @@ export function cueOnTop(cue, targets, area, camera) {
 }
 
 /** Whether `area` covers, on screen, the target while the camera frames it during the cue (cueOnTop). */
-function covers(cue, target, area, { stage, viewport, cropAt, fps }) {
+function covers(cue, target, area, { stage, cropAt, fps }) {
   const [ax, ay, aw, ah] = area;
   const covered = (box, t) => {
-    const view = cameraView(cropAt(t), stage, viewport);
+    const view = cameraView(cropAt(t), stage);
     const screen = (x, y) => onScreen([stage.page.x + x * stage.scale, stage.page.y + y * stage.scale], view, stage);
     const [x0, y0] = screen(box.x, box.y), [x1, y1] = screen(box.x + box.width, box.y + box.height);
     return x0 <= ax + aw && x1 >= ax && y0 <= ay + ah && y1 >= ay;

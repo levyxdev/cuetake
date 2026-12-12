@@ -915,7 +915,7 @@ test('d.focus on a locator of a Tab behind fails naming the fix, and a shot on a
     const stopped = await stopRecording(sessionId);
     expect(notes.focus.map(target => target.tab)).toEqual([1, 0]);
     const timeline = { viewport: { width: 640, height: 400 }, tabs: stopped.tabs, pointer: [], events: stopped.fronts.filter(front => front.t > 0).map(front => ({ type: 'front', ...front })) };
-    const shots = finalCamera(timeline, withDefaults({ camera: { targets: notes.focus.map(target => ({ ...target, still: true })) } }), timeMap([], stopped.durationSeconds), 1)
+    const shots = finalCamera(timeline, withDefaults({ camera: { targets: notes.focus.map(target => ({ ...target, still: true })) } }), timeMap([], stopped.durationSeconds), { textScale: 1 })
       .segments.filter(segment => segment.still);
     // The shot on the popup ends as the popup closes, and the camera is wide until the next shot heads in.
     expect(shots).toHaveLength(2);
