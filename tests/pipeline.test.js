@@ -23,6 +23,7 @@ import { subtitleRows, subtitleCues, withRows, lineProblems, toSrt, toVtt, wordI
 import { shortcutKeys, keycapShows, keycapTrack } from '../src/shortcuts.js';
 import { timeMap, fastForwardProblems, retimed, linesInFinal, badgeAt } from '../src/time-map.js';
 import { windowMaps, tabTrack, inWindow, carried, seenBy, tabStrip, stripSwitches } from '../src/tabs.js';
+import { tabBoxes } from '../src/styles/browser.js';
 import { maskTrack, maskProblems, maskWarnings, mergedPast } from '../src/masks.js';
 import { DRIFT, follower } from '../src/follow.js';
 import { soundProblems, heardInFinal, audioPowers, soundWarnings } from '../src/sound.js';
@@ -882,6 +883,33 @@ test('a Take that ever shows a second tab of the window draws a strip from its s
   // One tab, or tabs that are only popup windows, draw no strip.
   expect(tabStrip({ tabs: [tabs[0]], events: [], viewport: main })).toBe(null);
   expect(tabStrip({ tabs: tabs.slice(0, 2), events, viewport: main, favicons })).toBe(null);
+});
+
+test('the tab a switch heads for is marked from its glide\'s start, and the built-in bar scrolls it into view by the press', () => {
+  const tabs = [tab(0, null, 1024, 700), ...Array.from({ length: 8 }, (_, i) => tab(i + 1, 0, 1024, 700, { opened: i + 1 }))];
+  const events = [
+    ...tabs.slice(1).map(({ id }) => ({ type: 'front', t: id, tab: id })),
+    { type: 'switch', t: 10, press: 10.6, end: 10.7, tab: 8, to: 0, x: 135, y: -22 }, { type: 'front', t: 10.72, tab: 0 },
+    { type: 'switch', t: 12, press: 12.2, end: 12.3, tab: 0, to: 8, x: 900, y: -22 },
+  ];
+  const strip = tabStrip({ tabs, events, viewport: { width: 1024, height: 700 } });
+  const next = t => strip.at(t).filter(shown => 'next' in shown).map(({ tab, next }) => [tab, next]);
+  // From the glide's start the tab it heads for is `next`, 0 to 1 over the first 0.4 s, eased, by its press at the latest.
+  expect(next(9.9)).toEqual([]);
+  expect(next(10)).toEqual([[0, 0]]);
+  expect(next(10.2)).toEqual([[0, 0.5]]);
+  expect(next(10.4)).toEqual([[0, 1]]);
+  expect(next(10.65)).toEqual([[0, 1]]);
+  expect(next(10.71)).toEqual([]);
+  expect(next(12.2)).toEqual([[8, 1]]);
+  // Nine tabs overflow a 1024 px bar: with the last in front the first is cut off, and a switch heading for it
+  // scrolls the row to show it whole, the last still in view.
+  expect(tabBoxes(1024, 9, 8)[0].width).toBe(0);
+  const scrolled = tabBoxes(1024, 9, 8, 0);
+  expect(scrolled[0]).toMatchObject({ x: 80, width: 110 });
+  expect(scrolled[8].width).toBeGreaterThan(0);
+  // Where the tab already shows, the row stays.
+  expect(tabBoxes(1024, 9, 8, 7)).toEqual(tabBoxes(1024, 9, 8));
 });
 
 test('Render moves a switch\'s glide onto the tab where its chrome draws it, presses it there, and eases back onto the recorded path as it enters the page', () => {

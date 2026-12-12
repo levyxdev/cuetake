@@ -820,7 +820,7 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
     clock.assertCursorShown();
     await clock.beforeScroll();
     const front = await inFront();
-    const strip = all.filter(other => !other.closedMs && !isPopup(other, viewport)), box = tabBoxes(viewport.width, strip.length, strip.indexOf(shown))[strip.indexOf(tab)];
+    const strip = all.filter(other => !other.closedMs && !isPopup(other, viewport)), box = tabBoxes(viewport.width, strip.length, strip.indexOf(shown), strip.indexOf(tab))[strip.indexOf(tab)];
     // The tabs lie in the bar above the page, in the window's CSS pixels, and over a popup in front in its own.
     const spot = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2 - barHeight) };
     const aim = carried(spot, tab.id, front.id, windowMaps(all, viewport)), t = time();

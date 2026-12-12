@@ -70,20 +70,29 @@ function stacks(tabs, viewport) {
  * then, in the order they opened, each as `{ tab, title, favicon, front }`: the title and favicon its
  * page had then (the Timeline's `tabTitle` events; `favicon` indexes the Timeline's `favicons`, here
  * resolved to its data URL, or null), '' and null until its page names itself, and `front` for the tab
- * the window shows, the one in front or beneath the popup in front.
+ * the window shows, the one in front or beneath the popup in front. The tab a switch heads for (the
+ * Timeline's `switch` events) also has `next`, from its glide's start until the window shows it: 0 to 1
+ * over the first NEXT_SECONDS, eased, or by the press where the glide is shorter, in twelfths, so a
+ * chrome can scroll it into view as the Cursor heads there.
  */
+const NEXT_SECONDS = 0.4;
+
 export function tabStrip({ tabs, events = [], viewport, favicons = [] }) {
   const windowTabs = tabs.filter(tab => !isPopup(tab, viewport));
   if (windowTabs.length < 2) return null;
   const stackOf = stacks(tabs, viewport);
   const fronts = events.filter(event => event.type === 'front').toSorted((a, b) => a.t - b.t);
   const titles = events.filter(event => event.type === 'tabTitle').toSorted((a, b) => a.t - b.t);
+  const switches = events.filter(event => event.type === 'switch');
   return {
     at(t) {
       const front = stackOf(fronts.findLast(event => event.t <= t)?.tab ?? tabs[0].id)[0];
+      const heading = switches.find(event => event.t <= t && t < event.end);
+      const k = heading && Math.min(1, (t - heading.t) / Math.min(NEXT_SECONDS, heading.press - heading.t));
       return windowTabs.filter(tab => tab.opened <= t && (tab.closed === null || tab.closed > t)).map(tab => {
         const named = titles.findLast(event => event.tab === tab.id && event.t <= t);
-        return { tab: tab.id, title: named?.title ?? '', favicon: favicons[named?.favicon] ?? null, front: tab.id === front };
+        const shown = { tab: tab.id, title: named?.title ?? '', favicon: favicons[named?.favicon] ?? null, front: tab.id === front };
+        return heading?.to === tab.id ? { ...shown, next: Math.round(k * k * (3 - 2 * k) * 12) / 12 } : shown;
       });
     },
   };

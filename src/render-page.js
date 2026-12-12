@@ -611,7 +611,7 @@ function createCompositor(stage, brand) {
  * parameters, and `draw(ctx, { width, height, radius, url, tabs, params, files })`, or an image as wide as
  * the window. `canvas(width, scale, radius, url, tabs)` rasterizes it `width` CSS px wide, the window's or
  * a popup window's, showing `url`, clipped to the window's rounded top, and with the tabs of the window
- * when `tabs` lists them ({ title, favicon, front }, favicon an image or null), or null without, as a popup
+ * when `tabs` lists them ({ tab, title, favicon, front, next }, favicon an image or null; tabStrip), or null without, as a popup
  * window's or a Take showing one tab of the window. It returns the canvas and `boxes`, the box of each tab
  * ({ x, y, width, height } in CSS px from the chrome's top left) as `draw` returns them, or null.
  */
@@ -1063,11 +1063,11 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
   // Each tab of the strip with its title, or its address while its page has none, as a browser shows, and its favicon decoded.
   const faviconImages = await Promise.all(favicons.map(async url => { const image = new Image(); image.src = url; try { await image.decode(); return image; } catch { return null; } }));
   const faviconImage = new Map(favicons.map((url, i) => [url, faviconImages[i]]));
-  const stripAt = source => strip?.at(source).map(({ tab, title, favicon, front }) => ({ tab, title: title || addressAt(tab, source), favicon: favicon && (faviconImage.get(favicon) ?? null), front })) ?? null;
+  const stripAt = source => strip?.at(source).map(shown => ({ ...shown, title: shown.title || addressAt(shown.tab, source), favicon: shown.favicon && (faviconImage.get(shown.favicon) ?? null) })) ?? null;
   // One sprite per width, text and strip, with where it drew each tab.
   const chromeDrawings = new Map();
   const chromeFor = (width, url, tabs = null) => {
-    const key = `${width} ${url} ${JSON.stringify(tabs?.map(({ tab, title, favicon, front }) => [tab, title, favicons.indexOf(favicon?.src), front]) ?? null)}`;
+    const key = `${width} ${url} ${JSON.stringify(tabs?.map(({ tab, title, favicon, front, next }) => [tab, title, favicons.indexOf(favicon?.src), front, next]) ?? null)}`;
     if (!chromeDrawings.has(key)) {
       const { canvas, boxes } = chrome.canvas(width, fitting(width, chrome.height), stage.radius / stage.scale, url, tabs);
       chromeDrawings.set(key, { texture: compositor.sprite(canvas), boxes });

@@ -16,9 +16,10 @@ function lone(width) {
  * Each of `count` tabs, the one at `front` in front, in a bar `width` CSS px wide, and the row they show in,
  * from `left` to `right`. One tab is the address field alone. Several share the row evenly, the tab in
  * front at least FRONT_MIN px and the others at least TAB_MIN; where they cannot all fit, the row is
- * scrolled just enough to show the tab in front whole, and the tabs past its ends are cut off.
+ * scrolled just enough to show the tab in front whole, and the tabs past its ends are cut off. The tab at
+ * `next`, which a switch heads for, scrolls on from there into view, `k` of the way.
  */
-function rowOf(width, count, front) {
+function rowOf(width, count, front, next = -1, k = 1) {
   if (count === 1) return { boxes: [lone(width)], left: 0, right: width };
   const left = LIGHTS, right = width - RIGHT, room = Math.max(0, right - left - GAP * (count - 1));
   const first = Math.min(Math.max(room / count, FRONT_MIN), room), rest = Math.max(TAB_MIN, (room - first) / (count - 1));
@@ -28,7 +29,8 @@ function rowOf(width, count, front) {
     x += box.width + GAP;
     return box;
   });
-  const shown = boxes[front], shift = Math.max(0, Math.min(shown.x + shown.width - right, shown.x - left));
+  const shown = boxes[front], held = Math.max(0, Math.min(shown.x + shown.width - right, shown.x - left));
+  const aimed = boxes[next], shift = aimed ? held + (Math.min(Math.max(held, aimed.x + aimed.width - right), aimed.x - left) - held) * k : held;
   return { boxes: boxes.map(box => ({ ...box, x: box.x - shift })), left, right };
 }
 
@@ -39,10 +41,11 @@ const visible = ({ boxes, left, right }) => boxes.map(box => {
 });
 
 /**
- * Where the bar shows each of `count` tabs in a window `width` CSS px wide, the tab at `front` in front:
- * { x, y, width, height } from the bar's top left, the part of each tab the row shows.
+ * Where the bar shows each of `count` tabs in a window `width` CSS px wide, the tab at `front` in front,
+ * scrolled to show the tab at `next` as a switch to it presses it: { x, y, width, height } from the bar's
+ * top left, the part of each tab the row shows.
  */
-export const tabBoxes = (width, count, front) => visible(rowOf(width, count, front));
+export const tabBoxes = (width, count, front, next) => visible(rowOf(width, count, front, next));
 
 /** `text` cut with an ellipsis to fit `room` px in the context's font. */
 function fitted(ctx, text, room) {
@@ -84,10 +87,12 @@ function icon(ctx, favicon, x, middle, t) {
 
 /**
  * Each tab with its favicon: the tab in front as the address field showing `url`, a pill when alone, each
- * other with its title. Returns the part of each tab the row shows.
+ * other with its title, the row scrolled toward the tab a switch heads for. Returns the part of each tab
+ * the row shows.
  */
 function row(ctx, width, url, tabs, t) {
-  const laid = rowOf(width, tabs.length, tabs.findIndex(tab => tab.front));
+  const next = tabs.findIndex(tab => tab.next !== undefined);
+  const laid = rowOf(width, tabs.length, tabs.findIndex(tab => tab.front), next, tabs[next]?.next);
   ctx.save(); ctx.beginPath(); ctx.rect(laid.left, 0, laid.right - laid.left, height); ctx.clip();
   tabs.forEach((tab, i) => {
     const box = laid.boxes[i], middle = box.y + box.height / 2;
