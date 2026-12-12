@@ -484,8 +484,9 @@ function samplesOf({ frames, spans }, stale) {
   const boxes = frames.map((frame, i) => {
     const entries = new Map();
     for (const [key, { group, at, clip, bounds }] of frame.pieces) {
-      const rect = rectAt[i].get(key);
-      if (!rect || within(rect, bounds).slice(2).some(side => side < 1)) continue;
+      const rect = rectAt[i].get(key), part = rect && within(rect, bounds);
+      // At the edge of what clips it, too little of it to read would leave a bar there, padded past the edge.
+      if (!part || (clip ? thin(part) : part[2] < 1 || part[3] < 1)) continue;
       // What clips it can move with it, so the one that holds is that of its nearest place.
       const region = clip && (at.reduce((best, p) => apart(p.box, rect) < apart(best.box, rect) ? p : best).clip ?? clip), shows = region ? within(rect, region) : rect;
       // A passage match keeps its lines in one entry, as the Timeline gives it.

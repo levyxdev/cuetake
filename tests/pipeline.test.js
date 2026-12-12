@@ -2992,10 +2992,12 @@ test('an element in a list that scrolls is masked over just the part of it that 
   const { elements } = followThrough([{ id: 0, tab: 0, name: "getByText('ada@example.com')", boxes: probed(s => [[100, top(twice(s)), 120, 20, 90, 80, 200, 200]], 7) }], rows, { until: 7 });
   for (let i = 0; i <= 420; i++) {
     const s = i / 60, y = Math.max(80, top(twice(s))), height = top(twice(s)) + 20 - y, [box] = elements[0].boxes.findLast(sample => sample[0] <= s + 1e-9).slice(1);
-    // Where less than half of it shows, it is carried along its motion, a pixel or two off.
+    // Where less than half of it shows, it is carried along its motion, a few pixels off; under 4 px, too little to read, it goes unmasked.
     if (height >= 10 || s < 1) expect([s, ...box ?? []].map(Math.round)).toEqual([s, 100, y, 120, height].map(Math.round));
-    else if (height >= 4) { expect([s, box[1]]).toEqual([s, 80]); expect(Math.abs(box[3] - height)).toBeLessThan(4); }
+    else if (height >= 7) { expect([s, box[1]]).toEqual([s, 80]); expect(Math.abs(box[3] - height)).toBeLessThan(4); }
     else if (height <= -5) expect([s, box]).toEqual([s, undefined]);
+    // No thin bar at the list's edge over what is too little to read.
+    if (box) expect(box[3]).toBeGreaterThanOrEqual(4);
   }
   expect(elements[0].lost).toEqual([]);
 });
