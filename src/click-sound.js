@@ -30,13 +30,13 @@ export const UNDER_LINE = 0.5;
 /**
  * Where a click sound plays, in order: `{ at, release, ducked }` twice per press the Timeline recorded
  * (`events`), `at` the Final second its button goes down and then comes up (`release`), a drag's at its grab
- * and its drop, placed by the Take's time map `map`. `ducked` marks one while one of the placed `lines`
+ * and its drop, a switch's as it presses the tab in the strip, placed by the Take's time map `map`. `ducked` marks one while one of the placed `lines`
  * ([{ start, duration }] in Final seconds) speaks. None plays inside a fast-forward, as Lines and Sound
  * never play sped up.
  */
 export function clickPlays(events, map, lines = []) {
-  return events.filter(event => event.type === 'click' || event.type === 'drag')
-    .flatMap(event => [{ t: event.t, release: false }, ...(event.end === undefined ? [] : [{ t: event.end, release: true }])])
+  return events.filter(event => event.type === 'click' || event.type === 'drag' || event.type === 'switch')
+    .flatMap(event => [{ t: event.press ?? event.t, release: false }, ...(event.end === undefined ? [] : [{ t: event.end, release: true }])])
     .map(({ t, release }) => ({ at: map.outputAt(t), release }))
     .filter(({ at }) => !map.spans.some(span => at >= span.start && at < span.end))
     .sort((a, b) => a.at - b.at)

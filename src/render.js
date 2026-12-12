@@ -236,7 +236,7 @@ function forPage(timeline, sources, files) {
   for (const tab of tabs) files[`source-${tab.id}`] = sources[tab.id];
   return {
     duration: timeline.duration, viewport: timeline.viewport, tabs,
-    pointer: timeline.pointer ?? [], shapes: timeline.shapes ?? [], events: timeline.events ?? [], elements: timeline.elements ?? [], windows: timeline.windows ?? null,
+    pointer: timeline.pointer ?? [], shapes: timeline.shapes ?? [], events: timeline.events ?? [], elements: timeline.elements ?? [], windows: timeline.windows ?? null, favicons: timeline.favicons ?? [],
     sources: tabs.map(tab => ({ tab: tab.id, url: `${ORIGIN}/files/source-${tab.id}` })),
   };
 }

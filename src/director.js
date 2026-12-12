@@ -1,7 +1,8 @@
 import { ease, landing, pauseMs, random, reach, restSpot, scrollMs, typingDelays } from './motion.js';
 import { boxOnPage, onPage, placeOf } from './frames.js';
 import { textField } from './probe.js';
-import { carried, seenBy, windowMaps } from './tabs.js';
+import { carried, isPopup, seenBy, windowMaps } from './tabs.js';
+import { height as barHeight, stripHeight, tabBoxes } from './styles/browser.js';
 import { EFFECT_NAMES, MASK_EFFECTS, hides, paramProblems, passageToJson, unknownParams } from './masks.js';
 import { wordInLine } from './narration.js';
 import { isAppLocator } from './app-locators.js';
@@ -418,7 +419,9 @@ export const FINISH = Symbol('finish');
  * Timed, viewport-aligned interactions shared by all scenarios, moving like a person (see motion.js).
  * `tabs` are the Tabs Capture follows (follow-tabs.js); the Director acts only on the one in front.
  * `notes` collects the camera's focus targets and `wide` windows, each scroll (`scrolls`, { t, end }),
- * each Select All `type` pressed to replace a field's text (`replaced`, { t, end, tab }),
+ * each Select All `type` pressed to replace a field's text (`replaced`, { t, end, tab }), each switch
+ * to a tab of the strip (`switches`, { t, press, end, tab, to, x, y }: the glide from `t` to where it aimed
+ * in Tab `tab`'s CSS pixels, the press from `press` to `end`, bringing in Tab `to`),
  * where each Line starts (`said`),
  * each fast-forwarded wait (`forwarded`) and the pointer path no Tab could see (`pointer`, as
  * [epoch ms, x, y, tab]), and each element masked (`elements`, { id, tab, name }) with its mask
@@ -429,8 +432,8 @@ export const FINISH = Symbol('finish');
  * page change (clockOf, cameraFree).
  */
 export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1, seed = 1, signal, edit = DEFAULT_STYLE }, notes) {
-  const { wide: wideWindows, pointer, elements = [], masks = [], scrolls = [], replaced = [] } = notes;
-  Object.assign(notes, { elements, masks, scrolls, replaced });
+  const { wide: wideWindows, pointer, elements = [], masks = [], scrolls = [], replaced = [], switches = [] } = notes;
+  Object.assign(notes, { elements, masks, scrolls, replaced, switches });
   const rand = random(seed), first = tabs.front;
   // Its own stream, so where the hand rests leaves every move, pause and keystroke a seed picks as it was.
   let cursor = { ...restSpot(first.viewport, random(seed)), tab: first.id };
@@ -792,12 +795,44 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
     if (offView(box, front.viewport)) throw new Error(`d.focus(${target}) found its element outside the page's view; scroll to it first with d.focus(await d.scroll(locator))`);
     return { box, tab: front.id };
   }
-  /** Brings a Tab back in front, such as the one a closed tab's demo continues in; the cursor stays where it was. */
+  /**
+   * Brings a Tab back in front, such as the one a closed tab's demo continues in. A tab of the window comes
+   * in front as a person brings it: the Director glides to its tab in the strip, where the built-in chrome
+   * draws it, presses it, and the window shows it as the button comes up. The browser's pointer cannot
+   * reach the chrome, so the Director notes the glide it spent the time on (`switches`), and Render draws
+   * it onto the Edit's chrome (ADR 0018). The camera is wide before it glides, as before a scroll. A popup
+   * window comes in front at once, the cursor staying where it was, and so does the tab the window already
+   * shows beneath a popup in front, whose tab is already marked; a Tab in front needs nothing.
+   */
   async function switchTo(page) {
     // A switch of Tab is an action the viewer sees, though it need not wait.
     clock.state.waited = true;
+    const tab = tabs.of(page), all = tabs.list(), viewport = all[0].viewport;
+    if (tab && tab === tabs.front) return;
+    // The tab the window shows: the one in front, or the one beneath the popup in front.
+    let shown = tabs.front;
+    while (isPopup(shown, viewport) && all[shown.opener]) shown = all[shown.opener];
+    if (!tab || tab.closedMs || isPopup(tab, viewport) || tab === shown) {
+      await tabs.switchTo(page);
+      await inFront();
+      return;
+    }
+    clock.assertCursorShown();
+    await clock.beforeScroll();
+    const front = await inFront();
+    const strip = all.filter(other => !other.closedMs && !isPopup(other, viewport)), box = tabBoxes(viewport.width, strip.length)[strip.indexOf(tab)];
+    // The strip's tabs lie above the page, in the window's CSS pixels, and over a popup in front in its own.
+    const spot = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2 - barHeight - stripHeight) };
+    const aim = carried(spot, tab.id, front.id, windowMaps(all, viewport)), t = time();
+    await glide(aim, { size: box.height });
+    await pause('beforePress');
+    const press = time();
+    await wait(pauseMs('press', speed, rand));
+    const end = time();
     await tabs.switchTo(page);
+    switches.push({ t, press, end, tab: front.id, to: tab.id, x: aim.x, y: aim.y });
     await inFront();
+    await pause('afterRelease');
   }
   return {
     /** The Tab in front. */

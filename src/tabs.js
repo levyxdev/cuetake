@@ -50,6 +50,46 @@ export function windowMaps(tabs, viewport, placement = []) {
 }
 
 /**
+ * The Tabs shown with Tab `front` in front, as a function of `front`: the tab of the window beneath it,
+ * then the popup windows up to it, opener first.
+ */
+function stacks(tabs, viewport) {
+  const byId = new Map(tabs.map(tab => [tab.id, tab]));
+  const popup = id => byId.has(id) && isPopup(byId.get(id), viewport);
+  return front => {
+    const chain = [front];
+    for (let id = front; popup(id) && byId.has(byId.get(id).opener) && chain.length < 32;) chain.unshift(id = byId.get(id).opener);
+    return chain;
+  };
+}
+
+/**
+ * The tab strip the window's chrome draws (ADR 0018), or null when the Take never shows a second tab of
+ * the window, only popup windows or one Tab. A Take that does draws it from its first frame, so the
+ * chrome keeps its height throughout. `at(t)` lists, at Source time `t`, the tabs of the window open
+ * then, in the order they opened, each as `{ tab, title, favicon, front }`: the title and favicon its
+ * page had then (the Timeline's `tabTitle` events; `favicon` indexes the Timeline's `favicons`, here
+ * resolved to its data URL, or null), '' and null until its page names itself, and `front` for the tab
+ * the window shows, the one in front or beneath the popup in front.
+ */
+export function tabStrip({ tabs, events = [], viewport, favicons = [] }) {
+  const windowTabs = tabs.filter(tab => !isPopup(tab, viewport));
+  if (windowTabs.length < 2) return null;
+  const stackOf = stacks(tabs, viewport);
+  const fronts = events.filter(event => event.type === 'front').toSorted((a, b) => a.t - b.t);
+  const titles = events.filter(event => event.type === 'tabTitle').toSorted((a, b) => a.t - b.t);
+  return {
+    at(t) {
+      const front = stackOf(fronts.findLast(event => event.t <= t)?.tab ?? tabs[0].id)[0];
+      return windowTabs.filter(tab => tab.opened <= t && (tab.closed === null || tab.closed > t)).map(tab => {
+        const named = titles.findLast(event => event.tab === tab.id && event.t <= t);
+        return { tab: tab.id, title: named?.title ?? '', favicon: favicons[named?.favicon] ?? null, front: tab.id === front };
+      });
+    },
+  };
+}
+
+/**
  * What the Final shows of the Tabs through the Take. `at(t)` lists, at Final time `t`, what to draw in
  * order, each as `{ tab, popup, opacity, scale }`: the tab the window shows (two while one fades into
  * the next), then each popup window over it, opener first. The window shows the Tab in front, or, while
@@ -60,6 +100,9 @@ export function windowMaps(tabs, viewport, placement = []) {
  * so a page changes only in the wide shot. `hidden` lists each moment a Tab stops showing, `{ tab, t }`
  * in Final time: the window shows another tab, a popup goes from over it, or the Tab closes; the camera
  * leaves what it framed on that Tab then.
+ * `glides` are the Final spans { start, end } of each switch to a tab of the strip, from the start of
+ * the Cursor's glide to its release, which the camera is wide for like a scroll, so the strip shows as
+ * the Cursor reaches it.
  *
  * Tabs switch in Source time (the Timeline's `front` events; the first Tab is in front until one) and
  * their transitions keep their pace in Final time: `style` is the Edit's `tabs`, whose `transition` is
@@ -68,13 +111,7 @@ export function windowMaps(tabs, viewport, placement = []) {
  */
 export function tabTrack({ tabs, events = [], viewport }, style, map) {
   const byId = new Map(tabs.map(tab => [tab.id, tab]));
-  const popup = id => byId.has(id) && isPopup(byId.get(id), viewport);
-  // The Tabs shown with `front` in front: the tab beneath it, then the popups up to it.
-  const stackOf = front => {
-    const chain = [front];
-    for (let id = front; popup(id) && byId.has(byId.get(id).opener) && chain.length < 32;) chain.unshift(id = byId.get(id).opener);
-    return chain;
-  };
+  const stackOf = stacks(tabs, viewport);
   const fronts = events.filter(event => event.type === 'front').toSorted((a, b) => a.t - b.t);
   const states = [{ t: 0, stack: stackOf(tabs[0]?.id ?? 0) }, ...fronts.map(event => ({ t: map.outputAt(event.t), stack: stackOf(event.tab) }))];
   // Each time the window shows another tab, with the one it showed before.
@@ -113,7 +150,9 @@ export function tabTrack({ tabs, events = [], viewport }, style, map) {
     ...states.flatMap((state, i) => i ? states[i - 1].stack.filter(id => !state.stack.includes(id)).map(tab => ({ tab, t: state.t })) : []),
     ...tabs.filter(tab => tab.closed != null).map(tab => ({ tab: tab.id, t: map.outputAt(tab.closed) })),
   ].toSorted((a, b) => a.t - b.t);
-  return { cuts: switches.map(({ t }) => t), navigations, hidden, at };
+  // Each switch to a tab of the strip, from the start of its glide to its release (stripSwitches).
+  const glides = events.filter(event => event.type === 'switch').map(({ t, end }) => ({ start: map.outputAt(t), end: map.outputAt(end) })).toSorted((a, b) => a.start - b.start);
+  return { cuts: switches.map(({ t }) => t), navigations, hidden, glides, at };
 }
 
 /**
@@ -147,3 +186,55 @@ export function carried(point, from, to, maps) {
 
 /** Whether a Tab's page sees the pointer at `point`, which it does only over its viewport. */
 export const seenBy = (point, viewport) => point.x >= 0 && point.y >= 0 && point.x < viewport.width && point.y < viewport.height;
+
+/**
+ * Each switch to a tab of the strip (the Timeline's `switch` events, ADR 0018) as Render draws it, from
+ * the input placed in the window's CSS pixels (inWindow) and the cursor `shapes` the pages asked for. The
+ * Director glided to where the built-in chrome draws the tab (`x`, `y`), the browser's pointer being
+ * unable to reach the chrome; `spotOf(event)` gives where the Edit's chrome draws it, or null where it
+ * draws none. The `pointer` path bends onto that spot as it glides there, rests on it through the press,
+ * and eases back onto the recorded path as it leaves for the page, joining it where it enters the page;
+ * `clicks` presses each tab at its spot, from `press` to `end`; `shapes` shows the arrow from where each
+ * glide leaves the page, and the shape a page last asked for from where the pointer enters it again.
+ */
+export function stripSwitches({ pointer, shapes = [], events }, spotOf) {
+  const switches = events.filter(event => event.type === 'switch').toSorted((a, b) => a.t - b.t);
+  const clicks = [], overStrip = [], offsets = new Map();
+  const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const share = (part, whole) => whole < 1e-6 ? 1 : Math.min(1, part / whole);
+  const asked = t => shapes.findLast(([at]) => at <= t)?.[1] ?? 'default';
+  // The offset the Cursor is drawn at as one switch's glide starts, from the one before it when the pointer never reached the page between.
+  let held = { x: 0, y: 0 };
+  switches.forEach((event, k) => {
+    const aimed = { x: event.x, y: event.y }, spot = spotOf(event) ?? aimed;
+    const off = { x: spot.x - aimed.x, y: spot.y - aimed.y }, until = switches[k + 1]?.t ?? Infinity;
+    clicks.push({ type: 'click', t: event.press, end: event.end, x: spot.x, y: spot.y });
+    const leaves = pointer.find(([t, , y]) => t >= event.t && t <= event.press && y < 0);
+    overStrip.push([leaves?.[0] ?? event.press, 'default']);
+    const start = pointer[pointer.findLastIndex(([t]) => t <= event.t)];
+    const from = start ? { x: start[1], y: start[2] } : aimed, before = held;
+    // Where the path enters the page again after the press, before the next switch.
+    const entry = pointer.find(([t, , y]) => t > event.end && t < until && y >= 0);
+    if (entry) overStrip.push([entry[0], asked(entry[0])]);
+    pointer.forEach(([t, x, y], i) => {
+      if (t < event.t || t >= until || (entry && t >= entry[0])) return;
+      const p = { x, y };
+      if (t <= event.press) {
+        const w = share(distance(p, from), distance(aimed, from));
+        offsets.set(i, { x: before.x + (off.x - before.x) * w, y: before.y + (off.y - before.y) * w });
+      } else {
+        const w = 1 - (entry ? share(distance(p, aimed), distance({ x: entry[1], y: entry[2] }, aimed)) : 0);
+        offsets.set(i, { x: off.x * w, y: off.y * w });
+      }
+    });
+    held = entry ? { x: 0, y: 0 } : off;
+  });
+  return {
+    pointer: pointer.map((sample, i) => {
+      const off = offsets.get(i);
+      return off && (off.x || off.y) ? [sample[0], sample[1] + off.x, sample[2] + off.y, ...sample.slice(3)] : sample;
+    }),
+    clicks,
+    shapes: [...shapes, ...overStrip].sort((a, b) => a[0] - b[0]),
+  };
+}

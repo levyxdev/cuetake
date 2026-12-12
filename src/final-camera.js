@@ -14,7 +14,8 @@ import { retimed } from './time-map.js';
  * `targets` and the zoom segments made of them, both in Final time, the Tabs shown (`shownTabs`), and
  * `crops(fps)`, the camera's crop for every output frame. It follows the pointer at each moment's Source
  * time, cuts to wide where the window shows another tab, steps back where a page it shows navigates,
- * and leaves what it framed on a Tab as the Tab stops showing (tabTrack). An action zooms only until
+ * leaves what it framed on a Tab as the Tab stops showing, and is wide for each switch's glide to the
+ * strip (tabTrack). An action zooms only until
  * its text shows at the camera's `textSize`, from `textScale`, 1080p pixels a window CSS pixel at zoom 1
  * (stage.js textScale); in a Take of Apps (`windows`), an action whose element gave no font size is
  * taken to hold `appTextSize` points of text.
@@ -24,7 +25,8 @@ export function finalCamera({ viewport, tabs, pointer, events, windows }, edit, 
   const sized = windows ? camera.targets.map(target => target.still || target.fontSize ? target : { ...target, fontSize: camera.appTextSize }) : camera.targets;
   const maps = windowMaps(tabs, viewport, edit.tabs.placement), placed = inWindow({ pointer, events }, sized, maps);
   const targets = retimed(placed.targets, map, ['t', 'until']), scrolls = retimed(camera.scrolls ?? [], map, ['start', 'end']);
-  const shownTabs = tabTrack({ tabs, events, viewport }, edit.tabs, map), around = { cuts: shownTabs.cuts, navigations: shownTabs.navigations, hidden: shownTabs.hidden, scrolls, textScale };
+  // The camera is wide for a switch's glide to the strip as for a scroll: from `response` before it.
+  const shownTabs = tabTrack({ tabs, events, viewport }, edit.tabs, map), around = { cuts: shownTabs.cuts, navigations: shownTabs.navigations, hidden: shownTabs.hidden, scrolls: [...scrolls, ...shownTabs.glides], textScale };
   return {
     maps, placed, targets, shownTabs,
     segments: zoomSegments(targets, viewport, camera, map.duration, around),

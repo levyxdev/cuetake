@@ -22,7 +22,7 @@ import { serveRange } from '../src/render.js';
 import { subtitleRows, subtitleCues, withRows, lineProblems, toSrt, toVtt, wordInLine } from '../src/narration.js';
 import { shortcutKeys, keycapShows, keycapTrack } from '../src/shortcuts.js';
 import { timeMap, fastForwardProblems, retimed, linesInFinal, badgeAt } from '../src/time-map.js';
-import { windowMaps, tabTrack, inWindow, carried, seenBy } from '../src/tabs.js';
+import { windowMaps, tabTrack, inWindow, carried, seenBy, tabStrip, stripSwitches } from '../src/tabs.js';
 import { maskTrack, maskProblems, maskWarnings, mergedPast } from '../src/masks.js';
 import { DRIFT, follower } from '../src/follow.js';
 import { soundProblems, heardInFinal, audioPowers, soundWarnings } from '../src/sound.js';
@@ -771,6 +771,30 @@ test('the Timeline joins each Tab\'s input with the path the Director wrote wher
   expect(placed.pointer.slice(1)).toEqual([[2.5, 720, 100], [3, 510, 200]]);
 });
 
+test('the Timeline holds each Tab\'s title and favicon as they change, each favicon once, and each switch the Director glided to the strip for', () => {
+  const icon = 'data:image/png;base64,iVBORw0KGgo=', other = 'data:image/x-icon;base64,AAABAA==';
+  const stopped = { durationSeconds: 6, fronts: [{ t: 1, tab: 1 }, { t: 4.72, tab: 0 }], tabs: [
+    { id: 0, opener: null, opened: 0, closed: null, viewport: main, url: 'https://app.test/', start: 0, navigations: [],
+      titles: [{ t: 0, title: 'Settings', favicon: icon }, { t: 3, title: 'Settings saved', favicon: icon }] },
+    { id: 1, opener: 0, opened: 1, closed: null, viewport: main, url: 'https://docs.test/', start: 1.1, navigations: [],
+      titles: [{ t: 1.3, title: '', favicon: null }, { t: 1.5, title: 'Docs', favicon: other }] },
+  ] };
+  const observed = new Map([[0, { pointer: [], shapes: [], events: [], turned: [], unplaced: [] }], [1, { pointer: [], shapes: [], events: [], turned: [], unplaced: [] }]]);
+  const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], switches: [{ t: 4, press: 4.6, end: 4.7, tab: 1, to: 0, x: 120, y: -60 }] };
+  const timeline = timelineOf({ url: 'https://app.test/', viewport: main, scale: 2 }, stopped, observed, notes, 50_000);
+  expect(timeline.favicons).toEqual([icon, other]);
+  expect(timeline.events.filter(event => event.type !== 'front')).toEqual([
+    { type: 'tabTitle', t: 0, tab: 0, title: 'Settings', favicon: 0 },
+    { type: 'tabTitle', t: 1.3, tab: 1, title: '', favicon: null },
+    { type: 'tabTitle', t: 1.5, tab: 1, title: 'Docs', favicon: 1 },
+    { type: 'tabTitle', t: 3, tab: 0, title: 'Settings saved', favicon: 0 },
+    { type: 'switch', t: 4, press: 4.6, end: 4.7, tab: 1, to: 0, x: 120, y: -60 },
+  ]);
+  // A Take whose pages show no favicon holds none.
+  const plain = timelineOf({ url: 'https://app.test/', viewport: main, scale: 2 }, { ...stopped, tabs: [{ ...stopped.tabs[0], titles: [{ t: 0, title: 'Home', favicon: null }] }] }, observed, { ...notes, switches: [] }, 50_000);
+  expect(plain.favicons).toBeUndefined();
+});
+
 test('Render shows the Tab in front: a tab of the window replaces the page, a popup sits over its opener and animates', () => {
   const tabs = [tab(0, null, 1440, 900), tab(1, 0, 1440, 900, { opened: 2 }), tab(2, 0, 500, 600, { opened: 5, closed: 7 })];
   const events = [{ type: 'click', t: 1, tab: 0 }, { type: 'front', t: 2, tab: 1 }, { type: 'front', t: 4, tab: 0 }, { type: 'front', t: 5, tab: 2 }, { type: 'front', t: 7, tab: 0 }];
@@ -816,6 +840,77 @@ test('the camera steps back for each navigation of a page the Final shows, from 
   // A load inside a fast-forward keeps its place in Final time.
   const forwarded = tabTrack({ tabs, events, viewport: main }, { transition: 'cut', popupAnimation: false }, timeMap([{ start: 0.5, end: 2, rate: 4 }], 9));
   expect(forwarded.navigations[0].end - forwarded.navigations[0].start).toBeLessThan(0.4);
+});
+
+test('a Take that ever shows a second tab of the window draws a strip from its start, each tab with its title and favicon as they were', () => {
+  const tabs = [tab(0, null, 1440, 900), tab(1, 0, 500, 600, { opened: 2, closed: 3 }), tab(2, 0, 1440, 900, { opened: 4, closed: 8 }), tab(3, 2, 500, 600, { opened: 6, closed: 7 })];
+  const favicons = ['data:image/png;base64,AAAA', 'data:image/png;base64,BBBB'];
+  const events = [
+    { type: 'tabTitle', t: 0, tab: 0, title: 'Settings', favicon: 0 },
+    { type: 'tabTitle', t: 2.5, tab: 1, title: 'Sign in', favicon: null },
+    { type: 'front', t: 2, tab: 1 }, { type: 'front', t: 3, tab: 0 },
+    { type: 'front', t: 4, tab: 2 }, { type: 'tabTitle', t: 4.5, tab: 2, title: 'Docs', favicon: 1 },
+    { type: 'tabTitle', t: 5, tab: 0, title: 'Settings saved', favicon: 0 },
+    { type: 'front', t: 6, tab: 3 }, { type: 'front', t: 7, tab: 2 }, { type: 'front', t: 7.5, tab: 0 },
+  ];
+  const strip = tabStrip({ tabs, events, viewport: main, favicons });
+  const at = t => strip.at(t).map(({ tab, title, favicon, front }) => [tab, title, favicon, front]);
+  // From the first frame the strip holds the first tab alone; a popup window is no tab of the strip.
+  expect(at(0)).toEqual([[0, 'Settings', favicons[0], true]]);
+  expect(at(2.6)).toEqual([[0, 'Settings', favicons[0], true]]);
+  // A new tab appears as it opens, untitled until its page names itself, and comes in front.
+  expect(at(4)).toEqual([[0, 'Settings', favicons[0], false], [2, '', null, true]]);
+  expect(at(5)).toEqual([[0, 'Settings saved', favicons[0], false], [2, 'Docs', favicons[1], true]]);
+  // While a popup it opened is in front, its tab stays marked.
+  expect(at(6.5).map(([id, , , front]) => [id, front])).toEqual([[0, false], [2, true]]);
+  expect(at(7.6).map(([id, , , front]) => [id, front])).toEqual([[0, true], [2, false]]);
+  // A tab leaves the strip as it closes.
+  expect(at(8)).toEqual([[0, 'Settings saved', favicons[0], true]]);
+  // One tab, or tabs that are only popup windows, draw no strip.
+  expect(tabStrip({ tabs: [tabs[0]], events: [], viewport: main })).toBe(null);
+  expect(tabStrip({ tabs: tabs.slice(0, 2), events, viewport: main, favicons })).toBe(null);
+});
+
+test('Render moves a switch\'s glide onto the tab where its chrome draws it, presses it there, and eases back onto the recorded path as it enters the page', () => {
+  // The Director glided from the page up to where the built-in chrome draws the tab, 300, -60, pressed it,
+  // and later glided from there back down into the page, entering it at 2.4.
+  const pointer = [[0, 700, 400], [1, 600, 200], [1.2, 400, -20], [1.4, 300, -60], [2, 300, -60], [2.2, 350, -30], [2.4, 420, 10], [3, 500, 100]];
+  const events = [{ type: 'click', t: 0.5, end: 0.6, x: 700, y: 400 }, { type: 'switch', t: 0.9, press: 1.5, end: 1.6, to: 1, x: 300, y: -60 }];
+  // This chrome draws the tab at 200, -50.
+  // The page showed a hand over a link before the switch, and the page switched to was last seen asking for text.
+  const shapes = [[0.4, 'pointer'], [0.8, 'text']];
+  const moved = stripSwitches({ pointer, shapes, events }, event => event.to === 1 ? { x: 200, y: -50 } : null);
+  const at = t => moved.pointer.find(([time]) => time === t).slice(1);
+  expect(at(0)).toEqual([700, 400]);
+  // The glide arrives on the drawn tab and rests there through the press and until it leaves.
+  expect(at(1.4)).toEqual([200, -50]);
+  expect(at(2)).toEqual([200, -50]);
+  // On the way, the path bends toward it, never jumping.
+  const [x1, y1] = at(1);
+  expect(x1).toBeLessThan(600); expect(x1).toBeGreaterThan(500); expect(y1).toBeGreaterThan(200);
+  const [x2] = at(2.2);
+  expect(x2).toBeLessThan(350); expect(x2).toBeGreaterThan(250);
+  // Once in the page, the Cursor is where the page saw the pointer.
+  expect(at(2.4)).toEqual([420, 10]);
+  expect(at(3)).toEqual([500, 100]);
+  // The press is a click on the tab, for the Cursor's press, the click effect and the click sound; over the strip it
+  // shows the arrow, and back in the page the shape the page last asked for.
+  expect(moved.clicks).toEqual([{ type: 'click', t: 1.5, end: 1.6, x: 200, y: -50 }]);
+  expect(moved.shapes).toEqual([[0.4, 'pointer'], [0.8, 'text'], [1.2, 'default'], [2.4, 'text']]);
+  // Where the chrome draws no tab, such as without chrome, the Cursor presses where the Director aimed.
+  const unmoved = stripSwitches({ pointer, shapes, events }, () => null);
+  expect(unmoved.pointer).toEqual(pointer);
+  expect(unmoved.clicks).toEqual([{ type: 'click', t: 1.5, end: 1.6, x: 300, y: -60 }]);
+});
+
+test('the camera is wide before a switch glides to the strip, and the switch\'s press plays a click sound', () => {
+  const tabs = [tab(0, null, 1440, 900, { opened: 0 }), tab(1, 0, 1440, 900, { opened: 1 })];
+  const events = [{ type: 'front', t: 1, tab: 1 }, { type: 'switch', t: 4, press: 4.6, end: 4.7, tab: 1, to: 0, x: 120, y: -60 }, { type: 'front', t: 4.72, tab: 0 }];
+  const edit = withDefaults({ camera: { targets: [{ t: 3, box: { x: 600, y: 300, width: 100, height: 30 }, tab: 1 }] } });
+  const { segments } = finalCamera({ viewport: main, tabs, pointer: [], events }, edit, timeMap([], 10), 1);
+  // The click before it is left `response` before the glide starts, so the strip shows as the Cursor reaches it.
+  expect(segments.map(segment => [segment.start, +segment.end.toFixed(3)])).toEqual([[3 - edit.camera.lead, 4 - edit.camera.response]]);
+  expect(clickPlays(events, timeMap([], 10))).toEqual([{ at: 4.6, release: false, ducked: false }, { at: 4.7, release: true, ducked: false }]);
 });
 
 test('input in each Tab is placed in the window\'s CSS pixels, through where its popup sits', () => {
