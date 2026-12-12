@@ -234,16 +234,9 @@ export function intents(segments, viewport, camera, pointerAt) {
 export function cameraTrack({ targets, viewport, camera, duration, fps, pointerAt, cuts = [], navigations = [], scrolls = [], textScale }) {
   const intentAt = intents(zoomSegments(targets, viewport, camera, duration, { cuts, navigations, scrolls, textScale }), viewport, camera, pointerAt);
   const start = intentAt(0), pair = springs(camera, { x: start.x, y: start.y, z: Math.log(start.zoom) }), state = pair.view;
-  const track = [], cutTimes = cuts.toSorted((a, b) => a - b);
-  let cut = 0;
+  const track = [];
   for (let i = 0, frames = Math.round(duration * fps); i < frames; i++) {
     const goal = intentAt(i / fps);
-    if (cut < cutTimes.length && i / fps >= cutTimes[cut]) {
-      while (cut < cutTimes.length && i / fps >= cutTimes[cut]) cut++;
-      pair.at({ x: viewport.width / 2, y: viewport.height / 2, z: 0 });
-      track.push(cropAround(viewport.width / 2, viewport.height / 2, 1, viewport));
-      continue;
-    }
     pair.toward({ x: goal.x, y: goal.y, z: Math.log(goal.zoom) }, 1 / fps);
     track.push(cropAround(state.x, state.y, Math.exp(state.z), viewport));
   }

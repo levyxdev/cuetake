@@ -26,7 +26,11 @@ export function finalCamera({ viewport, tabs, pointer, events, windows }, edit, 
   const maps = windowMaps(tabs, viewport, edit.tabs.placement), placed = inWindow({ pointer, events }, sized, maps);
   const targets = retimed(placed.targets, map, ['t', 'until']), scrolls = retimed(camera.scrolls ?? [], map, ['start', 'end']);
   // The camera is wide for a switch's glide to the strip as for a scroll: from `response` before it.
-  const shownTabs = tabTrack({ tabs, events, viewport }, edit.tabs, map), around = { cuts: shownTabs.cuts, navigations: shownTabs.navigations, hidden: shownTabs.hidden, scrolls: [...scrolls, ...shownTabs.glides], textScale };
+  // The camera holds what it framed through a Tab's transition and leaves only once the new tab shows whole.
+  const shownTabs = tabTrack({ tabs, events, viewport }, edit.tabs, map);
+  const fade = typeof edit.tabs?.transition === 'object' ? edit.tabs.transition.fade ?? 0 : 0;
+  const shown = t => shownTabs.cuts.includes(t) ? t + fade : t;
+  const around = { cuts: shownTabs.cuts.map(shown), navigations: shownTabs.navigations, hidden: shownTabs.hidden.map(h => ({ ...h, t: shown(h.t) })), scrolls: [...scrolls, ...shownTabs.glides], textScale };
   return {
     maps, placed, targets, shownTabs,
     segments: zoomSegments(targets, viewport, camera, map.duration, around),
