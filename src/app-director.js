@@ -6,6 +6,7 @@ import { titleBarSpot } from './desktop.js';
 import { ease, landing, pauseMs, random, reach, scrollMs, typingDelays } from './motion.js';
 import { macKeys } from './mac-keys.js';
 import { shortcutKeys } from './shortcuts.js';
+import { withWebViews } from './web-views.js';
 
 // The AX roles of an element that takes typing, where a key pressed alone is typing, not a Shortcut.
 const FIELDS = new Set(['AXTextField', 'AXTextArea', 'AXComboBox', 'AXSearchField']);
@@ -75,10 +76,12 @@ const NO_SOUND = 'has nothing to hear: this Mac records no Sound of Apps, since 
  * at the Desktop's top-left corner, where Capture puts it. `signal` aborts once the Scenario has run,
  * when masks stop following their locators.
  */
-export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 1, seed = 1, helper, apps = [], signal, switchTimeout = SWITCH_TIMEOUT_MS }, notes) {
+export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 1, seed = 1, helper: desktop, apps = [], signal, switchTimeout = SWITCH_TIMEOUT_MS }, notes) {
   const { elements = [], masks = [], scrolls = [], searches = [] } = notes;
   Object.assign(notes, { elements, masks, scrolls, searches });
-  const clock = clockOf({ startedAt, voiced, audible: APPS }, notes, () => 0), { wait, time } = clock, locators = appLocators(helper, apps);
+  const clock = clockOf({ startedAt, voiced, audible: APPS }, notes, () => 0), { wait, time } = clock;
+  // Every request goes through it, so a web view's containers scroll as any other's.
+  const helper = withWebViews(desktop), locators = appLocators(helper, apps);
   // The helper records the Apps' Sound unless this macOS cannot (`ready.sound` false).
   const sound = helper.ready?.sound !== false;
   const rand = random(seed), pause = name => wait(pauseMs(name, speed, rand));
@@ -363,12 +366,15 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
    * `containers` that hold it, a passage's those of the text element around it. An element the App exposes
    * without placing it, as System Settings exposes the buttons in its sidebar's rows below the fold with
    * a frame of no size outside the window while the rows have theirs, lies where the innermost element
-   * holding it inside its innermost container that has a frame lies. `box` is null where nothing shows,
-   * as for a passage the App no longer lays out.
+   * holding it inside its innermost container that has a frame lies; one beyond a web view's, where the
+   * container says (`place`, web-views.js). `box` is null where nothing shows, as for a passage the App
+   * no longer lays out.
    */
   async function reading(found) {
     const ref = found && elementRef(found);
     let containers = ref == null ? [] : await helper.request({ containers: { ref } });
+    const place = containers.at(-1)?.place;
+    if (place !== undefined && !isPassage(found)) return { box: place, containers };
     if (!found || shows(found) || isPassage(found)) return { box: found?.frame ?? null, containers };
     let ups = await helper.request({ ancestors: { ref } });
     // System Settings gives the buttons in its sidebar's rows below the fold no parent at all: the walk that
@@ -469,7 +475,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
       while (!atEnd(container.vertical, way)) {
         const next = await turnBy(container, way * Math.round(SEARCH_STEP * container.frame.height));
         if (await placed()) return true;
-        if (next.vertical === container.vertical) break;
+        if (same(next, container)) break;
         container = next;
         farthest = Math.max(farthest, container.vertical);
       }
