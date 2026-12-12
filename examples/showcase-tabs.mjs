@@ -1,9 +1,13 @@
 // The Tabs of showcase.mjs on their own, in a story that ends on its outcome: on Settings, flip a switch,
-// open the docs in a new Tab that fades in, scroll to the shortcuts, switch back by the tab strip to
-// connect GitHub in a popup that scales in and closes itself, and hold on "Connected". About 20 s. Check
-// the frames around each switch:
-// - #121, #122: the strip from the first frame, and the camera already wide when the window shows the
-//   docs and when `switchTo` brings Settings back, the fade playing in the wide shot.
+// open the docs in a new Tab that fades in, scroll to the shortcuts, switch back by pressing Settings' tab
+// in the bar to connect GitHub in a popup that scales in and closes itself, and hold on "Connected". About
+// 20 s. Check the frames around each switch:
+// - #121: the tabs in the bar from the first frame, Settings alone as the centered address field, each tab
+//   with Orbit's favicon; once the docs open, the two share the row, the one in front as the address field.
+//   On `switchTo`, the Cursor glides to the Settings tab and presses it, with its spark, while the window
+//   still shows the docs, which give way to Settings as the press ends; the popup gets no tab.
+// - #122: the camera already wide when the window shows the docs and when `switchTo` brings Settings back,
+//   the fade playing in the wide shot.
 // - #119: the shot on "Connected" once the popup has closed.
 // - #124: it ends on the page that shows the outcome.
 // Same Orbit fixture and Look as showcase.mjs, which this borrows; it starts on Settings.
@@ -35,7 +39,7 @@ export async function run(d) {
   await d.focus(await d.scroll(docs.locator('#keys'), { block: 'start' }), { for: 1.5 });
   await d.wait(1500);
 
-  // Back: the story goes on in Settings, so its tab in the strip brings it in front.
+  // Back: the story goes on in Settings, so pressing its tab in the bar brings it in front.
   await d.switchTo(settings);
   await d.wait(500);
 

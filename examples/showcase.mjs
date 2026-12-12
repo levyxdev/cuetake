@@ -3,8 +3,8 @@
 // typing (and typing over a field), a spark on each click, keycaps, a spotlight, highlights (multiply and
 // screen), blur and cover Masks that follow the page across a reload and one row of a list whose rows look
 // alike as it scrolls, a fast-forward with its badge, a page scroll and a scroll inside a list, a
-// same-document route change, a drag, a context menu, a full page load, a new Tab that fades in, and a popup
-// window that scales in and closes itself. It needs no network.
+// same-document route change, a drag, a context menu, a full page load, a new Tab that fades in, its tab and
+// the first with Orbit's favicon, and a popup window that scales in and closes itself. It needs no network.
 //
 // The Start and End cards come from the Edit, not the Scenario: after `record`, copy showcase-logo.svg into
 // the Take as styles/logo.svg, add these to its edit.json and `render` again:
@@ -20,7 +20,10 @@ export const config = {
   tabs: { transition: { fade: 0.35 } },
 };
 
-const css = `<style>
+// Orbit's logo, small enough for a favicon, which every page names.
+const favicon = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><defs><linearGradient id="g" x2="1" y2="1"><stop offset="0" stop-color="#818cf8"/><stop offset=".5" stop-color="#f472b6"/><stop offset="1" stop-color="#fbbf24"/></linearGradient></defs><circle cx="8" cy="8" r="7" fill="url(#g)"/></svg>')}`;
+
+const css = `<link rel="icon" href="${favicon}"><style>
   * { box-sizing: border-box }
   body { margin: 0; font: 15px/1.5 system-ui, -apple-system, sans-serif; color: #0f172a; background: #f6f7fb }
   button, a { cursor: pointer; font: inherit }
