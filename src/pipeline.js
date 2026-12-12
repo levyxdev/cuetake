@@ -180,7 +180,8 @@ const CLOCK_SLACK_S = 0.05;
  * the probe's by Tab id), what the Director noted and what the recorder saw: every input and page load carries the Tab it happened in,
  * in that Tab's CSS pixels, and `front` events note which Tab is in front from when. `tabTitle` events
  * note each Tab's title and favicon (an index of `favicons`, its data URLs) as its page changed them, and
- * `switch` events each switch the Director glided to the tab strip for (ADR 0018). Each element a
+ * `switch` events each switch the Director glided to the tab strip for (ADR 0018). Each click and drag
+ * the Director glided to has `setOff`, when the Cursor set off for it (ADR 0019). Each element a
  * Scenario masked is in `elements`, with its boxes over time, and each mask is a `mask` event.
  */
 export function timelineOf(take, stopped, observed, notes, startedAtMs) {
@@ -206,7 +207,7 @@ export function timelineOf(take, stopped, observed, notes, startedAtMs) {
     tabs: stopped.tabs.map(({ id, opener, opened, closed, viewport, url, start }) => ({ id, opener, opened, closed, viewport, url, start })),
     pointer: pointer.sort((a, b) => a[0] - b[0]), shapes, ...(favicons.length && { favicons }), ...((frameInput.turned.length || frameInput.unplaced.length) && { frameInput }), ...(elements.length && { elements }),
     events: [
-      ...[...observed].flatMap(([tab, seen]) => inTab(seen.events, tab)).filter(event => !selectedAll(event)),
+      ...setOff([...observed].flatMap(([tab, seen]) => inTab(seen.events, tab)).filter(event => !selectedAll(event)), notes.setOffs ?? []),
       ...notes.focus.map(f => ({ type: 'focus', ...f })), ...notes.said.map(line => ({ type: 'say', ...line })), ...notes.forwarded.map(span => ({ type: 'fastForward', ...span })), ...(notes.masks ?? []).map(mask => ({ type: 'mask', ...mask })),
       ...(notes.scrolls ?? []).map(span => ({ type: 'scroll', ...span })), ...(notes.hidden ?? []).map(span => ({ type: 'cursorHidden', ...span })),
       ...(notes.heard ?? []).map(span => ({ type: 'soundHeard', ...span })),
@@ -215,6 +216,24 @@ export function timelineOf(take, stopped, observed, notes, startedAtMs) {
       ...titles, ...(notes.switches ?? []).map(glide => ({ type: 'switch', ...glide })),
     ].sort((a, b) => a.t - b.t),
   };
+}
+
+/** How far apart the Director's clock and a page's may place one press, in seconds, for a set-off to find its click or drag. */
+const PRESS_MATCH_S = 0.5;
+
+/**
+ * The probe's `events` with `setOff` on each click and drag the Director glided to: when the Cursor set
+ * off for it (`setOffs`, { t, press, tab }, the press by the Director's clock), on the click or drag in
+ * that Tab whose press the page timed nearest to it.
+ */
+function setOff(events, setOffs) {
+  const pressed = events.filter(event => event.type === 'click' || event.type === 'drag'), found = new Map();
+  for (const note of setOffs) {
+    const match = pressed.filter(event => event.tab === note.tab && !found.has(event) && Math.abs(event.t - note.press) <= PRESS_MATCH_S)
+      .toSorted((a, b) => Math.abs(a.t - note.press) - Math.abs(b.t - note.press))[0];
+    if (match) found.set(match, note.t);
+  }
+  return events.map(event => found.has(event) ? { ...event, setOff: found.get(event) } : event);
 }
 
 /** The Apps a Scenario starts, as a list: `config.app` names one or several. */
@@ -270,8 +289,8 @@ async function capturePage(scenario, config, dir, { authState, headed, voiced })
     const startedAtMs = Date.parse(capture.startedAt);
     const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], elements: [], masks: [] };
     const ran = new AbortController();
-    // The camera and Tabs as the first Edit will hold them (createEdit), so the Director paces the actions after a page change for that camera.
-    const edit = withDefaults({ camera: config.camera, tabs: config.tabs });
+    // The camera, Tabs, frame and output as the first Edit will hold them (createEdit), so the Director paces the actions for that camera.
+    const edit = withDefaults({ camera: config.camera, tabs: config.tabs, frame: config.frame, output: config.output });
     const director = createDirector(capture.tabs, { startedAt: startedAtMs, fps: config.capture.fps, voiced, ...config.director, signal: ran.signal, edit }, notes);
     const evidence = await scenario.run(director).then(async evidence => { await director[FINISH](); return evidence; }).finally(() => ran.abort());
     await capture.tabs.started();
@@ -312,7 +331,9 @@ async function captureApp(scenario, config, dir, { voiced, useRunning, fit }) {
     const startedAtMs = await desktop.start();
     const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [], elements: [], masks: [] };
     const ran = new AbortController();
-    const director = createAppDirector({ startedAt: startedAtMs, fps, voiced, ...config.director, helper: desktop, apps, signal: ran.signal }, notes);
+    // The camera, frame and output as the first Edit will hold them (createEdit), so the Director paces its glides for that camera.
+    const edit = withDefaults({ camera: config.camera, frame: { chrome: false, ...config.frame }, output: config.output });
+    const director = createAppDirector({ startedAt: startedAtMs, fps, voiced, ...config.director, helper: desktop, apps, signal: ran.signal, edit, viewport }, notes);
     const evidence = await scenario.run(director).then(async evidence => { await director[FINISH](); return evidence; }).finally(() => ran.abort());
     const stopped = await desktop.stop();
     const { width, height } = stopped.size;

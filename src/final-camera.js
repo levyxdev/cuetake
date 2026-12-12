@@ -3,7 +3,7 @@
  * camera moves sees what Render draws: the Timeline's input and the Edit's camera targets moved into
  * the window's CSS pixels (tabs.js) and into Final time (time-map.js), and what camera.js makes of them.
  */
-import { cameraTrack, wideFor, zoomSegments } from './camera.js';
+import { cameraTrack, intents, wideFor, zoomSegments } from './camera.js';
 import { pointerAt } from './cursor.js';
 import { inWindow, tabTrack, windowMaps } from './tabs.js';
 import { retimed } from './time-map.js';
@@ -24,7 +24,7 @@ export function finalCamera({ viewport, tabs, pointer, events, windows }, edit, 
   const { camera } = edit;
   const sized = windows ? camera.targets.map(target => target.still || target.fontSize ? target : { ...target, fontSize: camera.appTextSize }) : camera.targets;
   const maps = windowMaps(tabs, viewport, edit.tabs.placement), placed = inWindow({ pointer, events }, sized, maps);
-  const targets = retimed(placed.targets, map, ['t', 'until']), scrolls = retimed(camera.scrolls ?? [], map, ['start', 'end']);
+  const targets = retimed(placed.targets, map, ['t', 'until', 'setOff']), scrolls = retimed(camera.scrolls ?? [], map, ['start', 'end']);
   // The camera is wide for a switch's glide to the strip as for a scroll: from `response` before it.
   const shownTabs = tabTrack({ tabs, events, viewport }, edit.tabs, map), around = { switched: shownTabs.switched, navigations: shownTabs.navigations, hidden: shownTabs.hidden, scrolls: [...scrolls, ...shownTabs.glides], textScale };
   return {
@@ -35,14 +35,42 @@ export function finalCamera({ viewport, tabs, pointer, events, windows }, edit, 
 }
 
 /**
- * The earliest Final time the camera may take a target after the page changes a Take's Timeline holds
- * (`viewport`, `tabs` and `events`), so that, heading in `lead` before it, it never cuts short the rest
- * after a navigation: each navigation of a page drawn as it starts (tabTrack), placed in the Final by the
- * time map, keeps the camera wide until it has eased out, the page has loaded and it has rested
- * (camera.js wideFor). -Infinity when no navigation holds the camera. Capture asks this before each
- * action that takes the camera, so Render, which reads the same code, finds the camera free there.
+ * The Final time from which the camera may head for a target after the page changes a Take's Timeline
+ * holds (`viewport`, `tabs` and `events`), so it never cuts short the rest after a navigation: each
+ * navigation of a page drawn as it starts (tabTrack), placed in the Final by the time map, keeps the
+ * camera wide until it has eased out, the page has loaded and it has rested (camera.js wideFor).
+ * -Infinity when no navigation holds the camera. Capture asks this before each action that takes the
+ * camera, so Render, which reads the same code, finds the camera free there: a click or drag sets off
+ * from then, any other target comes `lead` after it.
  */
-export function earliestTarget({ viewport, tabs, events }, edit, map) {
+export function cameraFreeAt({ viewport, tabs, events }, edit, map) {
   const { navigations } = tabTrack({ tabs, events, viewport }, edit.tabs, map);
-  return Math.max(-Infinity, ...navigations.map(navigation => wideFor(navigation, edit.camera).end)) + edit.camera.lead;
+  return Math.max(-Infinity, ...navigations.map(navigation => wideFor(navigation, edit.camera).end));
+}
+
+/** Seconds between the moments cameraMoves compares the camera's aim at. */
+const AIM_STEP = 1 / 60;
+/** How far the camera's aim may differ, in window CSS px and as a share of its zoom, and still count as unmoved. */
+const STILL_PX = 1, STILL_ZOOM = 0.01;
+
+/**
+ * Whether the camera moves for the action a Director is about to take, as Render will move it: from the
+ * Timeline so far (`viewport`, `tabs`, `events`, and `windows` in a Take of Apps) and the Edit, whose
+ * camera targets hold the action's own, with its `setOff` and its press at `t` (Source seconds). It moves
+ * unless its aim at the press, zoom and center, is the one it holds just before the Cursor sets off: the
+ * camera already frames an earlier action whose zoom segment this one joins, with this box in view.
+ * Camera targets that come later, which Capture cannot know yet, may still move it in the Final.
+ */
+export function cameraMoves(timeline, edit, map, textScale, { setOff, t }) {
+  const { segments } = finalCamera({ pointer: [], ...timeline }, edit, map, textScale);
+  const aimAt = intents(segments, timeline.viewport, edit.camera, null);
+  const before = map.outputAt(setOff) - AIM_STEP, press = map.outputAt(t);
+  // The aim is followed in time order from the start of the segment the camera is in before the Cursor sets off.
+  const first = Math.max(0, segments.find(segment => before >= segment.start && before < segment.end)?.start ?? before);
+  let held = { x: timeline.viewport.width / 2, y: timeline.viewport.height / 2, zoom: 1 };
+  for (let u = first; u <= before; u += AIM_STEP) held = aimAt(u);
+  let aim = held;
+  for (let u = Math.max(first, before + AIM_STEP); u < press; u += AIM_STEP) aim = aimAt(u);
+  aim = aimAt(press);
+  return Math.abs(Math.log(aim.zoom / held.zoom)) > STILL_ZOOM || Math.hypot(aim.x - held.x, aim.y - held.y) > STILL_PX;
 }

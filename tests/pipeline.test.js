@@ -6,9 +6,9 @@ import { scenarioSchema, summarizeFrames, captureWarnings, timelineWarnings, cap
 import { placeRecords } from '../src/probe.js';
 import { captureSeconds } from '../src/tab-capture.js';
 import { drawsWithGpu } from '../src/environment.js';
-import { fitZoom, cropAround, zoomSegments, cameraTrack } from '../src/camera.js';
+import { fitZoom, cropAround, zoomSegments, cameraTrack, headsAt, intents, settleSeconds } from '../src/camera.js';
 import { cameraTargets, createEdit, DEFAULT_STYLE, withDefaults, addressBar, addressOf, merge } from '../src/edit.js';
-import { pointerAt, presses, sparksAt, heldSpans, pressScale, shapeAt, drawnShape, cursorTrack, cursorHiddenSpans, cursorHiddenAt } from '../src/cursor.js';
+import { pointerAt, presses, sparksAt, heldSpans, pressScale, shapeAt, drawnShape, cursorTrack, cursorHiddenSpans, cursorHiddenAt, afterPress, PRESS_OUT } from '../src/cursor.js';
 import { random, reachMs, reach, landing, pauseMs, typingDelays, scrollMs } from '../src/motion.js';
 import { atShortSide, layout, windowBox, cameraView, onScreen, cueOnTop, brandHue, brandColor, accentColor, previewSheet } from '../src/stage.js';
 import { draw as drawSubtitles } from '../src/styles/subtitles.js';
@@ -32,7 +32,7 @@ import { deadTime } from '../src/dead-time.js';
 import { finalTiming, finalCues, cardProblems, CARD_BEAT } from '../src/cards.js';
 import { loopPlan, loopCrop, loopCursor, loopHidden, loopFileProblems } from '../src/loop.js';
 import { gifWriter } from '../src/gif.js';
-import { finalCamera } from '../src/final-camera.js';
+import { finalCamera, cameraMoves } from '../src/final-camera.js';
 import { windowsAt, drawnWindows, desktopWarnings, titleBarSpot, desktopFor } from '../src/desktop.js';
 import { createAppDirector } from '../src/app-director.js';
 import { clockOf } from '../src/director.js';
@@ -327,7 +327,7 @@ test('the camera follows observed clicks, typing and drags, except during focus:
   expect(edit.camera).toMatchObject({ maxZoom: 3, follow: true, targets: expect.any(Array) });
 });
 
-test('the camera frames a popup as it opens and follows input in its Tab; Tabs switch with a cut by default', () => {
+test('the camera frames a popup as it shows and follows input in its Tab; Tabs switch with a cut by default', () => {
   const timeline = { viewport: { width: 1440, height: 900 },
     tabs: [{ id: 0, opener: null, viewport: { width: 1440, height: 900 } }, { id: 1, opener: 0, viewport: { width: 1440, height: 900 } }, { id: 2, opener: 0, viewport: { width: 500, height: 600 } }],
     events: [
@@ -336,10 +336,98 @@ test('the camera frames a popup as it opens and follows input in its Tab; Tabs s
       { type: 'front', t: 7, tab: 2 },
     ] };
   expect(cameraTargets(timeline, [{ t: 9, box, tab: 0 }])).toEqual([
-    { t: 1.5, box, tab: 1 }, { t: 3, box: { x: 0, y: 0, width: 500, height: 600 }, tab: 2 }, { t: 4, box, until: 5, tab: 2 }, { t: 9, box, tab: 0, still: true },
+    { t: 1.5, box, tab: 1 }, { t: 3, setOff: 3, box: { x: 0, y: 0, width: 500, height: 600 }, tab: 2 }, { t: 4, box, until: 5, tab: 2 }, { t: 9, box, tab: 0, still: true },
   ]);
   const edit = createEdit(scenarioSchema.parse({ name: 'demo', url: 'https://example.com' }), timeline, []);
   expect(edit.tabs).toEqual({ transition: 'cut', popupAnimation: { duration: 0.2, scale: 0.9 }, placement: [] });
+});
+
+test('a click the Cursor glided to keeps when it set off, and a popup it opens is taken once the click is seen whole', () => {
+  const timeline = { viewport: { width: 1440, height: 900 },
+    tabs: [{ id: 0, opener: null, viewport: { width: 1440, height: 900 } }, { id: 1, opener: 0, viewport: { width: 500, height: 600 } }],
+    events: [{ type: 'click', t: 2, end: 2.1, x: 2, y: 3, box, tab: 0, setOff: 1.2 }, { type: 'front', t: 2.15, tab: 1 }] };
+  const [click, popup] = cameraTargets(timeline, []);
+  expect(click).toEqual({ t: 2, box, tab: 0, setOff: 1.2 });
+  // The popup comes in front 0.05 s after the release; it shows, and the camera heads for it, once the Cursor has sprung back.
+  expect(popup.t).toBeCloseTo(2.4, 6);
+  expect(popup.setOff).toBe(popup.t);
+});
+
+test('what a click or drag brings shows once the Cursor has sprung back from the press', () => {
+  const shown = afterPress([{ type: 'click', t: 2, end: 2.1 }, { type: 'drag', t: 5, end: 6 }, { type: 'shortcut', t: 8 }]);
+  expect(shown(1.9)).toBe(1.9);
+  // From the press until PRESS_OUT after the release, what happens waits for the spring back.
+  expect(shown(2.05)).toBeCloseTo(2.1 + PRESS_OUT, 6);
+  expect(shown(2.3)).toBeCloseTo(2.4, 6);
+  expect(shown(2.4)).toBe(2.4);
+  expect(shown(6.1)).toBeCloseTo(6.3, 6);
+  expect(shown(8)).toBe(8);
+});
+
+test('Render shows a Tab, a page change and a closing popup a click brings once the click is seen whole', () => {
+  const tabs = [tab(0, null, 1440, 900), tab(1, 0, 1440, 900, { opened: 2.15 }), tab(2, 1, 500, 600, { opened: 5.1, closed: 6.1 })];
+  const events = [
+    { type: 'click', t: 2, end: 2.1, tab: 0 }, { type: 'front', t: 2.15, tab: 1 },
+    { type: 'click', t: 3, end: 3.1, tab: 1 }, { type: 'navigate', t: 3.12, end: 3.12, commit: 3.12, sameDocument: true, tab: 1 },
+    { type: 'click', t: 5, end: 5.08, tab: 1 }, { type: 'front', t: 5.1, tab: 2 }, { type: 'click', t: 6, end: 6.05, tab: 2 }, { type: 'front', t: 6.1, tab: 1 },
+  ];
+  const track = tabTrack({ tabs, events, viewport: main }, { transition: 'cut', popupAnimation: false }, timeMap([], 9));
+  const shown = t => track.at(t).map(drawn => drawn.tab);
+  expect(shown(2.3)).toEqual([0]);
+  expect(shown(2.4)).toEqual([1]);
+  expect(track.cuts).toEqual([2.4]);
+  expect(track.navigations).toEqual([{ start: 3.4, end: 3.4 }]);
+  expect(shown(5.3)).toEqual([1]);
+  expect(shown(5.4)).toEqual([1, 2]);
+  // The popup closes itself 0.05 s after Authorize is released, and goes once the Cursor has sprung back.
+  expect(shown(6.3)).toEqual([1, 2]);
+  expect(shown(6.35)).toEqual([1]);
+  expect(track.hidden.filter(h => h.tab === 2).map(h => +h.t.toFixed(3))).toEqual([6.35, 6.35]);
+});
+
+test('the camera sets off for a click as the Cursor sets off for it, and for anything else lead before it', () => {
+  const click = { t: 3, box: small(100, 100), setOff: 2 }, typing = { t: 6, box: small(100, 100), until: 7 };
+  const [segment] = zoomSegments([click], viewport, camera, 10);
+  expect(segment.start).toBe(2);
+  expect(headsAt(click, camera)).toBe(2);
+  expect(headsAt(typing, camera)).toBe(6 - camera.lead);
+  // Within a segment, the camera heads for the next click only as the Cursor sets off for it.
+  const later = { t: 4, box: small(240, 180), setOff: 3.5 };
+  const aim = intents(zoomSegments([click, later], viewport, camera, 10), viewport, camera, null);
+  const before = [2, 2.5, 3, 3.4].map(t => aim(t)).at(-1), after = aim(3.5);
+  expect(before).not.toEqual(after);
+});
+
+test('the camera comes to rest about 0.9 s after it sets off at the default response, longer for a slower camera', () => {
+  expect(settleSeconds(DEFAULT_STYLE.camera)).toBeCloseTo(0.9, 1);
+  expect(settleSeconds({ ...DEFAULT_STYLE.camera, response: 1.2 })).toBeCloseTo(2 * settleSeconds(DEFAULT_STYLE.camera), 1);
+});
+
+test('Capture tells whether the camera moves for the next click as Render will move it', () => {
+  const main = { width: 1440, height: 900 }, edit = withDefaults({});
+  const sofar = events => ({ viewport: main, tabs: [{ id: 0, opener: null, viewport: main }], events });
+  const moves = (events, next) => {
+    const timeline = sofar([...events, next]);
+    return cameraMoves(timeline, { ...edit, camera: { ...edit.camera, targets: cameraTargets(timeline, []) } }, timeMap([], 60), 1.08, next);
+  };
+  const button = (t, x, y, setOff) => ({ type: 'click', t, end: t + 0.1, x, y, box: { x, y, width: 80, height: 30 }, fontSize: 15, tab: 0, setOff });
+  // From the wide shot it moves.
+  expect(moves([], button(2, 600, 400, 1))).toBe(true);
+  // Zoomed on a button, the next one beside it is already in view: it holds still.
+  expect(moves([button(2, 600, 400, 1)], button(3, 690, 400, 2.5))).toBe(false);
+  // One across the page is out of view, and one long after has let the camera go wide.
+  expect(moves([button(2, 600, 400, 1)], button(3, 100, 800, 2.5))).toBe(true);
+  expect(moves([button(2, 600, 400, 1)], button(12, 690, 400, 11.5))).toBe(true);
+});
+
+test('the Timeline notes when the Cursor set off for each click and drag the Director glided to', () => {
+  const stopped = { durationSeconds: 5, fronts: [], tabs: [{ id: 0, opener: null, opened: 0, closed: null, viewport: main, url: 'https://app.test/', start: 0, navigations: [] }] };
+  const observed = new Map([[0, { pointer: [], shapes: [], turned: [], unplaced: [], events: [
+    { type: 'click', t: 1.02, end: 1.1, x: 1, y: 2 }, { type: 'drag', t: 3.01, end: 3.6, from: { x: 1, y: 2 }, to: { x: 30, y: 40 } }, { type: 'click', t: 4.5, end: 4.6, x: 1, y: 2 },
+  ] }]]);
+  const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], setOffs: [{ t: 0.4, press: 1, tab: 0 }, { t: 2.2, press: 3, tab: 0 }] };
+  const timeline = timelineOf({ url: 'https://app.test/', viewport: main, scale: 2 }, stopped, observed, notes, 50_000);
+  expect(timeline.events.map(event => [event.type, event.setOff])).toEqual([['click', 0.4], ['drag', 2.2], ['click', undefined]]);
 });
 
 test('the Edit keeps every click beside the shots the Scenario focused, so Render can replace them as each shot is retimed', () => {
