@@ -1337,8 +1337,9 @@ const FOLLOW_AHEAD = 5;
  * The Timeline's `elements` with each one a Mask in `masks` follows, of any Edit, moved where its
  * Source's frames show it (follow.js), from FOLLOW_AHEAD before its Masks' spans, up to Source second
  * `until`. `apps` says the Take is of Apps, whose Source can show a change before its Timeline notes it.
- * A followed element has `best` too, and the spans it was `lost`. Also `seconds`, how long following
- * took, null where no Mask follows an element.
+ * A followed element also has the spans it was `lost` in and the starts of those whose first frame
+ * already shows it, `alreadyShown`. Also `seconds`, how long following took, null where no Mask follows
+ * an element.
  */
 async function followMasks(sourceUrls, tabs, elements, masks, { apps, until = Infinity }) {
   const started = performance.now(), spans = new Map();
@@ -1551,9 +1552,10 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
     // Each keycap show with the first and last output frame it was drawn on.
     // Each fast-forward in Final seconds, with the first and last frame its badge was drawn on (null without a badge).
     ...(map.spans.length && { fastForwards: map.spans.map((span, i) => ({ ...span, frames: badgeFrames[i] ?? null })) }),
-    // Each mask with its span in Final seconds and the first and last frame it was drawn on (null when its element never showed).
+    // Each mask with its span in Final seconds, the first and last frame it was drawn on (null when its element never showed), and whether its element already showed as it began.
     ...(edit.masks?.length && { masks: edit.masks.map(({ effect, element, box, start = 0, end }, i) => ({
       effect, ...(element !== undefined ? { element } : { box }), start: map.outputAt(start), end: end === undefined ? timing.take.end : map.outputAt(end), frames: maskFrames[i] ?? null,
+      ...(followed.elements.find(({ id }) => id === element)?.alreadyShown?.includes(start) && { alreadyShown: true }),
     })) }),
     // How long finding each masked element in its Source's frames took (follow.js).
     ...(followed.seconds !== null && { following: { seconds: followed.seconds } }),

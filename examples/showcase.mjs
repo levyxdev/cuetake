@@ -1,9 +1,10 @@
 // A silent tour of CueTake's effects and transitions on a made-up SaaS, Orbit, for checking the Final by eye:
 // the automatic camera, focus shots (timed, open and at a given zoom), a hidden then shown Cursor, hover,
 // typing (and typing over a field), a spark on each click, keycaps, a spotlight, highlights (multiply and
-// screen), blur and cover Masks that follow the page across a reload, a fast-forward with its badge, a page
-// scroll and a scroll inside a list, a same-document route change, a drag, a context menu, a full page load,
-// a new Tab that fades in, and a popup window that scales in and closes itself. It needs no network.
+// screen), blur and cover Masks that follow the page across a reload and one row of a list whose rows look
+// alike as it scrolls, a fast-forward with its badge, a page scroll and a scroll inside a list, a
+// same-document route change, a drag, a context menu, a full page load, a new Tab that fades in, and a popup
+// window that scales in and closes itself. It needs no network.
 //
 // The Start and End cards come from the Edit, not the Scenario: after `record`, copy showcase-logo.svg into
 // the Take as styles/logo.svg, add these to its edit.json and `render` again:
@@ -107,10 +108,11 @@ const sidebar = active => `<aside>
   <div class="me"><b>Ada Lovelace</b><span class="email">ada.lovelace@orbit.dev</span></div>
 </aside>`;
 
+// Each entry names its author by email, so the rows look alike; the Scenario covers one of them, .guest.
 const activity = Array.from({ length: 28 }, (_, i) => {
-  const who = ['Mira', 'Jonas', 'Ada', 'Kenji', 'Lea', 'Omar', 'Priya'][i % 7];
+  const who = ['mira', 'jonas', 'ada', 'kenji', 'lea', 'omar', 'priya'][i % 7];
   const what = ['opened', 'reviewed', 'commented on', 'closed', 'merged'][i % 5];
-  return `<div><b>${who}</b> ${what} #${500 - i * 3} · ${i + 2}h ago</div>`;
+  return `<div><b${i === 3 ? ' class="guest"' : ''}>${who}.${10 + i}@orbit.dev</b> ${what} #${500 - i * 3} · ${i + 2}h ago</div>`;
 }).join('');
 
 const overview = `<section id="overview">
@@ -304,9 +306,10 @@ export async function prepare(page) {
 export async function run(d) {
   const page = d.page;
   // Masks first, so they cover the Take from its first frame: the account's email, blurred on every page,
-  // and the live key, covered.
+  // the live key, covered, and one email among look-alikes in the Activity list, covered.
   await d.mask(page.locator('.email'));
   await d.mask(page.locator('.key'), { effect: 'cover', color: '#1e293b' });
+  await d.mask(page.locator('.guest'), { effect: 'cover' });
   // The page alone at first.
   await d.hideCursor();
   await d.at(1.5);
@@ -362,7 +365,7 @@ export async function run(d) {
   endpoint.end();
   api.end();
 
-  // Beat 7: a scroll inside the Activity list, down to its oldest entry.
+  // Beat 7: a scroll inside the Activity list, down to its oldest entry; only the covered email's row is covered, until it leaves the list.
   const oldest = page.locator('#oldest');
   await d.scroll(oldest, { block: 'end' });
   await d.focus(around([await oldest.boundingBox()], 16), { for: 2.2 });

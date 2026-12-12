@@ -2756,15 +2756,16 @@ test('a mask on an element covers exactly the boxes it is given at each moment, 
 /**
  * A Source frame as follow.js reads it: a light page in gray, one byte per CSS pixel, with `blocks` of
  * noise drawn on it as lines of text look, blurred as Render reads one. A block's pixels come from its `seed`; `tail` gives its last
- * part a seed of its own, so blocks sharing a seed but not a tail look alike, as emails in a list do.
+ * part, the last 30% or from `split` on, a seed of its own, so blocks sharing a seed but not a tail look
+ * alike, as emails in a list do. One with a `clip`, [top, bottom], shows only between them, as in a list that scrolls.
  */
 function grayPage(width, height, blocks) {
   const data = new Uint8Array(width * height).fill(245);
-  for (const { x, y, w, h, seed, tail } of blocks) {
-    const head = random(seed), rest = random(tail ?? seed), split = tail === undefined ? w : Math.round(w * 0.7);
+  for (const { x, y, w, h, seed, tail, split: share = 0.7, clip: [top, bottom] = [0, height] } of blocks) {
+    const head = random(seed), rest = random(tail ?? seed), split = tail === undefined ? w : Math.round(w * share);
     for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) {
       const ink = (c < split ? head : rest)() < 0.35, X = Math.round(x) + c, Y = Math.round(y) + r;
-      if (X >= 0 && Y >= 0 && X < width && Y < height) data[Y * width + X] = ink ? 40 : 245;
+      if (X >= 0 && Y >= Math.max(0, top) && X < width && Y < Math.min(height, bottom)) data[Y * width + X] = ink ? 40 : 245;
     }
   }
   // Blurred by a 3×3 box, as Render reads a Source frame.
@@ -2884,7 +2885,7 @@ test('a Mask stays where the Timeline holds its element still, though the frame 
   expect(elements[0].lost).toEqual([]);
 });
 
-test('a moving element no frame shows, nor what is around it, is lost there, at the Timeline\'s place', () => {
+test('a moving element no frame shows is lost there, at the Timeline\'s place', () => {
   // The field changes every frame as it scrolls, as one typed into does, alone on a blank page, so no frame of the scroll shows it as before or after.
   const y = s => Math.round(s < 1 ? 200 : s > 1.25 ? 100 : 200 - 400 * (s - 1));
   const at = s => [{ x: 100, y: y(s), w: 60, h: 12, seed: s < 1 ? 7 : s > 1.25 ? 8 : 1000 + Math.round(s * 60) }];
@@ -2893,33 +2894,197 @@ test('a moving element no frame shows, nor what is around it, is lost there, at 
   expect(elements[0].lost.map(({ from, until }) => [+from.toFixed(2), +until.toFixed(2)])).toEqual([[1, 1.25]]);
 });
 
-test('a field that changes as it scrolls is followed by the row around it', () => {
-  // The same field typed into as it scrolls, inside a row whose label and border scroll with it.
-  const y = s => Math.round(s < 1 ? 200 : s > 1.25 ? 100 : 200 - 400 * (s - 1));
-  const at = s => [{ x: 20, y: y(s) - 10, w: 320, h: 32, seed: 3 }, { x: 100, y: y(s), w: 60, h: 12, seed: s < 1 ? 7 : s > 1.25 ? 8 : 1000 + Math.round(s * 60) }];
-  const { elements } = followThrough([{ id: 0, tab: 0, name: "getByRole('textbox')", boxes: [[0, [100, 200, 60, 12]], [1.1, [100, 160, 60, 12]], [1.3, [100, 100, 60, 12]]] }], at);
-  const frames = [1.05, 1.1, 1.15, 1.2];
-  expect(frames.map(s => followedAt(elements[0], s))).toEqual(frames.map(s => [[100, y(s)]]));
+test('a Mask in a list of look-alike rows stays on its own row as the list scrolls it out of view', () => {
+  // Rows 36 px apart, each a border line and an email; the emails look alike, sharing all but their ends, as
+  // ana.lopez40@ and ben.kim41@example.com do. The list pages up 300 px from 1 s to 1.25 s, taking the masked
+  // email, on the row at 100, out of view; an App's Timeline notes only where the scroll ends.
+  const top = s => Math.round(s < 1 ? 0 : s > 1.25 ? -300 : -1200 * (s - 1));
+  const rows = s => Array.from({ length: 20 }, (_, i) => [{ x: 0, y: top(s) + i * 36, w: 400, h: 1, seed: 1 }, { x: 100, y: top(s) + i * 36 + 12, w: 60, h: 12, seed: 7, tail: i === 2 ? 99 : 40 + i }]).flat();
+  const { elements } = followThrough([{ id: 0, tab: 0, name: "getByText('maria.lopez@example.com')", boxes: [[0, [100, 84, 60, 12]], [1.3, [100, -216, 60, 12]]] }], rows, { drift: DRIFT.apps });
+  const frames = Array.from({ length: 40 }, (_, i) => 0.9 + i / 60);
+  // Each frame masks the email's own row while it shows, and nothing once it has left.
+  expect(frames.map(s => followedAt(elements[0], s).filter(([, y]) => y + 12 > 0))).toEqual(frames.map(s => top(s) + 84 + 12 > 0 ? [[100, top(s) + 84]] : []));
   expect(elements[0].lost).toEqual([]);
 });
 
-test('a blur or cover covers every place a frame shows its element, a spotlight or highlight only the best', () => {
+test('every effect masks its element at one place, though a frame shows another just like it', () => {
   // The email shows twice, the same, 40 px apart in one column, and both scroll up together; the Timeline notes the one it found at the scroll's ends.
   const y = s => Math.round(s < 1 ? 200 : s > 1.25 ? 100 : 200 - 400 * (s - 1));
   const at = s => [{ x: 40, y: y(s), w: 60, h: 12, seed: 7 }, { x: 40, y: y(s) + 40, w: 60, h: 12, seed: 7 }];
   const { elements } = followThrough([{ id: 0, tab: 0, name: "getByText('ada@example.com')", boxes: [[0, [40, 200, 60, 12]], [1.3, [40, 100, 60, 12]]] }], at, { drift: DRIFT.apps });
-  const sample = (boxes, s) => boxes.findLast(each => each[0] <= s).slice(1).map(box => [Math.round(box[0]), Math.round(box[1])]);
-  expect(sample(elements[0].boxes, 1.1).toSorted((a, b) => a[1] - b[1])).toEqual([[40, y(1.1)], [40, y(1.1) + 40]]);
-  expect(sample(elements[0].best, 1.1)).toHaveLength(1);
+  const frames = [0.5, 1.05, 1.1, 1.2, 1.5];
+  expect(frames.map(s => followedAt(elements[0], s))).toEqual(frames.map(s => [[40, y(s)]]));
   const shown = (effect, t) => maskTrack([{ effect, element: 0, padding: 0, ease: 0, sweep: 0 }], elements, timeMap([], 3)).at(t)[0].rects.length;
-  expect([shown('cover', 1.1), shown('blur', 1.1), shown('spotlight', 1.1), shown('highlight', 1.1)]).toEqual([2, 2, 1, 1]);
+  expect(['cover', 'blur', 'spotlight', 'highlight'].map(effect => shown(effect, 1.1))).toEqual([1, 1, 1, 1]);
+});
+
+test('an element that a jump takes out of view is gone at once, though the Timeline notes it later', () => {
+  // The App pages down at 1 s with no animation; the Timeline notes it at 1.3 s.
+  const rows = s => Array.from({ length: 20 }, (_, i) => ({ x: 100, y: 12 + i * 36 - (s < 1 ? 0 : 300), w: 60, h: 12, seed: 20 + i }));
+  const { elements } = followThrough([{ id: 0, tab: 0, name: "getByText('ada@example.com')", boxes: [[0, [100, 84, 60, 12]], [1.3, [100, -216, 60, 12]]] }], rows, { drift: DRIFT.apps });
+  expect([0.95, 1, 1.1, 1.25, 1.5].map(s => followedAt(elements[0], s).filter(([, y]) => y + 12 > 0))).toEqual([[[100, 84]], [], [], [], []]);
+  expect(elements[0].lost).toEqual([]);
+});
+
+test('a Mask made before its passage shows covers it from the first frame that shows it, however late the Timeline notes it', () => {
+  // The Mask is made at 0.5 s and the text pasted at 0.7 s, then scrolled up 60 px from 1 s to 1.25 s; Accessibility gives the passage a box at 2 s.
+  const y = s => Math.round(s < 1 ? 120 : s > 1.25 ? 60 : 120 - 240 * (s - 1));
+  const follow = follower([{ id: 0, tab: 0, name: "getByRole('AXTextArea')", text: 'ada@example.com', boxes: [[0.5], [2, [[100, 60, 60, 12]]]] }], { width: 400, height: 300, drift: DRIFT.apps, spans: new Map([[0, [[0.5, Infinity]]]]) });
+  for (let i = 0; i <= 180; i++) follow.push(i / 60, grayPage(400, 300, i < 42 ? [] : [{ x: 100, y: y(i / 60), w: 60, h: 12, seed: 7 }]));
+  const [element] = follow.end().elements, at = s => element.boxes.findLast(sample => sample[0] <= s + 1e-9).slice(1);
+  expect([0.5, 0.68].map(at)).toEqual([[], []]);
+  expect([0.7, 0.9, 1.1, 1.2, 1.5, 2.5].map(at)).toEqual([0.7, 0.9, 1.1, 1.2, 1.5, 2.5].map(s => [[[100, y(s), 60, 12]]]));
+  expect(element.lost).toEqual([]);
+});
+
+test('an element that comes into a page or App is masked from the frame that shows it or the moment the Timeline notes it, not before', () => {
+  // A menu holding the email opens over other text at 1 s and, closed at 2 s, again at 3 s. An App's Timeline notes each 0.2 s late, a page's 0.06 s early.
+  const open = s => (s >= 1 && s < 2) || s >= 3, frames = [0.7, 0.9, 0.98, 1, 1.1, 1.9, 2.7, 2.98, 3, 3.3];
+  const at = s => [{ x: 80, y: 118, w: 200, h: 12, seed: 5 }, ...open(s) ? [{ x: 100, y: 120, w: 60, h: 12, seed: 7 }] : []];
+  for (const [drift, late] of [[DRIFT.apps, 0.2], [DRIFT.page, -0.06]]) {
+    const { elements } = followThrough([{ id: 0, tab: 0, name: "getByText('ada@example.com')", boxes: [[0], [1 + late, [100, 120, 60, 12]], [2 + late], [3 + late, [100, 120, 60, 12]]] }], at, { drift, until: 4 });
+    // Once noted it is masked though the frame does not show it yet, as while it fades in.
+    expect(frames.map(s => followedAt(elements[0], s))).toEqual(frames.map(s => open(s) || open(s - late) ? [[100, 120]] : []));
+  }
+});
+
+test('following tells which Masks began when their element already showed', () => {
+  // The email shows from 1 s on; Masks on it begin at 0.5 s, as the page still has none, and at 1.5 s and 2.2 s, on a frame the still page has held since 2 s.
+  const follow = follower([{ id: 0, tab: 0, name: "getByText('ada@example.com')", boxes: [[0.5], [1, [100, 120, 60, 12]]] }], { width: 400, height: 300, drift: DRIFT.page, spans: new Map([[0, [[0.5, 1.2], [1.5, 2], [2.2, 4]]]]) });
+  for (const s of [...Array.from({ length: 121 }, (_, i) => i / 60), 4]) follow.push(s, grayPage(400, 300, s < 1 ? [] : [{ x: 100, y: 120, w: 60, h: 12, seed: 7 }]));
+  expect(follow.end().elements[0].alreadyShown).toEqual([1.5, 2.2]);
+});
+
+test('a blur or cover made when its element already showed is warned about, naming it and when it began', () => {
+  const elements = [{ id: 0, tab: 0, name: "getByText('Account')", boxes: [[0, [100, 120, 60, 12]]] }, { id: 1, tab: 0, name: "getByRole('AXTextArea')", text: 'ada@example.com', boxes: [[1.1, [[100, 120, 60, 12]]]] }];
+  const masks = [{ effect: 'blur', element: 0 }, { effect: 'cover', element: 1, start: 1.081 }, { effect: 'highlight', element: 1, start: 1.081 }, { effect: 'cover', element: 0, start: 2 }];
+  // What render.json says of each Mask.
+  const drawn = [{ alreadyShown: true }, { alreadyShown: true }, { alreadyShown: true }, {}];
+  expect(maskWarnings(masks, elements, drawn)).toEqual([
+    "Mask 1 (cover from 1.08 s) began when 'ada@example.com' in getByRole('AXTextArea') already showed, so the Final shows it uncovered before 1.08 s of the Take: call d.mask before the step that shows it and record again, or start the Mask earlier in edit.json",
+  ]);
+  expect(maskWarnings(masks, elements)).toEqual([]);
+});
+
+test('an element scrolled out of view that Chromium gives a box one pixel high at the edge masks nothing', () => {
+  // Below an 80 px toolbar the list scrolls up 120 px from 1 s to 1.25 s, taking the email under the toolbar; Accessibility then clamps its box to the toolbar's edge.
+  const y = s => Math.round(s < 1 ? 160 : s > 1.25 ? 40 : 160 - 480 * (s - 1));
+  const at = s => [...Array.from({ length: 8 }, (_, i) => ({ x: 100, y: y(s) + i * 36, w: 60, h: 12, seed: 7 + i })), { x: 0, y: 0, w: 400, h: 80, seed: 3 }];
+  const { elements } = followThrough([{ id: 0, tab: 0, name: "getByText('ada@example.com')", boxes: [[0, [100, 160, 60, 12]], [1.3, [100, 80, 60, 1]]] }], at, { drift: DRIFT.apps, until: 3 });
+  expect([0.5, 1.1, 1.5, 2, 2.9].map(s => followedAt(elements[0], s))).toEqual([[[100, 160]], [[100, y(1.1)]], [], [], []]);
+  expect(elements[0].lost).toEqual([]);
+});
+
+test('an element that a jump brings into view masks nothing before the Source shows it', () => {
+  // The App jumps back to the top at 1.2 s, which its Timeline notes a little before its Source shows it.
+  const rows = s => Array.from({ length: 20 }, (_, i) => ({ x: 100, y: 12 + i * 36 - (s < 1.2 ? 300 : 0), w: 60, h: 12, seed: 20 + i }));
+  const { elements } = followThrough([{ id: 0, tab: 0, name: "getByText('ada@example.com')", boxes: [[0, [100, -216, 60, 12]], [1.17, [100, 84, 60, 12]]] }], rows, { drift: DRIFT.apps });
+  expect([0.5, 0.9, 1.1, 1.18, 1.2, 1.5].map(s => followedAt(elements[0], s).filter(([, y]) => y + 12 > 0))).toEqual([[], [], [], [], [[100, 84]], [[100, 84]]]);
+  expect(elements[0].lost).toEqual([]);
+});
+
+test('an element that scrolls out as the Timeline drops it is never masked where it was', () => {
+  // The list scrolls down from 1 s, ever faster: the email shows for two frames more, then is out below; the Timeline notes only that it is gone, at 1.02 s.
+  const y = s => { const frame = Math.round((s - 1) * 60); return frame < 0 ? 160 : [180, 220, 400][frame] ?? 560; };
+  const rows = s => Array.from({ length: 24 }, (_, i) => ({ x: 100, y: y(s) + (i - 16) * 36, w: 60, h: 12, seed: 20 + i }));
+  const { elements } = followThrough([{ id: 0, tab: 0, name: "getByText('ada@example.com')", boxes: [[0, [100, 160, 60, 12]], [1.02]] }], rows, { drift: DRIFT.apps });
+  expect([0.95, 1, 1 + 1 / 60].map(s => followedAt(elements[0], s))).toEqual([[[100, 160]], [[100, 180]], [[100, 220]]]);
+  const after = Array.from({ length: 30 }, (_, i) => 1 + (i + 2) / 60);
+  expect(after.flatMap(s => followedAt(elements[0], s)).filter(([, top]) => top <= 220)).toEqual([]);
+  expect(elements[0].lost).toEqual([]);
+});
+
+/** A Timeline that samples `boxAt` each frame from 0 to `until`, as a page's probe does, whenever it changes. */
+const probed = (boxAt, until) => Array.from({ length: until * 60 + 1 }, (_, i) => [i / 60, ...boxAt(i / 60)]).filter((sample, i, all) => !i || JSON.stringify(sample.slice(1)) !== JSON.stringify(all[i - 1].slice(1)));
+
+test('an element in a list that scrolls is masked over just the part of it that shows there', () => {
+  // A list from y 80 to 280. Its row rests with 5 of its 20 px below the list's top edge, scrolls in over 2.5 s, rests, then scrolls out of it again, each frame shown twice.
+  const top = s => Math.round(s < 1 ? 65 : s < 3.5 ? 65 + 40 * (s - 1) : s < 4.5 ? 165 : Math.max(20, 165 - 80 * (s - 4.5)));
+  const twice = s => Math.floor(s * 30 + 1e-6) / 30, clip = [80, 280];
+  const rows = s => Array.from({ length: 9 }, (_, i) => ({ x: 100, y: top(twice(s)) + (i - 2) * 36, w: 120, h: 20, seed: 20 + i, clip }));
+  const { elements } = followThrough([{ id: 0, tab: 0, name: "getByText('ada@example.com')", boxes: probed(s => [[100, top(twice(s)), 120, 20, 90, 80, 200, 200]], 7) }], rows, { until: 7 });
+  for (let i = 0; i <= 420; i++) {
+    const s = i / 60, y = Math.max(80, top(twice(s))), height = top(twice(s)) + 20 - y, [box] = elements[0].boxes.findLast(sample => sample[0] <= s + 1e-9).slice(1);
+    // Where less than half of it shows, it is carried along its motion, a few pixels off; under 4 px, too little to read, it goes unmasked.
+    if (height >= 10 || s < 1) expect([s, ...box ?? []].map(Math.round)).toEqual([s, 100, y, 120, height].map(Math.round));
+    else if (height >= 7) { expect([s, box[1]]).toEqual([s, 80]); expect(Math.abs(box[3] - height)).toBeLessThan(4); }
+    else if (height <= -5) expect([s, box]).toEqual([s, undefined]);
+    // No thin bar at the list's edge over what is too little to read.
+    if (box) expect(box[3]).toBeGreaterThanOrEqual(4);
+  }
+  expect(elements[0].lost).toEqual([]);
+});
+
+test('a large element with little on it is masked until it has left the view', () => {
+  // A card, nearly all blank, alone on its page, scrolls out at the top.
+  const y = s => Math.round(s < 1 ? 60 : 60 - 300 * (s - 1)), card = s => [{ x: 20, y: y(s) + 120, w: 60, h: 12, seed: 7 }, { x: 20, y: y(s) + 20, w: 60, h: 12, seed: 8 }];
+  const { elements } = followThrough([{ id: 0, tab: 0, name: "locator('.card')", boxes: probed(s => [[10, y(s), 360, 140]], 2) }], card);
+  for (let s = 1; y(s) + 140 > 4; s += 1 / 60) expect([s, followedAt(elements[0], s)]).toEqual([s, [[10, y(s)]]]);
+  expect(elements[0].lost).toEqual([]);
+});
+
+test('an element that scrolls into view before its App\'s Timeline notes it is masked as it comes in', () => {
+  // A row enters at the bottom from 1 s at 120 px/s and rests at 2 s; Accessibility first notes it 0.25 s after it enters.
+  const y = s => Math.round(s < 1 ? 300 : Math.max(180, 300 - 120 * (s - 1)));
+  const boxes = [[0], ...probed(s => [[100, y(s), 120, 20]], 3).filter(([s]) => s > 1.01).map(([s, box]) => [s + 0.25, box])];
+  const { elements } = followThrough([{ id: 0, tab: 0, name: "getByText('ada@example.com')", boxes }], s => [{ x: 100, y: y(s), w: 120, h: 20, seed: 7 }], { drift: DRIFT.apps, until: 3 });
+  for (let i = 0; i <= 180; i++) {
+    const s = i / 60;
+    if (y(s) <= 296) expect([s, followedAt(elements[0], s)]).toEqual([s, [[100, y(s)]]]);
+    if (y(s) >= 300) expect([s, followedAt(elements[0], s)]).toEqual([s, []]);
+  }
+  expect(elements[0].lost).toEqual([]);
+});
+
+test('a Mask goes to no row like its own once that has scrolled out of view', () => {
+  // Rows alike but for 10, 6 or 4% of their width, at their end, scroll up 240 px, taking the masked one out of view.
+  const top = s => Math.round(s < 1 ? 0 : s > 1.25 ? -240 : -960 * (s - 1));
+  for (const split of [0.9, 0.94, 0.96]) {
+    const rows = s => Array.from({ length: 24 }, (_, i) => ({ x: 100, y: top(s) + 10 + i * 24, w: 150, h: 12, seed: 7, tail: 40 + i, split }));
+    const { elements } = followThrough([{ id: 0, tab: 0, name: "getByText('$1,240')", boxes: [[0, [100, 130, 150, 12]], [1.3, [100, -110, 150, 12]]] }], rows, { drift: DRIFT.apps, until: 3 });
+    for (let i = 50; i <= 180; i++) { const s = i / 60, y = top(s) + 130; expect([split, s, followedAt(elements[0], s).filter(([, at]) => at + 12 > 0)]).toEqual([split, s, y + 12 > 0 ? [[100, y]] : []]); }
+    expect(elements[0].lost).toEqual([]);
+  }
+});
+
+test('a frame a still App holds for seconds before a passage shows does not count as showing it', () => {
+  // The App holds still from 0 s until a paste at 4 s, so its Source has one frame until then; the Timeline notes the passage at 4.2 s.
+  const follow = follower([{ id: 0, tab: 0, name: "getByRole('AXTextArea')", text: 'ada@example.com', boxes: [[0], [4.2, [[100, 60, 60, 12]]]] }], { width: 400, height: 300, drift: DRIFT.apps, spans: new Map([[0, [[0, Infinity]]]]) });
+  for (const s of [0, ...Array.from({ length: 120 }, (_, i) => 4 + i / 60)]) follow.push(s, grayPage(400, 300, s < 4 ? [] : [{ x: 100, y: 60, w: 60, h: 12, seed: 7 }]));
+  const [element] = follow.end().elements;
+  expect(element.lost).toEqual([]);
+  expect([3.9, 4, 4.1, 5].map(s => element.boxes.findLast(([t]) => t <= s + 1e-9).length - 1)).toEqual([0, 1, 1, 1]);
+});
+
+test('an element that showed for longer than is searched before the Timeline noted it is lost, so Render refuses to leave it uncovered', () => {
+  // It shows from 0.7 s; the Timeline notes it at 4.7 s.
+  const { elements } = followThrough([{ id: 0, tab: 0, name: "getByRole('AXTextArea')", text: 'ada@example.com', boxes: [[0], [4.7, [[100, 60, 60, 12]]]] }], s => s < 0.7 ? [] : [{ x: 100, y: 60, w: 60, h: 12, seed: 7 }], { drift: DRIFT.apps, until: 6 });
+  expect(elements[0].lost).toEqual([{ from: 0, until: expect.closeTo(2.7, 1) }]);
+});
+
+test('copies of one email that a Mask matches are each masked, as they scroll and as they jump', () => {
+  // Three copies 40 px apart scroll up 100 px from 1 s to 1.25 s, then jump up 60 px at 2 s; the top one leaves.
+  const y = s => Math.round(s < 1 ? 160 : s > 2 ? 0 : s > 1.25 ? 60 : 160 - 400 * (s - 1)), copies = [-40, 0, 40];
+  const at = s => copies.map(dy => ({ x: 40, y: y(s) + dy, w: 60, h: 12, seed: 7 })), boxes = s => copies.map(dy => [40, y(s) + dy, 60, 12]);
+  const { elements } = followThrough([{ id: 0, tab: 0, name: "getByText('ada@example.com')", boxes: [[0, ...boxes(0)], [1.3, ...boxes(1.3)], [2.3, ...boxes(2.3)]] }], at, { drift: DRIFT.apps, until: 3 });
+  const frames = [0.5, 1.05, 1.1, 1.2, 1.5, 2.05, 2.2, 2.8], inView = places => places.map(([, top]) => top).filter(top => top + 12 > 0).toSorted((a, b) => a - b);
+  expect(frames.map(s => inView(followedAt(elements[0], s)))).toEqual(frames.map(s => inView(at(s).map(({ x, y }) => [x, y]))));
+});
+
+test('a Mask stays on its own amount among amounts that differ in their last digit', () => {
+  // Amounts 24 px apart, alike but for their last digit, scroll up by exactly two rows from 1 s to 1.25 s, so another comes to rest where the masked one was.
+  const top = s => Math.round(s < 1 ? 0 : s > 1.25 ? -48 : -192 * (s - 1));
+  const rows = s => Array.from({ length: 12 }, (_, i) => ({ x: 100, y: top(s) + 10 + i * 24, w: 100, h: 12, seed: 7, tail: 40 + i, split: 0.94 }));
+  const { elements } = followThrough([{ id: 0, tab: 0, name: "getByText('$1,240')", boxes: [[0, [100, 130, 100, 12]], [1.3, [100, 82, 100, 12]]] }], rows, { drift: DRIFT.apps });
+  const frames = Array.from({ length: 60 }, (_, i) => 0.8 + i / 60);
+  expect(frames.map(s => followedAt(elements[0], s))).toEqual(frames.map(s => [[100, top(s) + 130]]));
 });
 
 test('Render refuses a blur or cover over a span where it lost its element, naming the Mask, the element and the span', () => {
   const elements = [{ id: 0, tab: 0, name: "getByRole('textbox')", boxes: [[0, [100, 200, 60, 12]]], lost: [{ from: 1, until: 1.25 }] }];
   expect(maskProblems([{ effect: 'cover', element: 0 }, { effect: 'blur', element: 0, start: 1.2, end: 3 }], elements, [0])).toEqual([
-    "Mask 0 (cover) lost getByRole('textbox') in its Tab's Source from 1.00 s to 1.25 s of the Take: it moved while no frame showed it as it looked when it held still, nor what is around it, and a blur or cover is never drawn wider than its element. Let the element hold still while it changes, such as typing before or after a scroll, or mask the element around it",
-    "Mask 1 (blur from 1.20 s) lost getByRole('textbox') in its Tab's Source from 1.20 s to 1.25 s of the Take: it moved while no frame showed it as it looked when it held still, nor what is around it, and a blur or cover is never drawn wider than its element. Let the element hold still while it changes, such as typing before or after a scroll, or mask the element around it",
+    "Mask 0 (cover) lost getByRole('textbox') in its Tab's Source from 1.00 s to 1.25 s of the Take: it moved while no frame showed it as it looked when it held still, and a blur or cover is never drawn wider than its element. Let the element hold still while it changes, such as typing before or after a scroll",
+    "Mask 1 (blur from 1.20 s) lost getByRole('textbox') in its Tab's Source from 1.20 s to 1.25 s of the Take: it moved while no frame showed it as it looked when it held still, and a blur or cover is never drawn wider than its element. Let the element hold still while it changes, such as typing before or after a scroll",
   ]);
   // Outside its span, or pointing at it rather than hiding it, a Mask can do without it there.
   expect(maskProblems([{ effect: 'cover', element: 0, start: 2 }, { effect: 'spotlight', element: 0 }, { effect: 'highlight', element: 0 }], elements, [0])).toEqual([]);

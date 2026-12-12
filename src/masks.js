@@ -127,7 +127,7 @@ export function maskProblems(masks = [], elements = [], tabs = null) {
       if (!element) problems.push(`${name} follows element ${mask.element}, which the Timeline does not record`);
       else for (const span of hides(mask.effect) ? element.lost ?? [] : []) {
         if (span.until < start || span.from > end) continue;
-        problems.push(`${name} lost ${element.name} in its Tab's Source from ${Math.max(span.from, start).toFixed(2)} s to ${Math.min(span.until, end).toFixed(2)} s of the Take: it moved while no frame showed it as it looked when it held still, nor what is around it, and a blur or cover is never drawn wider than its element. Let the element hold still while it changes, such as typing before or after a scroll, or mask the element around it`);
+        problems.push(`${name} lost ${element.name} in its Tab's Source from ${Math.max(span.from, start).toFixed(2)} s to ${Math.min(span.until, end).toFixed(2)} s of the Take: it moved while no frame showed it as it looked when it held still, and a blur or cover is never drawn wider than its element. Let the element hold still while it changes, such as typing before or after a scroll`);
       }
     }
     else if (!isBox(mask.box)) problems.push(`${name} needs a box { x, y, width, height } in CSS pixels, or the element a Scenario masked`);
@@ -151,8 +151,9 @@ export function heldAt(boxes, s) {
 
 /**
  * Whether an entry of a sample of boxes is one match of a passage, a list of its line boxes, rather
- * than the box of one element the locator matched. A box is [x, y, width, height] or, as the probe
- * sends it, { x, y, width, height }.
+ * than the box of one element the locator matched. A box is [x, y, width, height], followed by the same
+ * four of the region that clips it, such as a list that scrolls, where one does; or, as the probe sends
+ * it, { x, y, width, height, clip }.
  */
 export const isPassageMatch = entry => Array.isArray(entry) && typeof entry[0] === 'object';
 
@@ -164,7 +165,7 @@ const groupsOf = sample => sample.slice(1).map(entry => isPassageMatch(entry) ? 
 
 /**
  * An element's boxes at Source time `s`, as groups of rects (groupsOf): those it held then. A sample
- * `[t, ...boxes]` lists each element the locator matched as [x, y, width, height], and each match of a
+ * `[t, ...boxes]` lists each element the locator matched as its box, and each match of a
  * passage as a list of such boxes, its lines; one with neither means none showed.
  */
 function elementBoxesAt(element, s) {
@@ -183,9 +184,8 @@ function swept(group, reached) {
  * `masks`, its Tab, its effect, how it is `drawn` (MASK_EFFECTS) and its parameters, a highlight's
  * `color` by its `blend` unless it names one, its `opacity` and its `rects`, padded, in its Tab's CSS
  * pixels, where its element's boxes are at that moment: Render gives a mask that follows an element
- * the boxes it found the element at in each Source frame (follow.js), and a spotlight or highlight
- * only the best of them, `best`, where it has them. Its rects are the part it has reached (a highlight's sweep),
- * from their left edges, leaving out a box it has not reached yet: the line boxes of one match of a
+ * the boxes it found the element at in each Source frame (follow.js). Its rects are the part it has
+ * reached (a highlight's sweep), from their left edges, leaving out a box it has not reached yet: the line boxes of one match of a
  * passage one after another, each by its share of their widths, and the rest together. `spans` gives
  * each mask's `effect` and the Final span it lasts, `start` to `end`. `map` is the Take's time map
  * (time-map.js).
@@ -196,9 +196,7 @@ export function maskTrack(masks = [], elements = [], map) {
     const { effect, box, element: id, start = 0, end = Infinity, tab = 0, ...rest } = mask;
     const { defaults, drawn } = MASK_EFFECTS[effect], params = { ...defaults, ...rest }, element = byId.get(id);
     if (params.blend) params.color ??= HIGHLIGHT_COLORS[params.blend];
-    // A spotlight or highlight points at the one place a frame shows its element best; a blur or cover hides every place.
-    const followed = element && !hides(effect) && element.best ? { ...element, boxes: element.best } : element;
-    const groups = element ? s => elementBoxesAt(followed, s) : () => [[box]];
+    const groups = element ? s => elementBoxesAt(element, s) : () => [[box]];
     return { index, tab: element ? element.tab : tab, effect, drawn, params, from: map.outputAt(start), until: end === Infinity ? map.duration : map.outputAt(end), groups };
   });
   return {
@@ -238,18 +236,21 @@ const passageName = text => typeof text === 'string' ? `'${text}'` : `/${text.re
 /**
  * Warnings for masks that drew nothing: each that follows an element its locator never matched on the
  * page during its span, or a passage never found in it, which usually means a locator or passage that
- * misses, or a span before it shows.
+ * misses, or a span before it shows; and for each blur or cover that began when its element already
+ * showed, as render.json says of it in `rendered` (`alreadyShown`), which the Final shows uncovered before.
  */
-export function maskWarnings(masks = [], elements = []) {
+export function maskWarnings(masks = [], elements = [], rendered = []) {
   const byId = new Map(elements.map(element => [element.id, element]));
   return masks.flatMap((mask, i) => {
     const element = byId.get(mask.element);
     if (!element) return [];
+    const { name, text } = element, followed = text === undefined ? name : `${passageName(text)} in ${name}`;
     const { start = 0, end = Infinity } = mask, { boxes } = element;
     const seen = boxes.length && (boxes[heldAt(boxes, start)].length > 1 || boxes.some(([t, ...shown]) => t > start && t < end && shown.length));
-    if (seen) return [];
-    return [element.text === undefined
-      ? `${nameOf(mask, i)} found no ${element.name} on the page during its span, so it drew nothing; check the locator, or when the element shows`
-      : `${nameOf(mask, i)} found no ${passageName(element.text)} in ${element.name} on the page during its span, so it drew nothing; check the passage and the locator, or when the passage shows`];
+    if (seen) return hides(mask.effect) && start > 0 && rendered[i]?.alreadyShown
+      ? [`${nameOf(mask, i)} began when ${followed} already showed, so the Final shows it uncovered before ${start.toFixed(2)} s of the Take: call d.mask before the step that shows it and record again, or start the Mask earlier in edit.json`] : [];
+    return [text === undefined
+      ? `${nameOf(mask, i)} found no ${followed} on the page during its span, so it drew nothing; check the locator, or when the element shows`
+      : `${nameOf(mask, i)} found no ${followed} on the page during its span, so it drew nothing; check the passage and the locator, or when the passage shows`];
   });
 }
