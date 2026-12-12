@@ -17,8 +17,8 @@ Read this after `record` finishes, to find a file in a Take or to change a Take 
   preview.png        Preview: the current Edit beside candidate Looks, from the last `preview`
   final.mp4          Final: H.264 camera composition
   loop.mp4/.gif      Loop, when edit.json names a `loop`: a short, muted video whose end meets its start, for a page or README that autoplays it
-  render.json        Encoder, rate control and GPU used by the last Render, the frames each Mask was drawn on, each Loop file with its size, where Sound is heard and where click sounds play; its times are seconds of the Final
-  verification.json Output metadata, decode result, capture observations per Tab, and warnings when the browser or the encoder fell behind, iframe input could not be placed exactly, a Mask found no element or passage, a span of Sound is nearly silent, how loud the Sound is against the Lines, or, for an App, someone used the Mac during the Take, and the Take's Dead time (`deadTime`)
+  render.json        Encoder, rate control and GPU used by the last Render, the frames each Mask was drawn on and whether its element already showed as it began (`alreadyShown`), each Loop file with its size, where Sound is heard and where click sounds play; its times are seconds of the Final
+  verification.json Output metadata, decode result, capture observations per Tab, and warnings when the browser or the encoder fell behind, iframe input could not be placed exactly, a Mask found no element or passage or began when it already showed, a span of Sound is nearly silent, how loud the Sound is against the Lines, or, for an App, someone used the Mac during the Take, and the Take's Dead time (`deadTime`)
 ```
 
 A copied scenario snapshot may import helper modules from its original project. It is a record of the scenario, not a bundled runnable archive. The Scenario itself stays in the Home's `scenarios/` folder.

@@ -122,16 +122,54 @@ function probe(contentOf, textField, passagePattern, passageLines) {
     if (rects.length) send({ kind: 'frames', ms: performance.timeOrigin + performance.now(), rects });
   };
   // The elements each mask follows (by Node's `watch` id), measured each animation frame and sent on
-  // change: a box per element, or for a passage, each match in it with its line boxes. An element
-  // removed from the page keeps its last boxes until Node watches what replaced it.
+  // change: a box per element, or for a passage, each match in it with its line boxes, each with the
+  // region that clips it, its `clip`, such as a list that scrolls. An element removed from the page
+  // keeps its last boxes until Node watches what replaced it.
   const watches = new Map(), texts = new WeakMap();
+  const parentOf = e => e.assignedSlot ?? e.parentElement ?? e.getRootNode().host ?? null;
+  // The nearest ancestor that clips `e` if it clips at all, null at the page. One that does not place an
+  // absolute element lets it out, as everything does a fixed one and what is in the top layer.
+  const clipperOf = e => {
+    const { position } = getComputedStyle(e);
+    if (position === 'fixed' || e.matches(':modal, :popover-open')) return null;
+    let up = parentOf(e);
+    if (position === 'absolute') while (up && getComputedStyle(up).position === 'static') up = parentOf(up);
+    return up === document.body || up === document.documentElement ? null : up;
+  };
+  // The part of the window that what `e` holds shows in, through `e` and each ancestor that clips it, such
+  // as a list that scrolls; null where only the page's own window does. Of one scrolled out of another it
+  // is the edge of that, with no width or height. `clips` keeps what each clips this frame.
+  const clipThrough = (e, clips) => {
+    if (!e) return window === window.top ? null : { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+    if (clips.has(e)) return clips.get(e);
+    const around = clipThrough(clipperOf(e), clips), style = getComputedStyle(e), boxed = !/^(inline|contents)$/.test(style.display);
+    const across = boxed && style.overflowX !== 'visible', down = boxed && style.overflowY !== 'visible';
+    let region = around;
+    if (across || down) {
+      const { left, top, right, bottom } = around ?? { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+      const rect = e.getBoundingClientRect(), clamp = (v, from, to) => Math.min(to, Math.max(from, v));
+      region = { left: across ? clamp(rect.left, left, right) : left, right: across ? clamp(rect.right, left, right) : right, top: down ? clamp(rect.top, top, bottom) : top, bottom: down ? clamp(rect.bottom, top, bottom) : bottom };
+    }
+    clips.set(e, region);
+    return region;
+  };
+  // `box` with the region that clips what `holders` hold: around each one's, and none where one has none.
+  const clippedBy = ({ x, y, width, height }, holders, clips) => {
+    const regions = holders.map(e => clipThrough(e, clips));
+    if (regions.includes(null)) return { x, y, width, height };
+    const left = Math.min(...regions.map(r => r.left)), top = Math.min(...regions.map(r => r.top));
+    return { x, y, width, height, clip: { x: left, y: top, width: Math.max(...regions.map(r => r.right)) - left, height: Math.max(...regions.map(r => r.bottom)) - top } };
+  };
   const sampleBoxes = () => {
+    const clips = new Map();
     for (const [id, entry] of watches) {
       const boxes = [];
       for (const element of entry.elements) {
         if (!element.isConnected) { if (entry.last.has(element)) boxes.push(...entry.last.get(element)); continue; }
         if (!element.getClientRects().length) { entry.last.delete(element); continue; }
-        const r = element.getBoundingClientRect(), own = entry.pattern ? passageLines(element, entry.pattern, texts) : [{ x: r.x, y: r.y, width: r.width, height: r.height }];
+        const own = entry.pattern
+          ? passageLines(element, entry.pattern, texts).map(lines => lines.map(line => clippedBy(line, line.holders, clips)))
+          : [clippedBy(element.getBoundingClientRect(), [clipperOf(element)], clips)];
         entry.last.set(element, own); boxes.push(...own);
       }
       const key = JSON.stringify(boxes, (_, v) => typeof v === 'number' ? v.toFixed(2) : v);
@@ -189,13 +227,13 @@ export function passagePattern(text) {
 }
 
 /**
- * Where each match of `pattern` (a global RegExp) shows in `element`'s rendered text, as
- * [[{ x, y, width, height }, ...], ...]: per match, a box per line it covers, in reading order. The
- * text is read as a person reads it: across inline elements, runs of whitespace as one space, and a
- * space between blocks and at a line break; text that does not show is left out, and found from the
- * moment it shows, however the page reveals it: a details opening, a class or a style. `cache`, a
- * WeakMap, keeps an element's text while its content and the text nodes that show stay the same. It
- * runs in the page.
+ * Where each match of `pattern` (a global RegExp) shows in `element`'s rendered text, as [[{ x, y,
+ * width, height, holders }, ...], ...]: per match, a box per line it covers, in reading order, and the
+ * elements that hold its text there. The text is read as a person reads it: across inline elements,
+ * runs of whitespace as one space, and a space between blocks and at a line break; text that does not
+ * show is left out, and found from the moment it shows, however the page reveals it: a details
+ * opening, a class or a style. `cache`, a WeakMap, keeps an element's text while its content and the
+ * text nodes that show stay the same. It runs in the page.
  */
 export function passageLines(element, pattern, cache) {
   // The text nodes that show now, each parent asked once.
@@ -241,16 +279,16 @@ export function passageLines(element, pattern, cache) {
       const range = document.createRange();
       range.setStart(node, node === startNode ? startOffset : 0);
       range.setEnd(node, node === endNode ? endOffset + endLength : node.length);
-      rects.push(...[...range.getClientRects()].filter(r => r.width > 0 && r.height > 0));
+      rects.push(...[...range.getClientRects()].filter(r => r.width > 0 && r.height > 0).map(({ left, top, right, bottom, height }) => ({ left, top, right, bottom, height, holder: node.parentElement })));
     }
     // Fragments that share most of their height are on one line.
     const lines = [];
     for (const r of rects) {
       const line = lines.find(l => Math.min(r.bottom, l.bottom) - Math.max(r.top, l.top) >= Math.min(r.height, l.bottom - l.top) / 2);
-      if (line) Object.assign(line, { left: Math.min(line.left, r.left), top: Math.min(line.top, r.top), right: Math.max(line.right, r.right), bottom: Math.max(line.bottom, r.bottom) });
-      else lines.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+      if (line) { line.holders.push(r.holder); Object.assign(line, { left: Math.min(line.left, r.left), top: Math.min(line.top, r.top), right: Math.max(line.right, r.right), bottom: Math.max(line.bottom, r.bottom) }); }
+      else lines.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, holders: [r.holder] });
     }
-    if (lines.length) matches.push(lines.sort((a, b) => a.top - b.top || a.left - b.left).map(l => ({ x: l.left, y: l.top, width: l.right - l.left, height: l.bottom - l.top })));
+    if (lines.length) matches.push(lines.sort((a, b) => a.top - b.top || a.left - b.left).map(l => ({ x: l.left, y: l.top, width: l.right - l.left, height: l.bottom - l.top, holders: l.holders })));
   }
   return matches;
 }
@@ -318,7 +356,8 @@ function latest(list, ms) {
  * through each iframe holding it, by where that iframe's content started and how it was scaled at the
  * moment (the parent's last measure before it, or its first). Each frame's cursor shape counts only
  * while the pointer is over it. A masked element's boxes (`box` records, by `watch` id), or each
- * match of a masked passage with its line boxes, are placed the same way, again whenever an iframe holding it moves. Returns the records as the top frame alone would have made them, plus
+ * match of a masked passage with its line boxes, are placed the same way, each with what clips it, and
+ * again whenever an iframe holding it moves. Returns the records as the top frame alone would have made them, plus
  * the times of presses and keys inside a rotated, skewed or 3D-transformed iframe (`turned`) and in a
  * frame that could not be placed (`unplaced`).
  */
@@ -368,7 +407,8 @@ export function placeRecords(records) {
     for (const ms of times) {
       const r = latest(list, ms), map = toTop(r.frame, ms);
       if (!map) continue;
-      const place = b => [map.x + b.x * map.sx, map.y + b.y * map.sy, b.width * map.sx, b.height * map.sy];
+      const inTop = b => [map.x + b.x * map.sx, map.y + b.y * map.sy, b.width * map.sx, b.height * map.sy];
+      const place = ({ clip, ...b }) => [...inTop(b), ...(clip ? inTop(clip) : [])];
       const boxes = r.boxes.map(b => isPassageMatch(b) ? b.map(place) : place(b)), key = JSON.stringify(boxes);
       if (key !== last) placed.boxes.push({ ms, watch, boxes });
       last = key;
@@ -444,8 +484,8 @@ export async function collectTimeline(page, startedAtMs) {
   const before = raw.shapes.filter(([ms]) => ms < startedAtMs).at(-1);
   const shapes = [...(before ? [[0, before[1]]] : []), ...raw.shapes.filter(([ms]) => ms >= startedAtMs).map(([ms, shape]) => [t(ms), shape])];
   const times = list => [...new Set(list.filter(ms => ms >= startedAtMs).map(t))];
-  // Each masked element's boxes as [t, ...[x, y, width, height]], or a passage's as [t, ...[[x, y, width, height], ...]]
-  // with each match's line boxes, held back to the start of Capture.
+  // Each masked element's boxes (masks.js) as [t, ...boxes], or a passage's as [t, ...[...boxes]] with each
+  // match's line boxes, held back to the start of Capture.
   const watched = new Map(), round = box => box.map(v => Math.round(v * 100) / 100);
   for (const { ms, watch, boxes } of raw.boxes) {
     if (!watched.has(watch)) watched.set(watch, []);

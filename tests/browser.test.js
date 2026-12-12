@@ -1318,9 +1318,42 @@ test('the Director masks every element a locator matches, following it as the pa
     expect(ys(0)[0]).toBe('100 300 200 30');
     expect(ys(0)).toContain('100 200 200 30');
     expect(ys(0).at(-1)).toBe('100 400 200 30');
-    // The card is placed through its iframe, and moves up with it as the page scrolls.
-    expect(ys(1)[0]).toBe('310 120 50 10');
-    expect(ys(1).at(-1)).toBe('310 20 50 10');
+    // The card is placed through its iframe, which clips it, and moves up with it as the page scrolls.
+    expect(ys(1)[0]).toBe('310 120 50 10 300 100 200 100');
+    expect(ys(1).at(-1)).toBe('310 20 50 10 300 0 200 100');
+  } finally { await browser.close(); }
+}, 30_000);
+
+test('a masked element or passage inside a scroll container is recorded with the region that clips it', async () => {
+  const browser = testBrowser();
+  try {
+    const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
+    await page.setContent(`<style>body { margin: 0; font: 16px/20px monospace } p { margin: 0; height: 20px }</style>
+      <div id="list" style="position:absolute;left:100px;top:100px;width:200px;height:60px;overflow:auto">
+        <div style="height:40px"></div><p id="row" style="width:120px">ada@example.com</p><div style="height:400px"></div>
+        <p id="split"><span style="display:inline-block;width:30px;overflow:hidden">bob</span>@example.com</p>
+        <b id="pinned" style="position:fixed;left:400px;top:10px;width:50px;height:20px">1</b>
+        <b id="loose" style="position:absolute;left:400px;top:10px;width:50px;height:20px">2</b>
+      </div>
+      <div style="position:absolute;left:0;top:300px"><div style="width:80px;height:20px;overflow:hidden"><i id="escapes" style="position:absolute;left:200px;top:0;width:50px;height:20px">3</i></div></div>`);
+    const startedAtMs = Date.now();
+    await installProbe(page);
+    const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [] }, d = createDirector(followTabs(page), { startedAt: startedAtMs, fps: 60 }, notes);
+    for (const id of ['row', 'pinned', 'loose', 'escapes']) await d.mask(`#${id}`);
+    await d.mask('#list', { text: 'ada@example.com' });
+    await d.mask('#split', { text: 'bob@example.com' });
+    for (const top of [50, 200]) { await d.wait(200); await page.evaluate(top => { document.querySelector('#list').scrollTop = top; }, top); }
+    await d.wait(200);
+    const { watched } = await collectTimeline(page, startedAtMs), boxesOf = id => watched.find(w => w.id === id).boxes.map(([, box]) => box);
+    const clip = [100, 100, 200, 60];
+    expect(boxesOf(0)).toEqual([[100, 140, 120, 20, ...clip], [100, 90, 120, 20, ...clip], [100, -60, 120, 20, ...clip]]);
+    // What no scroll container clips has no such region: fixed, or placed by an ancestor outside the container.
+    expect(boxesOf(1)).toEqual([[400, 10, 50, 20]]);
+    expect(boxesOf(3)).toEqual([[200, 300, 50, 20]]);
+    // The list places this one, and clips all of it.
+    expect(boxesOf(2)[0]).toEqual([500, 110, 50, 20, ...clip]);
+    // A passage's line is clipped by the container the locator names itself, and by no more than each part of it is.
+    for (const id of [4, 5]) expect(boxesOf(id).map(([line]) => line.slice(4))).toEqual([clip, clip, clip]);
   } finally { await browser.close(); }
 }, 30_000);
 
