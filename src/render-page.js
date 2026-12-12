@@ -1039,7 +1039,7 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
   await compositor.loadEffects(frame.effects ?? []);
   const accent = accentColor(compositor.backgroundSample(), brand);
   const camera = finalCamera({ viewport, tabs, pointer, events, windows }, edit, map, textScale(stage)), { maps, placed, shownTabs } = camera, byId = new Map(tabs.map(tab => [tab.id, tab]));
-  // Where a frame shows one sharp instant: where the camera cuts, and a Loop's first frame, as the Final's first.
+  // Where a frame shows one sharp instant: where the window starts showing another tab, and a Loop's first frame, as the Final's first.
   const cuts = loop ? [...shownTabs.cuts, loop.start] : shownTabs.cuts;
   // What a cue must leave in view (cueOnTop): each shot while it holds the camera, and each action from
   // `lead` before it to `hold` after it, whether the camera zooms on it or stays wide: every automatic

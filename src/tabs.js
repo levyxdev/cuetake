@@ -103,11 +103,13 @@ export function tabStrip({ tabs, events = [], viewport, favicons = [] }) {
  * order, each as `{ tab, popup, opacity, scale }`: the tab the window shows (two while one fades into
  * the next), then each popup window over it, opener first. The window shows the Tab in front, or, while
  * a popup is in front, the tab beneath it; the popups between them show over it. `cuts` are the Final
- * times the window starts showing another tab, where the camera cuts to wide; `navigations` are the
- * Final spans { start, end } of each navigation of a page drawn as it starts (pageChanges: a page load
- * until it has loaded, a same-document one for an instant), which the camera steps back for (camera.js),
- * so a page changes only in the wide shot. `hidden` lists each moment a Tab stops showing, `{ tab, t }`
- * in Final time: the window shows another tab, a popup goes from over it, or the Tab closes; the camera
+ * times the window starts showing another tab, and `switched` the times it shows that tab whole, once
+ * its transition has played: the camera holds what it framed until then (camera.js), so a click that
+ * opens a tab is seen zoomed through the fade. `navigations` are the Final spans { start, end } of each
+ * navigation of a page drawn as it starts (pageChanges: a page load until it has loaded, a
+ * same-document one for an instant), which the camera steps back for (camera.js), so a page changes
+ * only in the wide shot. `hidden` lists each moment a Tab stops showing, `{ tab, t }` in Final time:
+ * the window has shown another tab whole, a popup goes from over it, or the Tab closes; the camera
  * leaves what it framed on that Tab then.
  * `glides` are the Final spans { start, end } of each switch to a tab of the strip, from the start of
  * the Cursor's glide to its release, which the camera is wide for like a scroll, so the strip shows as
@@ -155,13 +157,14 @@ export function tabTrack({ tabs, events = [], viewport }, style, map) {
   const navigations = pageChanges(events).map(({ t, end, tab }) => ({ start: map.outputAt(t), end: map.outputAt(end), tab }))
     .filter(navigation => at(navigation.start).some(drawn => drawn.tab === navigation.tab))
     .map(({ start, end }) => ({ start, end })).toSorted((a, b) => a.start - b.start);
+  // The tab the window showed is drawn until the next has faded in over it; a popup goes from over it at once.
   const hidden = [
-    ...states.flatMap((state, i) => i ? states[i - 1].stack.filter(id => !state.stack.includes(id)).map(tab => ({ tab, t: state.t })) : []),
+    ...states.flatMap((state, i) => i ? states[i - 1].stack.filter(id => !state.stack.includes(id)).map(tab => ({ tab, t: state.t + (tab === states[i - 1].stack[0] && switches.some(({ t }) => t === state.t) ? fade : 0) })) : []),
     ...tabs.filter(tab => tab.closed != null).map(tab => ({ tab: tab.id, t: map.outputAt(tab.closed) })),
   ].toSorted((a, b) => a.t - b.t);
   // Each switch to a tab of the strip, from the start of its glide to its release (stripSwitches).
   const glides = events.filter(event => event.type === 'switch').map(({ t, end }) => ({ start: map.outputAt(t), end: map.outputAt(end) })).toSorted((a, b) => a.start - b.start);
-  return { cuts: switches.map(({ t }) => t), navigations, hidden, glides, at };
+  return { cuts: switches.map(({ t }) => t), switched: switches.map(({ t }) => t + fade), navigations, hidden, glides, at };
 }
 
 /**

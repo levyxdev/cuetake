@@ -6,8 +6,8 @@
 //   with Orbit's favicon; once the docs open, the two share the row, the one in front as the address field.
 //   On `switchTo`, the Cursor glides to the Settings tab and presses it, with its spark, while the window
 //   still shows the docs, which give way to Settings as the press ends; the popup gets no tab.
-// - #122: the camera already wide when the window shows the docs and when `switchTo` brings Settings back,
-//   the fade playing in the wide shot.
+// - #122: the click on "Read the docs" seen zoomed, press and release, the docs fading in under that zoom
+//   with no jump to wide, then the camera easing out; and wide before `switchTo` brings Settings back.
 // - #119: the shot on "Connected" once the popup has closed.
 // - #124: it ends on the page that shows the outcome.
 // Same Orbit fixture and Look as showcase.mjs, which this borrows; it starts on Settings.

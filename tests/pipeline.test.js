@@ -597,7 +597,7 @@ test('a shot is taken by the next shot, a scroll, a navigation, a Tab switch or 
   // The camera is wide `response` before a scroll, and leaves at a navigation and at a Tab switch.
   expect(spans([shot(2)], { scrolls: [{ start: 6, end: 7 }] })).toEqual([[1.4, 5.4]]);
   expect(spans([shot(2)], { navigations: [{ start: 6, end: 7 }] })).toEqual([[1.4, 6]]);
-  expect(spans([shot(2)], { cuts: [6] })).toEqual([[1.4, 6]]);
+  expect(spans([shot(2)], { switched: [6] })).toEqual([[1.4, 6]]);
   // A shot takes the camera from the clicks before it; a click within chainGap after a shot's end does not join it.
   expect(spans([{ t: 1, box: small(200, 50) }, shot(2.5, { until: 4 }), { t: 4.5, box: small(200, 50) }])).toEqual([[0.4, 1.9], [1.9, 4], [4, 6]]);
 });
@@ -824,11 +824,15 @@ test('Render shows the Tab in front: a tab of the window replaces the page, a po
   expect(shown(7.1)).toEqual([[0, 1, 1], [2, 0.5, 0.95]]);
   expect(shown(7.3)).toEqual([[0, 1, 1]]);
   expect(track.at(6)[1]).toMatchObject({ popup: true });
-  // The camera cuts to wide where the window shows another tab.
+  // The window starts showing another tab at each cut, and with a cut shows it whole at once.
   expect(track.cuts).toEqual([2, 4]);
+  expect(track.switched).toEqual([2, 4]);
   // A fade lays the next tab over the last; without a popup animation a popup simply appears.
   const faded = tabTrack({ tabs, events, viewport: main }, { transition: { fade: 0.2 }, popupAnimation: false }, timeMap([], 9));
   expect(faded.at(2.1).map(({ tab, opacity }) => [tab, +opacity.toFixed(3)])).toEqual([[0, 1], [1, 0.5]]);
+  // The tab it showed stops showing once the next has faded in over it, where the window shows that one whole.
+  expect(faded.switched).toEqual([2.2, 4.2]);
+  expect(faded.hidden.filter(({ t }) => t < 4.5)).toEqual([{ tab: 0, t: 2.2 }, { tab: 1, t: 4.2 }]);
   expect(faded.at(5).map(({ tab, opacity, scale }) => [tab, opacity, scale])).toEqual([[0, 1, 1], [2, 1, 1]]);
   expect(faded.at(7).map(({ tab }) => tab)).toEqual([0]);
   // Switches happen in Source time; their transitions keep their pace in Final time.
@@ -988,17 +992,22 @@ test('the Director carries its cursor between Tabs, and writes the part of its p
   expect(glide.map(([x, y]) => seenBy({ x, y }, tabs[2].viewport))).toEqual([false, false, true, true, true, false]);
 });
 
-test('the camera cuts to wide where the window shows another tab, then follows the next action as usual', () => {
+test('the camera holds the click that opened a tab through its fade, then eases out, never jumping', () => {
+  // The click opens a tab at 2.5 s, which fades in until 2.85 s; the next click comes on the new tab.
   const targets = [{ t: 2, box: small(240, 100) }, { t: 3, box: small(40, 100) }];
-  const cuts = [2.5];
-  const track = cameraTrack({ targets, viewport, camera, duration: 8, fps: 60, cuts });
-  expect(zoomAt(track, 2.4)).toBeGreaterThan(1.9);
-  expect(zoomAt(track, 2.5)).toBe(1);
-  // The next action's zoom starts at the cut, not `lead` before its action, and eases in.
-  expect(zoomAt(track, 2.55)).toBeLessThan(1.05);
+  const switched = [2.85];
+  const track = cameraTrack({ targets, viewport, camera, duration: 8, fps: 60, switched });
+  const zoomed = zoomAt(track, 2.5);
+  expect(zoomed).toBeGreaterThan(1.9);
+  // Through the fade the camera stays on the click, still.
+  for (const t of [2.6, 2.7, 2.8]) expect(zoomAt(track, t)).toBeCloseTo(zoomed, 2);
+  expect(centerAt(track, 2.8).x).toBeCloseTo(centerAt(track, 2.5).x, 0);
+  // Then it eases toward the next action: no frame moves the zoom by a cut's jump.
+  for (let i = 1; i < track.length; i++) expect(Math.abs(track[i].w - track[i - 1].w)).toBeLessThan(viewport.width * 0.05);
   expect(zoomAt(track, 3.6)).toBeGreaterThan(1.9);
   expect(centerAt(track, 3.6).x).toBeLessThan(100);
-  expect(zoomSegments(targets, viewport, camera, 8, { cuts }).map(s => [s.start, s.end])).toEqual([[1.4, 2.5], [2.5, 4.5]]);
+  // The click's segment ends as the new tab shows whole, and the next starts there, not `lead` before its action.
+  expect(zoomSegments(targets, viewport, camera, 8, { switched }).map(s => [s.start, s.end])).toEqual([[1.4, 2.85], [2.85, 4.5]]);
 });
 
 test('a page changes in the wide shot: as a navigation starts the camera eases out, as it leaves a shot, and rests wide once the page has loaded', () => {

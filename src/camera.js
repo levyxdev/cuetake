@@ -61,8 +61,10 @@ export function cropAround(x, y, zoom, viewport) {
  *
  * A segment taken ends where the next starts, so the camera moves straight there, and each target's
  * `start` and `end` say when the camera frames it. Segments stop `endWide` before the Take ends. None
- * spans a break, where the camera is wide, so the page never moves or changes under a zoom: one of the
- * `cuts` (times), where the window shows another Tab and the camera cuts to wide; one of the
+ * spans a break, where the camera leaves for the wide shot, so the page never moves or changes under a
+ * zoom: one of the `switched` (times), where the window has shown another tab whole, its transition
+ * played under what the camera framed before it, so the click that opened it is seen zoomed through the
+ * fade; one of the
  * `navigations` ({ start, end }), which the camera leaves as it starts, easing out as it leaves a shot,
  * until it rests (wideFor); or one of the `scrolls` ({ start, end }), wide from `response` before it
  * until it ends. A shot ends there, and the targets on either side never share a segment. A target,
@@ -71,11 +73,11 @@ export function cropAround(x, y, zoom, viewport) {
  * that comes too soon after a break, as when an Edit retimes the camera, is headed in to once the break
  * ends, late, rather than cutting the break short.
  */
-export function zoomSegments(targets, viewport, camera, duration, { cuts = [], navigations = [], scrolls = [], hidden = [], textScale } = {}) {
+export function zoomSegments(targets, viewport, camera, duration, { switched = [], navigations = [], scrolls = [], hidden = [], textScale } = {}) {
   const { lead, hold, chainGap, minZoom, maxZoom, endWide, response } = camera;
   const last = duration - endWide;
   const breaks = [
-    ...cuts.map(t => ({ start: t, end: t })),
+    ...switched.map(t => ({ start: t, end: t })),
     ...navigations.map(navigation => wideFor(navigation, camera)),
     ...scrolls.map(s => ({ start: s.start - response, end: s.end })),
   ];
@@ -161,8 +163,6 @@ function springs({ response }, start) {
         follow(view, aim.position, key, seconds / steps);
       }
     },
-    /** Puts both springs at `point`, still. */
-    at(point) { for (const { position, velocity } of [aim, view]) Object.assign(position, point), Object.assign(velocity, { x: 0, y: 0, z: 0 }); },
   };
 }
 
@@ -227,23 +227,16 @@ export function intents(segments, viewport, camera, pointerAt) {
 
 /**
  * The visible viewport crop for every output frame. The intent is followed by the camera's springs,
- * which ease each move in and out and settle in about `response` seconds. At each of the `cuts` (times)
- * the camera is wide at once; it eases out of the `navigations` and `scrolls` like anything else
+ * which ease each move in and out and settle in about `response` seconds, so it never jumps: it eases
+ * out after each of the `switched` (times) and for the `navigations` and `scrolls` like anything else
  * (zoomSegments).
  */
-export function cameraTrack({ targets, viewport, camera, duration, fps, pointerAt, cuts = [], navigations = [], scrolls = [], textScale }) {
-  const intentAt = intents(zoomSegments(targets, viewport, camera, duration, { cuts, navigations, scrolls, textScale }), viewport, camera, pointerAt);
+export function cameraTrack({ targets, viewport, camera, duration, fps, pointerAt, switched = [], navigations = [], scrolls = [], textScale }) {
+  const intentAt = intents(zoomSegments(targets, viewport, camera, duration, { switched, navigations, scrolls, textScale }), viewport, camera, pointerAt);
   const start = intentAt(0), pair = springs(camera, { x: start.x, y: start.y, z: Math.log(start.zoom) }), state = pair.view;
-  const track = [], cutTimes = cuts.toSorted((a, b) => a - b);
-  let cut = 0;
+  const track = [];
   for (let i = 0, frames = Math.round(duration * fps); i < frames; i++) {
     const goal = intentAt(i / fps);
-    if (cut < cutTimes.length && i / fps >= cutTimes[cut]) {
-      while (cut < cutTimes.length && i / fps >= cutTimes[cut]) cut++;
-      pair.at({ x: viewport.width / 2, y: viewport.height / 2, z: 0 });
-      track.push(cropAround(viewport.width / 2, viewport.height / 2, 1, viewport));
-      continue;
-    }
     pair.toward({ x: goal.x, y: goal.y, z: Math.log(goal.zoom) }, 1 / fps);
     track.push(cropAround(state.x, state.y, Math.exp(state.z), viewport));
   }

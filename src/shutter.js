@@ -11,8 +11,8 @@ export const shutterOf = shutter => typeof shutter === 'number' && shutter > 0 ?
 
 /**
  * The exposure of the frame at Final time `t`, as { start, end }, or null where the frame shows one
- * sharp instant: with no shutter, on the first frame, and on a frame the camera cuts on, since `cuts`
- * jump the camera and the Tab shown.
+ * sharp instant: with no shutter, on the first frame, and on a frame at one of the `cuts`, where the
+ * picture jumps, as where the window starts showing another tab.
  */
 export function exposure(t, fps, shutter, cuts = []) {
   const frame = 1 / fps;
