@@ -4,7 +4,7 @@ import ApplicationServices
 /**
  * `cuetake-capture tree <app>`: prints the Accessibility tree of a running App, found by bundle id, name
  * or .app path, as one JSON object: `{ app, bundle, windows, truncated }`, each element `{ role, subrole, title, description,
- * label, identifier, value, frame, children }`, frames in global points, and a container (an element with a
+ * label, identifier, value, frame, children }`, frames in global points, a static text reported flat also its `place` (AX.place), and a container (an element with a
  * scroll bar) also `vertical` and `horizontal`, each scroll bar's value or null. It only reads, so it may look at
  * an App the user started; the agent uses it to find locators while writing a Scenario.
  */
@@ -20,6 +20,7 @@ import ApplicationServices
   // Chromium and Flutter build their trees only once an assistive client has asked.
   Thread.sleep(forTimeInterval: 1.5)
   var count = 0, truncated = false
+  func box(_ f: CGRect) -> [String: Double] { ["x": Double(f.minX), "y": Double(f.minY), "width": Double(f.width), "height": Double(f.height)] }
   func node(_ element: AXUIElement, _ depth: Int) -> [String: Any] {
     count += 1
     let f = AX.frame(element) ?? .zero
@@ -27,8 +28,9 @@ import ApplicationServices
       "role": AX.role(element) ?? "", "subrole": orNull(AX.value(element, kAXSubroleAttribute) as? String),
       "title": AX.value(element, kAXTitleAttribute) as? String ?? "", "description": AX.value(element, kAXDescriptionAttribute) as? String ?? "",
       "identifier": AX.value(element, kAXIdentifierAttribute) as? String ?? "",
-      "frame": ["x": Double(f.minX), "y": Double(f.minY), "width": Double(f.width), "height": Double(f.height)],
+      "frame": box(f),
     ]
+    if let place = AX.place(element, role: out["role"] as? String, frame: f) { out["place"] = box(place) }
     if let title = AX.value(element, kAXTitleUIElementAttribute), CFGetTypeID(title) == AXUIElementGetTypeID() {
       let labelling = title as! AXUIElement
       out["label"] = AX.value(labelling, kAXValueAttribute) as? String ?? AX.value(labelling, kAXTitleAttribute) as? String ?? ""

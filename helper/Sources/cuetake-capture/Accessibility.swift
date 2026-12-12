@@ -78,6 +78,15 @@ enum AX {
     return rect
   }
 
+  /**
+   * Where a static text of `role` whose `frame` is flat lies, whole: Chromium reports one wholly beyond the view
+   * that scrolls it with a height of 0 or 1 at the view's edge. Nil for any other element, or where the App does not say.
+   */
+  static func place(_ element: AXUIElement, role: String?, frame: CGRect) -> CGRect? {
+    guard role == "AXStaticText", frame.width > 1, frame.height <= 1, let text = value(element, kAXValueAttribute) as? String else { return nil }
+    return bounds(element, CFRange(location: 0, length: text.utf16.count))
+  }
+
   /** Lines a passage's boxes are read for one by one; each costs a few Accessibility calls at the capture rate. */
   private static let mostLines = 1000
 

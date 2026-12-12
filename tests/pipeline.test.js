@@ -3925,7 +3925,8 @@ test('a key or combination names the macOS key code to post, the modifiers to ho
  * which row holds an element and which rows it shows (`rows`). One that `clips` is a container of a web view in an App built on Chromium: it
  * takes the wheel, but the App names it no container, and reports of what it holds only the part that shows, with no height
  * at the bottom edge of its view for what lies wholly below, and a height of 1 at its top edge for what lies wholly above,
- * unless that still lies in the web area, such as beside a bar above the view, where it is reported as if it showed; with
+ * unless that still lies in the web area, such as beside a bar above the view, where it is reported as if it showed. A static text
+ * reported flat also has its `place`, where it lies whole; with
  * `exposes: 'view'`, an `overscan` exposes as many points of rows beyond its view at either end. A text area lays its `value` out in lines of 20 points, 8 points
  * to each UTF-16 code unit, from its top-left corner, as far as its `laidOut` character (all by default), or with
  * `laidOut: 'view'` only the lines that meet its container's view; `visible` is the range of it that shows (all by
@@ -3975,7 +3976,8 @@ function fakeHelper(windows, { covered = () => null, focused = { role: 'AXTextAr
   };
   const container = (c, element) => ({ ref: ref(c), role: c.role, frame: frameNow(c), vertical: named(c) ? bar(c, 'y') : null, horizontal: named(c) ? bar(c, 'x') : null, ...(element && rowsOf(c, element)) });
   // As the helper does, a static text's title is its value, its text.
-  const summary = e => ({ ref: ref(e), role: e.role, subrole: e.subrole ?? null, title: e.title || (e.role === 'AXStaticText' && e.value) || '', description: e.description ?? '', label: e.label ?? '', identifier: e.identifier ?? '', frame: frameNow(e) });
+  const summary = e => ({ ref: ref(e), role: e.role, subrole: e.subrole ?? null, title: e.title || (e.role === 'AXStaticText' && e.value) || '', description: e.description ?? '', label: e.label ?? '', identifier: e.identifier ?? '', frame: frameNow(e),
+    ...(e.role === 'AXStaticText' && frameNow(e).width > 1 && frameNow(e).height <= 1 && { place: bounds(e, { location: 0, length: (e.value ?? '').length }) }) });
   // The characters of a text area in the lines that meet its container's view, all it lays out with `laidOut: 'view'`.
   const shownText = e => {
     const frame = frameOf(e), view = frameOf(ancestors(e).findLast(a => a.content));
@@ -4841,7 +4843,9 @@ test('d.scroll in an App fails, naming the call, when a passage it scrolls to is
 });
 
 // A messenger built on Chromium, in a window 760 points high: a top bar over channels and messages, each scrolling on its own in a
-// `clips` container, the messages 100 rows of 60 points from 16 points into theirs, each a sender's email over a button.
+// `clips` container, the messages 100 rows of 60 points from 16 points into theirs, each a sender's email over a button. Like
+// Claude's page, it also holds what is as flat as Chromium reports what lies beyond a view, at the edges of the page: a text for
+// screen readers alone, and an empty place for notices.
 const messenger = ({ scrolled = 0, ...content } = {}) => {
   const rows = (count, { x, width }, row) => Array.from({ length: count }, (_, i) => row(i, { x, y: 128 + i * 60, width, height: 60 }));
   return [{ role: 'AXWindow', subrole: 'AXStandardWindow', title: 'Messenger', focused: true, frame: { x: 0, y: 0, width: 1200, height: 760 }, children: [
@@ -4853,10 +4857,12 @@ const messenger = ({ scrolled = 0, ...content } = {}) => {
         { role: 'AXGroup', frame, children: [
           { role: 'AXStaticText', value: `sender${i}@example.com`, frame: { ...frame, width: 180, height: 20 } },
           { role: 'AXButton', title: `Reply ${i}`, frame: { x: 260, y: frame.y + 24, width: 60, height: 24 } }] })) },
+      { role: 'AXStaticText', value: 'Skip to messages', frame: { x: 0, y: 32, width: 128, height: 1 } },
+      { role: 'AXGroup', description: 'Notices', frame: { x: 0, y: 760, width: 1200, height: 0 }, children: [] },
     ] },
   ] }];
 };
-const scrolledTo = helper => helper.windows[0].children[0].children.slice(1).map(c => c.scrolled?.at(-1)[1].y ?? 0);
+const scrolledTo = helper => helper.windows[0].children[0].children.slice(1, 3).map(c => c.scrolled?.at(-1)[1].y ?? 0);
 
 test('d.scroll in an App built on Chromium scrolls straight to an element below the fold, which has no height at the view\'s bottom edge', async () => {
   const helper = fakeHelper(messenger()), notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] }, d = appDirector(helper, notes), turns = turnsOf(helper);
@@ -4903,6 +4909,27 @@ test('d.scroll in an App built on Chromium scrolls an element that shows already
   expect(await d.scroll(d.page.getByText('sender99@example.com'))).toMatchObject({ y: 684 });
   expect(scrolledTo(helper)).toEqual([0, 5384]);
   expect(await d.scroll(d.page.getByText('channel 40'))).toEqual({ x: 0, y: 177, width: 260, height: 20 });
+});
+
+test('d.scroll in an App built on Chromium scrolls back up to a button above the view, beside a section the view cuts', async () => {
+  // Scrolled 160 points, the first text lies above the view too; 140 points, the view's top edge cuts near it, so only the button is flat.
+  for (const scrolled of [160, 140]) {
+    const windows = messenger({ scrolled }), [, , list] = windows[0].children[0].children, at = (y, height, width = 900) => ({ x: 260, y, width, height });
+    list.children = [{ role: 'AXGroup', frame: at(128, 300), children: [
+      { role: 'AXButton', title: 'Environment', frame: at(140, 24), children: [] },
+      { role: 'AXGroup', frame: at(168, 260), children: ['cuetake', 'dev', 'Memory'].map((value, i) => ({ role: 'AXStaticText', value, frame: at(170 + i * 80, 20, 80) })) }] },
+    { role: 'AXGroup', frame: at(440, 5700), children: [{ role: 'AXStaticText', value: 'Context', frame: at(450, 20, 80) }, { role: 'AXStaticText', value: 'Changes', frame: at(6100, 20, 80) }] }];
+    const helper = fakeHelper(windows), d = appDirector(helper);
+    expect(await d.scroll(d.page.getByRole('button', { name: 'Environment' }))).toEqual({ x: 260, y: 140, width: 900, height: 24 });
+    expect(scrolledTo(helper)).toEqual([0, 0]);
+  }
+});
+
+test('d.scroll in an App built on Chromium takes sections cut at the top and the bottom of a view for what it scrolls, not for containers', async () => {
+  const windows = messenger({ scrolled: 1000 }), [, , list] = windows[0].children[0].children, rows = list.children;
+  list.children = [rows.slice(0, 20), rows.slice(20)].map(children => ({ role: 'AXGroup', frame: { x: 260, y: children[0].frame.y, width: 940, height: children.length * 60 }, children }));
+  const d = appDirector(fakeHelper(windows));
+  await expect(d.scroll(d.page.getByText('nowhere'))).rejects.toThrow(/its window has 2 containers that scroll vertically to search: AXGroup at 0, 112, 260×648, .*; AXGroup at 260, 112, 940×648, within: d\.page\.getByRole\('group', \{ name: 'Messages' \}\); pass/);
 });
 
 // messenger whose messages are built only within 120 points of the view, scrolled `scrolled` points down.
@@ -4965,21 +4992,21 @@ test('an App\'s Accessibility tree lists each element with the locator that name
 });
 
 test('an App\'s Accessibility tree lists the containers of a web view, which Chromium gives no scroll bar, by what lies beyond them', () => {
-  const at = (x, y, width, height) => ({ x, y, width, height }), text = (value, x, y, height = 20) => ({ role: 'AXStaticText', value, frame: at(x, y, 180, height), children: [] });
+  const at = (x, y, width, height) => ({ x, y, width, height }), text = (value, x, y, height = 20, place) => ({ role: 'AXStaticText', value, frame: at(x, y, 180, height), ...(place && { place: at(x, place, 180, 20) }), children: [] });
   const tree = { app: 'Messenger', bundle: 'com.example.messenger', truncated: false, windows: [
     { role: 'AXWindow', subrole: 'AXStandardWindow', title: 'Messenger', frame: at(0, 0, 1200, 760), children: [
-      // Outside the web view, an empty group flat at the edge of another makes it no container.
-      { role: 'AXGroup', frame: at(0, 0, 1200, 32), children: [{ role: 'AXGroup', frame: at(0, 0, 1200, 0), children: [] }] },
       { role: 'AXWebArea', title: 'Messenger', frame: at(0, 32, 1200, 728), children: [
-        { role: 'AXGroup', description: 'Channels', frame: at(0, 112, 260, 648), children: [{ role: 'AXList', frame: at(0, 128, 260, 632), children: [text('general', 16, 128), text('random', 16, 760, 0)] }] },
-        { role: 'AXGroup', description: 'Messages', frame: at(260, 112, 940, 648), children: [text('Hello', 260, 112, 1), text('Bye', 260, 300)] },
+        // A text for screen readers alone and an empty group are flat where they lie: the page itself scrolls nothing.
+        text('Skip to messages', 0, 32, 1, 32), { role: 'AXGroup', frame: at(0, 760, 1200, 0), children: [] },
+        { role: 'AXGroup', description: 'Channels', frame: at(0, 112, 260, 648), children: [{ role: 'AXList', frame: at(0, 128, 260, 632), children: [text('general', 16, 128), text('random', 16, 760, 0, 900)] }] },
+        { role: 'AXGroup', description: 'Messages', frame: at(260, 112, 940, 648), children: [text('Hello', 260, 112, 1, -40), text('Bye', 260, 300)] },
       ] },
     ] },
   ] };
   expect(treeLines(tree).slice(2)).toEqual([
-    '  group 0, 0, 1200×32',
-    '    group 0, 0, 1200×0',
     "  AXWebArea 'Messenger' 0, 32, 1200×728: getByRole('AXWebArea', { name: 'Messenger' })",
+    "    text 'Skip to messages' 0, 32, 180×1: getByText('Skip to messages')",
+    '    group 0, 760, 1200×0',
     "    group 'Channels' 0, 112, 260×648: getByRole('group', { name: 'Channels' })",
     "      list 0, 128, 260×632 scrolls vertically, within: getByRole('list')",
     "        text 'general' 16, 128, 180×20: getByText('general')",

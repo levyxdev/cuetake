@@ -135,9 +135,11 @@ import CoreGraphics
     return AX.value(labelling, kAXValueAttribute) as? String ?? AX.value(labelling, kAXTitleAttribute) as? String ?? ""
   }
 
-  private func frame(_ element: AXUIElement) -> [String: Double] {
-    let f = AX.frame(element) ?? .zero
-    return ["x": Double(f.minX - desktop.minX), "y": Double(f.minY - desktop.minY), "width": Double(f.width), "height": Double(f.height)]
+  private func frame(_ element: AXUIElement) -> [String: Double] { box(AX.frame(element) ?? .zero) }
+
+  /** A global rectangle as JSON takes it, in Desktop points. */
+  private func box(_ f: CGRect) -> [String: Double] {
+    ["x": Double(f.minX - desktop.minX), "y": Double(f.minY - desktop.minY), "width": Double(f.width), "height": Double(f.height)]
   }
 
   /** The element's title, or a static text's value, which is its text. */
@@ -147,11 +149,14 @@ import CoreGraphics
   }
 
   private func summary(_ element: AXUIElement) -> [String: Any] {
-    [
-      "ref": ref(element), "role": AX.role(element) ?? "", "subrole": orNull(AX.value(element, kAXSubroleAttribute) as? String),
+    let role = AX.role(element), frame = AX.frame(element) ?? .zero
+    var summary: [String: Any] = [
+      "ref": ref(element), "role": role ?? "", "subrole": orNull(AX.value(element, kAXSubroleAttribute) as? String),
       "title": title(element), "description": AX.value(element, kAXDescriptionAttribute) as? String ?? "",
-      "label": label(element), "identifier": AX.value(element, kAXIdentifierAttribute) as? String ?? "", "frame": frame(element),
+      "label": label(element), "identifier": AX.value(element, kAXIdentifierAttribute) as? String ?? "", "frame": box(frame),
     ]
+    if let place = AX.place(element, role: role, frame: frame) { summary["place"] = box(place) }
+    return summary
   }
 
   // What an empty part of a title bar answers to a hit test: the window itself, or a unified toolbar between its items.
@@ -295,7 +300,7 @@ import CoreGraphics
   /** The box of a character range of a text element, in Desktop points, or null where the App has not laid it out and gives no box with a size. */
   private func bounds(_ element: AXUIElement, location: Int, length: Int) -> Any {
     guard let rect = AX.bounds(element, CFRange(location: location, length: length)) else { return NSNull() }
-    return ["x": Double(rect.minX - desktop.minX), "y": Double(rect.minY - desktop.minY), "width": Double(rect.width), "height": Double(rect.height)]
+    return box(rect)
   }
 
   // MARK: Input

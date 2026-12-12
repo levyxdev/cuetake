@@ -12,7 +12,8 @@ import { webContainers } from './web-views.js';
  *                                             the elements under `within`, depth first, with one of `roles` ({ role,
  *                                             subrole }, or null for any) and that `identifier` (or any): { ref, role,
  *                                             subrole, title, description, label, identifier, frame }; with `values`,
- *                                             each also has its `value` (a string, a number or null) and its `parent`'s ref
+ *                                             each also has its `value` (a string, a number or null) and its `parent`'s ref;
+ *                                             a static text reported flat also has its `place`, where it lies whole
  *   { read: { ref } }                         the element's { value, text, frame }
  *   { textOf: { ref } }                       a text element's whole text and the range of it that shows: { text,
  *                                             visible: { location, length } }, `visible` null where the App gives none
