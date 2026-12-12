@@ -34,6 +34,7 @@ import { gifWriter } from '/gif.js';
 import { cropAt, exposure, moments, shutterOf } from '/shutter.js';
 import { mergedPast, maskProblems, maskTrack } from '/masks.js';
 import { drawnWindows, windowsAt } from '/desktop.js';
+import { stripSwitches, tabStrip } from '/tabs.js';
 import { SOUND_FADE, SOUND_LAG, audioPowers, heardInFinal, soundProblems } from '/sound.js';
 import { RELEASE, UNDER_LINE, clickPlays, clickSamples, clickSoundProblems } from '/click-sound.js';
 import { firstEncoder } from '/encoders.js';
@@ -605,30 +606,39 @@ function createCompositor(stage, brand) {
 }
 
 /**
- * The chrome bar: drawing code exporting `height` (CSS px) and `draw(ctx, { width, height, radius, url,
- * params, files })`, or an image as wide as the window. `canvas(width, scale, radius, url)` rasterizes
- * it `width` CSS px wide, the window's or a popup window's, with the address bar showing `url`, clipped
- * to the window's rounded top.
+ * The chrome bar: drawing code exporting `height` (CSS px), and `stripHeight`, what a strip of tabs adds
+ * above the bar, both numbers or functions of the item's parameters, and `draw(ctx, { width, height,
+ * radius, url, tabs, params, files })`, or an image as wide as the window. `canvas(width, scale, radius,
+ * url, tabs)` rasterizes it `width` CSS px wide, the window's or a popup window's, with the address bar
+ * showing `url`, clipped to the window's rounded top, and with the strip when `tabs` lists the tabs it
+ * shows ({ title, favicon, front }, favicon an image or null), or null without one, as a popup window's or
+ * a Take showing one tab of the window. It returns the canvas and `boxes`, the box of each tab in the
+ * strip ({ x, y, width, height } in CSS px from the chrome's top left) as `draw` returns them, or null.
+ * `heightOf(strip)` is the chrome's height with the strip or without.
  */
 async function loadChrome(item, windowWidth) {
-  let height, paint;
+  let height, strip = 0, paint;
   if (item.kind === 'image') {
     const image = await loadImage(item, item.url);
     height = item.height ?? image.naturalHeight * windowWidth / image.naturalWidth;
     paint = (ctx, width) => ctx.drawImage(image, 0, 0, width, height);
   } else {
     const module = await loadModule(item), files = await loadFiles(item), params = paramsOf(item);
-    height = item.height ?? (typeof module.height === 'function' ? module.height(params) : module.height) ?? 0;
-    paint = (ctx, width, radius, url) => module.draw(ctx, { width, height, radius, url, params, files });
+    const valueOf = value => (typeof value === 'function' ? value(params) : value) ?? 0;
+    height = item.height ?? valueOf(module.height);
+    strip = valueOf(module.stripHeight);
+    paint = (ctx, width, radius, url, tabs) => module.draw(ctx, { width, height: height + (tabs ? strip : 0), radius, url, tabs, params, files });
   }
+  const heightOf = tabs => height + (tabs ? strip : 0);
   return {
-    height,
-    canvas(width, scale, radius, url) {
-      const ctx = canvas2d(width * scale, height * scale);
+    heightOf,
+    canvas(width, scale, radius, url, tabs = null) {
+      const tall = heightOf(tabs), ctx = canvas2d(width * scale, tall * scale);
       ctx.scale(scale, scale);
-      ctx.beginPath(); ctx.roundRect(0, 0, width, height + radius, [radius, radius, 0, 0]); ctx.clip();
-      try { paint(ctx, width, radius, url); } catch (error) { throw fail(item, error); }
-      return ctx.canvas;
+      ctx.beginPath(); ctx.roundRect(0, 0, width, tall + radius, [radius, radius, 0, 0]); ctx.clip();
+      let boxes;
+      try { boxes = paint(ctx, width, radius, url, tabs); } catch (error) { throw fail(item, error); }
+      return { canvas: ctx.canvas, boxes: Array.isArray(boxes) ? boxes : null };
     },
   };
 }
@@ -1008,7 +1018,7 @@ function frameReader(track, decoderConfig) {
  * ends, and the Loop's first frame is sharp, as the Final's is; its Edit has the camera stay until the
  * end (`endWide: 0`), so nothing heads back wide.
  */
-async function createScene(edit, viewport, { pointer, shapes, events, tabs, elements = [], windows = null }, sizes, firstFrame, cues, timing, loop = null) {
+async function createScene(edit, viewport, { pointer, shapes, events, tabs, elements = [], windows = null, favicons = [] }, sizes, firstFrame, cues, timing, loop = null) {
   const { map } = timing;
   const { cursor, clickEffect, keycaps, shortcuts, frame, subtitles, fastForwardBadge } = edit, { lead, hold, endWide, maxZoom } = edit.camera;
   // A mask Render cannot draw would show what it hides, so it stops the Render.
@@ -1018,7 +1028,10 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
   // Where the Scenario hid the Cursor, and from when the camera heads back wide, in Final time.
   const cursorHidden = cursorHiddenSpans(edit.cursorHidden, t => map.outputAt(t), { duration: map.duration, endWide });
   const chrome = frame.chrome ? await loadChrome(frame.chrome, viewport.width) : null;
-  const stage = layout(edit, viewport, chrome?.height ?? 0);
+  // A Take that ever shows a second tab of the window draws the strip from its first frame (ADR 0017), so the chrome keeps its height.
+  const strip = tabStrip({ tabs, events, viewport, favicons });
+  const windowChrome = chrome ? chrome.heightOf(strip) : 0;
+  const stage = layout(edit, viewport, windowChrome);
   const brand = brandOf(firstFrame), compositor = createCompositor(stage, brand);
   const pages = new Map();
   const upload = (tab, videoFrame) => {
@@ -1051,22 +1064,30 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
   // `frame.url`, any other empty. One sprite per width and text.
   const addresses = (frame.urls ?? []).toSorted((a, b) => a.t - b.t);
   const addressAt = (tab, source) => addresses.findLast(address => (address.tab ?? 0) === tab && address.t <= source)?.url ?? (tab === tabs[0].id ? frame.url ?? '' : '');
-  const chromeTextures = new Map();
-  const chromeFor = (width, url) => {
-    const key = `${width} ${url}`;
-    if (!chromeTextures.has(key)) chromeTextures.set(key, compositor.sprite(chrome.canvas(width, fitting(width, chrome.height), stage.radius / stage.scale, url)));
-    return chromeTextures.get(key);
+  // Each tab of the strip with its title, or its address while its page has none, as a browser shows, and its favicon decoded.
+  const faviconImages = await Promise.all(favicons.map(async url => { const image = new Image(); image.src = url; try { await image.decode(); return image; } catch { return null; } }));
+  const faviconImage = new Map(favicons.map((url, i) => [url, faviconImages[i]]));
+  const stripAt = source => strip?.at(source).map(({ tab, title, favicon, front }) => ({ tab, title: title || addressAt(tab, source), favicon: favicon && (faviconImage.get(favicon) ?? null), front })) ?? null;
+  // One sprite per width, text and strip, with where it drew each tab.
+  const chromeDrawings = new Map();
+  const chromeFor = (width, url, tabs = null) => {
+    const key = `${width} ${url} ${JSON.stringify(tabs?.map(({ tab, title, favicon, front }) => [tab, title, favicons.indexOf(favicon?.src), front]) ?? null)}`;
+    if (!chromeDrawings.has(key)) {
+      const { canvas, boxes } = chrome.canvas(width, fitting(width, chrome.heightOf(tabs)), stage.radius / stage.scale, url, tabs);
+      chromeDrawings.set(key, { texture: compositor.sprite(canvas), boxes });
+    }
+    return chromeDrawings.get(key);
   };
   /** A window as the compositor draws it: the window's own tab, or a popup window where it sits, scaled by its animation. */
   const windowOf = ({ tab, popup, opacity, scale }, source, effects) => {
     const url = addressAt(tab, source);
-    if (!popup) return { page: pages.get(tab), pageRect: stage.page, window: stage.window, radius: stage.radius, opacity, effects, chrome: chrome && { texture: chromeFor(viewport.width, url), rect: [stage.window.x, stage.window.y, stage.window.w, stage.chrome] } };
-    const m = maps.get(tab), { width, height } = byId.get(tab).viewport, bar = chrome ? chrome.height * m.scale : 0;
+    if (!popup) return { page: pages.get(tab), pageRect: stage.page, window: stage.window, radius: stage.radius, opacity, effects, chrome: chrome && { texture: chromeFor(viewport.width, url, stripAt(source)).texture, rect: [stage.window.x, stage.window.y, stage.window.w, stage.chrome] } };
+    const m = maps.get(tab), { width, height } = byId.get(tab).viewport, bar = chrome ? chrome.heightOf(null) * m.scale : 0;
     const [x, y] = at(m.x, m.y - bar), w = width * m.scale * stage.scale, h = (height * m.scale + bar) * stage.scale;
     const window = { x: x + w * (1 - scale) / 2, y: y + h * (1 - scale) / 2, w: w * scale, h: h * scale }, top = bar * stage.scale * scale;
     return {
       page: pages.get(tab), pageRect: { x: window.x, y: window.y + top, w: window.w, h: window.h - top }, window, radius: stage.radius * m.scale * scale, opacity, effects,
-      chrome: chrome && { texture: chromeFor(width, url), rect: [window.x, window.y, window.w, top] },
+      chrome: chrome && { texture: chromeFor(width, url).texture, rect: [window.x, window.y, window.w, top] },
     };
   };
   /**
@@ -1107,9 +1128,19 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
   };
   const cursorSprites = cursor ? await loadCursor(cursor) : {};
   const cursorTextures = Object.fromEntries(Object.entries(cursorSprites).map(([shape, sprite]) => [shape, sprite.canvases(fitting(sprite.size.w, sprite.size.h)).map(canvas => compositor.sprite(canvas))]));
-  const drawn = new Set(Object.keys(cursorSprites)), track = cursor && cursorTrack({ pointer: placed.pointer, shapes, events: placed.events }, cursor);
+  // Each switch to a tab of the strip: the Cursor glides onto the tab where the Edit's chrome draws it, at the
+  // moment it presses, in the window's CSS pixels above the page, and presses it (stripSwitches).
+  const tabSpot = event => {
+    const tabs = chrome && stripAt(event.press), index = tabs?.findIndex(shown => shown.tab === event.to) ?? -1;
+    const front = tabs?.find(shown => shown.front)?.tab ?? event.to;
+    const box = index >= 0 ? chromeFor(viewport.width, addressAt(front, event.press), tabs).boxes?.[index] : null;
+    return box ? { x: box.x + box.width / 2, y: box.y + box.height / 2 - windowChrome } : null;
+  };
+  const switched = stripSwitches({ ...placed, shapes }, tabSpot), pressing = [...placed.events, ...switched.clicks];
+  const glided = { pointer: switched.pointer, shapes: switched.shapes, events: pressing };
+  const drawn = new Set(Object.keys(cursorSprites)), track = cursor && cursorTrack(glided, cursor);
   const effect = clickEffect ? await loadClickEffect(clickEffect, cursor ? Object.fromEntries(Object.entries(cursor).filter(([key]) => !['ref', 'kind', 'url', 'files'].includes(key))) : {}) : null;
-  const pressList = presses(placed.events);
+  const pressList = presses(pressing);
   const subtitleDrawing = burnsIn(subtitles) && cues.length ? await loadScreenDrawing(subtitles, 'Subtitles', stage) : null;
   const keys = keycapTrack(retimed(shortcuts, map), keycaps), keycapDrawing = keys.shows.length ? await loadScreenDrawing(keycaps, 'Keycaps', stage) : null;
   const minSeconds = fastForwardBadge?.minSeconds;
@@ -1343,7 +1374,7 @@ function mp4Writer(url, { width, height, fps, frames, quality }) {
   };
 }
 
-window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewport, pointer, shapes, events, tabs, elements, windows, edit, narration }) => {
+window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewport, pointer, shapes, events, tabs, elements, windows, favicons, edit, narration }) => {
   const { quality, fps } = edit.output;
   const { width, height } = outputSize(edit);
   const started = performance.now();
@@ -1397,7 +1428,7 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
   const cardFrames = {};
   const sizes = new Map([...sources].map(([tab, source]) => [tab, source.size]));
   const recorded = tabs.filter(tab => sources.has(tab.id)), uploaded = new Map();
-  const scene = await createScene(edit, viewport, { pointer, shapes, events, tabs: recorded, elements, windows }, sizes, sources.get(recorded[0].id).first, cues, timing), { compositor } = scene;
+  const scene = await createScene(edit, viewport, { pointer, shapes, events, tabs: recorded, elements, windows, favicons }, sizes, sources.get(recorded[0].id).first, cues, timing), { compositor } = scene;
   const crops = scene.crops(), camera = time => cropAt(crops, fps, time), blurred = { camera: 0, cursor: 0 };
   try {
     for (let i = 0; i < frameCount; i++) {
@@ -1485,7 +1516,7 @@ function gifFile(url, { width, height, fps }) {
  * and bare: no audio, Subtitles or cards, and as it ends the Cursor and the camera head back to where they
  * were at its start, where the Final's camera heads back wide and its Cursor fades out.
  */
-window.cuetakeLoop = async ({ sources: sourceUrls, url, duration, viewport, pointer, shapes, events, tabs, elements, windows, edit, plan, format }) => {
+window.cuetakeLoop = async ({ sources: sourceUrls, url, duration, viewport, pointer, shapes, events, tabs, elements, windows, favicons, edit, plan, format }) => {
   const started = performance.now();
   const { file, width, height, fps, frames } = plan.outputs.find(output => output.format === format);
   const looped = { ...edit, output: { ...edit.output, width, height, fps }, camera: { ...edit.camera, endWide: 0 }, ...Object.fromEntries(Object.keys(CARDS).map(key => [key, false])) };
@@ -1494,7 +1525,7 @@ window.cuetakeLoop = async ({ sources: sourceUrls, url, duration, viewport, poin
   const recorded = tabs.filter(tab => sources.has(tab.id)), uploaded = new Map();
   const writer = format === 'gif' ? gifFile(url, { width, height, fps }) : mp4Writer(url, { width, height, fps, frames, quality: edit.output.quality });
   try {
-    const scene = await createScene(looped, viewport, { pointer, shapes, events, tabs: recorded, elements, windows }, sizes, sources.get(recorded[0].id).first, [], finalTiming({ fastForward: edit.fastForward, duration, fps }), plan);
+    const scene = await createScene(looped, viewport, { pointer, shapes, events, tabs: recorded, elements, windows, favicons }, sizes, sources.get(recorded[0].id).first, [], finalTiming({ fastForward: edit.fastForward, duration, fps }), plan);
     const crops = scene.crops(), camera = loopCrop(plan, time => cropAt(crops, fps, time));
     await writer.start();
     for (let i = 0; i < frames; i++) {
@@ -1626,7 +1657,7 @@ async function sampleAt(sink, seconds) {
  * moment of the Take with the camera wide. Every tile shows the same moment of the Take, or the same second of
  * a card, though a Look's cards may be longer or shorter: one without the Start card `at` falls on shows the Take's first moment. An `at` past the end of the current Edit's Final is refused.
  */
-window.cuetakePreview = async ({ sources: sourceUrls, duration, viewport, pointer, shapes, events, tabs, elements, windows, tiles, at }) => {
+window.cuetakePreview = async ({ sources: sourceUrls, duration, viewport, pointer, shapes, events, tabs, elements, windows, favicons, tiles, at }) => {
   const finals = [];
   for (const { edit, narration } of tiles) finals.push(await prepareFinal(edit, narration, duration));
   const current = finals[0].timing, last = current.take.end - 1 / tiles[0].edit.output.fps;
@@ -1655,7 +1686,7 @@ window.cuetakePreview = async ({ sources: sourceUrls, duration, viewport, pointe
     ctx.font = '600 22px system-ui, -apple-system, sans-serif'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#e5e7eb';
     for (const [i, { name, edit }] of tiles.entries()) {
       const { timing, voice } = finals[i], moment = momentIn(timing);
-      const scene = await createScene(edit, viewport, { pointer, shapes, events, tabs: recorded, elements, windows }, sizes, frames.get(recorded[0].id).first, voice?.cues ?? [], timing);
+      const scene = await createScene(edit, viewport, { pointer, shapes, events, tabs: recorded, elements, windows, favicons }, sizes, frames.get(recorded[0].id).first, voice?.cues ?? [], timing);
       // At `at` the camera moves as in the Final, blurred the same way; otherwise it is wide and still.
       const wide = { x: 0, y: 0, w: viewport.width, h: viewport.height }, path = at === null ? [] : scene.crops();
       for (const { tab } of scene.shown(moment)) scene.upload(tab, frames.get(tab).now);

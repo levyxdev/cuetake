@@ -161,10 +161,13 @@ test('probe records the cursor shape the page asks for, as the browser resolves 
  * checkout.localhost are three sites and Chromium puts each one's iframes in its own process. Chromium
  * resolves every *.localhost name to loopback itself; 127.0.0.2 would not do, as macOS routes only 127.0.0.1.
  */
+/** A local server answering each path with its page's HTML, or with `{ type, body }` for anything else. */
 async function sites(pages) {
   const server = createServer((request, response) => {
+    const page = pages[request.url] ?? '';
+    if (typeof page === 'object') { response.setHeader('content-type', page.type); response.end(page.body); return; }
     response.setHeader('content-type', 'text/html');
-    response.end((pages[request.url] ?? '').replaceAll('PORT', server.address().port));
+    response.end(page.replaceAll('PORT', server.address().port));
   });
   await new Promise(done => server.listen(0, done));
   return { port: server.address().port, close: () => server.close() };
@@ -733,6 +736,89 @@ test('Capture records each Tab the demo opens; the Director acts only in the one
     for (const [, x, y] of unseen) expect(x < 0 || y < 0 || x >= 200 || y >= 160).toBe(true);
   } finally { await cleanup(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 60_000);
+
+test('a Take that opens a new tab draws a tab strip from its first frame, and d.switchTo glides to the tab and presses it before the window changes', async () => {
+  const icon = encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#00c000"/></svg>');
+  const server = await sites({
+    '/': `<title>Settings</title><link rel="icon" href="data:image/svg+xml,${icon}"><body style="margin:0;background:rgb(220,30,30)"><a href="/docs" target="_blank" style="position:fixed;left:40px;top:40px;width:120px;height:40px">docs</a><button id="pop" onclick="window.open('/docs', 'pop', 'popup,width=300,height=200')" style="position:fixed;left:40px;top:120px;width:120px;height:40px">pop</button></body>`,
+    '/docs': '<title>Docs</title><body style="margin:0;background:rgb(30,60,200)"></body>',
+    // A page naming no favicon shows its origin's, here served untyped, as /favicon.ico often is.
+    '/favicon.ico': { type: 'application/octet-stream', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') },
+  });
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-strip-'));
+  const browser = testBrowser();
+  try {
+    // The window fills the Final, its chrome above the page: 82 CSS px with the strip, 44 without.
+    const config = chrome => ({
+      name: 'strip', url: `http://127.0.0.1:${server.port}/`, viewport: { width: 640, height: 400 }, capture: { fps: 30, resolutionScale: 1 },
+      output: { width: 640, height: 400 + chrome }, frame: { padding: 0, radius: 0, chrome: { draw: 'browser' }, background: [], effects: [] }, camera: { endWide: 0 },
+      cursor: { draw: 'dot', color: '#ff00ff', size: 24 },
+    });
+    await fs.writeFile(join(dir, 'tabs.mjs'), `export const config = ${JSON.stringify(config(82))};
+export async function run(d) {
+  const first = d.page;
+  await d.wait(600);
+  const opened = first.waitForEvent('popup');
+  await d.click(first.getByRole('link', { name: 'docs' }));
+  await (await opened).waitForLoadState();
+  await d.wait(800);
+  await d.switchTo(first);
+  await d.wait(800);
+}
+`);
+    const take = join(dir, 'take');
+    await recordScenario(join(dir, 'tabs.mjs'), take);
+    const timeline = JSON.parse(await fs.readFile(join(take, 'timeline.json'), 'utf8')), final = join(take, 'final.mp4');
+    // The Timeline holds each tab's title and favicon, and the switch with its glide, before the window changes.
+    expect(timeline.favicons).toEqual([expect.stringMatching(/^data:image\/svg\+xml/), expect.stringMatching(/^data:image\/x-icon;base64,iVBORw0KGgo/)]);
+    const titled = timeline.events.filter(event => event.type === 'tabTitle');
+    expect(titled.findLast(event => event.tab === 0)).toMatchObject({ title: 'Settings', favicon: 0 });
+    expect(titled.findLast(event => event.tab === 1)).toMatchObject({ title: 'Docs', favicon: 1 });
+    const [glide] = timeline.events.filter(event => event.type === 'switch'), back = timeline.events.findLast(event => event.type === 'front');
+    expect(glide).toMatchObject({ tab: 1, to: 0 });
+    expect(glide.press - glide.t).toBeGreaterThan(0.2);
+    expect(glide.end).toBeGreaterThan(glide.press);
+    expect(back).toMatchObject({ tab: 0 });
+    expect(back.t).toBeGreaterThanOrEqual(glide.end);
+    const opened = timeline.tabs[1].opened;
+    // Points in the Final: the strip right of the tabs; the first tab and where the second is drawn, below their text; the page.
+    const points = [[600, 20], [200, 34], [440, 34], [320, 300]];
+    // From the first frame the strip holds the first tab alone, in front.
+    const [strip, firstTab, empty, page] = await pixelsAt(browser, await extractFrame(final, 0.05), points);
+    expect(strip[0]).toBeLessThan(233); expect(firstTab[0]).toBeGreaterThan(233); expect(empty[0]).toBeLessThan(233);
+    expect(page[0]).toBeGreaterThan(180);
+    // The new tab appears as it opens, in front.
+    const [, behind, second, docs] = await pixelsAt(browser, await extractFrame(final, opened + 0.3), points);
+    expect(behind[0]).toBeLessThan(233); expect(second[0]).toBeGreaterThan(233); expect(docs[2]).toBeGreaterThan(180);
+    // The Cursor presses the first tab while the window still shows the second, which then gives way to the first.
+    const [onTab, still] = await pixelsAt(browser, await extractFrame(final, (glide.press + glide.end) / 2), [[200, 22], [320, 300]]);
+    expect(onTab[0]).toBeGreaterThan(200); expect(onTab[1]).toBeLessThan(80); expect(onTab[2]).toBeGreaterThan(200);
+    expect(still[2]).toBeGreaterThan(180);
+    const [, , , shown] = await pixelsAt(browser, await extractFrame(final, back.t + 0.15), points);
+    expect(shown[0]).toBeGreaterThan(180); expect(shown[2]).toBeLessThan(80);
+
+    // A Take that opens only a popup window draws no strip: its chrome is the bar alone, and switching back to
+    // the page beneath the popup presses no tab.
+    await fs.writeFile(join(dir, 'popup.mjs'), `export const config = ${JSON.stringify({ ...config(44), name: 'popup' })};
+export async function run(d) {
+  const first = d.page, opened = d.page.waitForEvent('popup');
+  await d.click(d.page.locator('#pop'));
+  await (await opened).waitForLoadState();
+  await d.wait(600);
+  await d.switchTo(first);
+  await d.wait(400);
+}
+`);
+    const popupTake = join(dir, 'popup-take');
+    await recordScenario(join(dir, 'popup.mjs'), popupTake);
+    const popupTimeline = JSON.parse(await fs.readFile(join(popupTake, 'timeline.json'), 'utf8'));
+    expect(popupTimeline.events.filter(event => event.type === 'switch')).toEqual([]);
+    expect(popupTimeline.events.findLast(event => event.type === 'front')).toMatchObject({ tab: 0 });
+    const [[bar], [pageTop]] = await pixelsAt(browser, await extractFrame(join(popupTake, 'final.mp4'), popupTimeline.duration - 0.1), [[600, 10], [600, 50]]);
+    expect(bar).toBeGreaterThan(233);
+    expect(pageTop).toBeGreaterThan(180);
+  } finally { await browser.close(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 120_000);
 
 test('Render maps CSS camera targets onto the 2× Source and holds the last frame to the Take duration', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-render-'));

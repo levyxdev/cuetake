@@ -161,7 +161,9 @@ const CLOCK_SLACK_S = 0.05;
 /**
  * The Timeline from `take` (its url, viewport and scale), what Capture observed in each Tab (`observed`,
  * the probe's by Tab id), what the Director noted and what the recorder saw: every input and page load carries the Tab it happened in,
- * in that Tab's CSS pixels, and `front` events note which Tab is in front from when. Each element a
+ * in that Tab's CSS pixels, and `front` events note which Tab is in front from when. `tabTitle` events
+ * note each Tab's title and favicon (an index of `favicons`, its data URLs) as its page changed them, and
+ * `switch` events each switch the Director glided to the tab strip for (ADR 0017). Each element a
  * Scenario masked is in `elements`, with its boxes over time, and each mask is a `mask` event.
  */
 export function timelineOf(take, stopped, observed, notes, startedAtMs) {
@@ -174,10 +176,18 @@ export function timelineOf(take, stopped, observed, notes, startedAtMs) {
   // The Select All d.type pressed to replace a field's text is typing, not a Shortcut. The page timed it by its own clock.
   const selectedAll = event => event.type === 'shortcut' && isSelectAll(event.keys)
     && (notes.replaced ?? []).some(({ t, end, tab }) => tab === event.tab && event.t >= t - CLOCK_SLACK_S && event.t <= end + CLOCK_SLACK_S);
+  // Each Tab's title and favicon as its page changed them; each favicon, a data URL, is kept once and named by its index.
+  const favicons = [];
+  const faviconOf = url => {
+    if (!url) return null;
+    if (!favicons.includes(url)) favicons.push(url);
+    return favicons.indexOf(url);
+  };
+  const titles = stopped.tabs.flatMap(tab => (tab.titles ?? []).map(({ t, title, favicon }) => ({ type: 'tabTitle', t, tab: tab.id, title, favicon: faviconOf(favicon) })));
   return {
     schemaVersion: SCHEMA_VERSION, ...take, duration: stopped.durationSeconds,
     tabs: stopped.tabs.map(({ id, opener, opened, closed, viewport, url, start }) => ({ id, opener, opened, closed, viewport, url, start })),
-    pointer: pointer.sort((a, b) => a[0] - b[0]), shapes, ...((frameInput.turned.length || frameInput.unplaced.length) && { frameInput }), ...(elements.length && { elements }),
+    pointer: pointer.sort((a, b) => a[0] - b[0]), shapes, ...(favicons.length && { favicons }), ...((frameInput.turned.length || frameInput.unplaced.length) && { frameInput }), ...(elements.length && { elements }),
     events: [
       ...[...observed].flatMap(([tab, seen]) => inTab(seen.events, tab)).filter(event => !selectedAll(event)),
       ...notes.focus.map(f => ({ type: 'focus', ...f })), ...notes.said.map(line => ({ type: 'say', ...line })), ...notes.forwarded.map(span => ({ type: 'fastForward', ...span })), ...(notes.masks ?? []).map(mask => ({ type: 'mask', ...mask })),
@@ -185,6 +195,7 @@ export function timelineOf(take, stopped, observed, notes, startedAtMs) {
       ...(notes.heard ?? []).map(span => ({ type: 'soundHeard', ...span })),
       ...stopped.tabs.flatMap(tab => inTab(tab.navigations.map(load => ({ type: 'navigate', ...load })), tab.id)),
       ...stopped.fronts.filter(front => front.t > 0).map(front => ({ type: 'front', ...front })),
+      ...titles, ...(notes.switches ?? []).map(glide => ({ type: 'switch', ...glide })),
     ].sort((a, b) => a.t - b.t),
   };
 }
