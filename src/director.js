@@ -9,7 +9,7 @@ import { isAppLocator } from './app-locators.js';
 import { DEFAULT_STYLE, cameraTargets } from './edit.js';
 import { settleSeconds } from './camera.js';
 import { PRESS_OUT } from './cursor.js';
-import { layout, textScale } from './stage.js';
+import { cameraStage, layout } from './stage.js';
 import { cameraFreeAt, cameraMoves } from './final-camera.js';
 import { navigationsSince } from './tab-capture.js';
 import { timeMap } from './time-map.js';
@@ -423,7 +423,8 @@ export const FINISH = Symbol('finish');
  * Timed, viewport-aligned interactions shared by all scenarios, moving like a person (see motion.js).
  * `tabs` are the Tabs Capture follows (follow-tabs.js); the Director acts only on the one in front.
  * `notes` collects the camera's focus targets and `wide` windows, each scroll (`scrolls`, { t, end }),
- * each Select All `type` pressed to replace a field's text (`replaced`, { t, end, tab }), each switch
+ * each Select All `type` pressed to replace a field's text (`replaced`, { t, end, tab }), each `press`
+ * given a name (`named`, { t, end, tab, name }), each switch
  * to a tab of the strip (`switches`, { t, press, end, tab, to, x, y }: the glide from `t` to where it aimed
  * in Tab `tab`'s CSS pixels, the press from `press` to `end`, bringing in Tab `to`),
  * when the Cursor set off for each click and drag (`setOffs`, { t, press, tab }: the glide's start and
@@ -438,8 +439,8 @@ export const FINISH = Symbol('finish');
  * (paced).
  */
 export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1, seed = 1, signal, edit = DEFAULT_STYLE }, notes) {
-  const { wide: wideWindows, pointer, elements = [], masks = [], scrolls = [], replaced = [], switches = [], setOffs = [] } = notes;
-  Object.assign(notes, { elements, masks, scrolls, replaced, switches, setOffs });
+  const { wide: wideWindows, pointer, elements = [], masks = [], scrolls = [], replaced = [], named = [], switches = [], setOffs = [] } = notes;
+  Object.assign(notes, { elements, masks, scrolls, replaced, named, switches, setOffs });
   const rand = random(seed), first = tabs.front;
   // Its own stream, so where the hand rests leaves every move, pause and keystroke a seed picks as it was.
   let cursor = { ...restSpot(first.viewport, random(seed)), tab: first.id };
@@ -554,9 +555,9 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
   // What the camera takes so far as the Director made it, in the Timeline's shape (clicks, drags and
   // typing in their Tab's CSS pixels), to tell before an action whether the camera moves for it.
   const aims = [];
-  // 1080p pixels a window CSS pixel shows at zoom 1, as Render will lay out the Final (stage.js), the
+  // What the camera needs of the stage, as Render will lay out the Final (stage.js cameraStage), the
   // built-in chrome's height taken for any chrome the Edit draws.
-  const scaleOfText = textScale(layout(edit, first.viewport, edit.frame?.chrome ? barHeight : 0));
+  const stage = cameraStage(layout(edit, first.viewport, edit.frame?.chrome ? barHeight : 0));
   /** About how long a person pauses on a target before pressing, to place the press when asking whether the camera moves for it. */
   const PRESS_AFTER_S = 0.12;
   /**
@@ -573,7 +574,7 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
     const target = { type: 'click', t: setOff + own / 1000 + PRESS_AFTER_S, end: setOff + own / 1000 + PRESS_AFTER_S, setOff, box, tab, ...(fontSize > 0 && { fontSize }) };
     const timeline = { ...sofar, events: [...sofar.events, ...switches.map(glide => ({ type: 'switch', ...glide })), ...aims, target] };
     const camera = { ...edit.camera, targets: cameraTargets(timeline, notes.focus, wideWindows), scrolls: scrolls.map(({ t, end }) => ({ start: t, end })) };
-    return cameraMoves(timeline, { ...edit, camera }, clock.finalSoFar(), scaleOfText, target) ? settle : own;
+    return cameraMoves(timeline, { ...edit, camera }, clock.finalSoFar(), stage, target) ? settle : own;
   }
   /** After a release: a person's pause, and at least until the Cursor has sprung back, so nothing follows before the press is seen whole (ADR 0019). */
   const seenWhole = () => wait(Math.max(pauseMs('afterRelease', speed, rand), PRESS_OUT * 1000));
@@ -650,12 +651,18 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
       await seenWhole();
     }, { ahead: 0 });
   }
-  /** Presses a key or combination, such as 'Meta+K', on whatever has focus; the Final shows it as keycaps. */
+  /**
+   * Presses a key or combination on whatever has focus; the page sees it, and a Shortcut reaches the
+   * Timeline from there. A `name` is noted with the span of the press (`named`), for the Shortcut in it.
+   */
   function press(keys, opts) {
-    return act(options(opts), async () => {
+    const { name, ...rest } = options(opts);
+    return act(rest, async () => {
       const { page } = await inFront();
       await pause('beforeKey');
+      const start = time();
       await page.keyboard.press(keys, { delay: pauseMs('press', speed, rand) }).catch(error => { if (!page.isClosed()) throw error; });
+      if (name) named.push({ t: start, end: time(), tab: tabs.front.id, name: String(name) });
       await pause('afterKey');
     });
   }

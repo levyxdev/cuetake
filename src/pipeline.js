@@ -194,6 +194,10 @@ export function timelineOf(take, stopped, observed, notes, startedAtMs) {
   // The Select All d.type pressed to replace a field's text is typing, not a Shortcut. The page timed it by its own clock.
   const selectedAll = event => event.type === 'shortcut' && isSelectAll(event.keys)
     && (notes.replaced ?? []).some(({ t, end, tab }) => tab === event.tab && event.t >= t - CLOCK_SLACK_S && event.t <= end + CLOCK_SLACK_S);
+  // A Shortcut d.press pressed with a name carries it. The page timed the key by its own clock.
+  const nameOf = event => event.type === 'shortcut'
+    && (notes.named ?? []).find(({ t, end, tab }) => tab === event.tab && event.t >= t - CLOCK_SLACK_S && event.t <= end + CLOCK_SLACK_S)?.name;
+  const named = event => { const name = nameOf(event); return name ? { ...event, name } : event; };
   // Each Tab's title and favicon as its page changed them; each favicon, a data URL, is kept once and named by its index.
   const favicons = [];
   const faviconOf = url => {
@@ -207,7 +211,7 @@ export function timelineOf(take, stopped, observed, notes, startedAtMs) {
     tabs: stopped.tabs.map(({ id, opener, opened, closed, viewport, url, start }) => ({ id, opener, opened, closed, viewport, url, start })),
     pointer: pointer.sort((a, b) => a[0] - b[0]), shapes, ...(favicons.length && { favicons }), ...((frameInput.turned.length || frameInput.unplaced.length) && { frameInput }), ...(elements.length && { elements }),
     events: [
-      ...setOff([...observed].flatMap(([tab, seen]) => inTab(seen.events, tab)).filter(event => !selectedAll(event)), notes.setOffs ?? []),
+      ...setOff([...observed].flatMap(([tab, seen]) => inTab(seen.events, tab)).filter(event => !selectedAll(event)).map(named), notes.setOffs ?? []),
       ...notes.focus.map(f => ({ type: 'focus', ...f })), ...notes.said.map(line => ({ type: 'say', ...line })), ...notes.forwarded.map(span => ({ type: 'fastForward', ...span })), ...(notes.masks ?? []).map(mask => ({ type: 'mask', ...mask })),
       ...(notes.scrolls ?? []).map(span => ({ type: 'scroll', ...span })), ...(notes.hidden ?? []).map(span => ({ type: 'cursorHidden', ...span })),
       ...(notes.heard ?? []).map(span => ({ type: 'soundHeard', ...span })),
@@ -782,7 +786,7 @@ export async function verifyTake(directory) {
     // The Loop's span in Final seconds, and each of its files with its size in bytes.
     ...(plan && { loop: { start: timing.take.start + plan.start, end: timing.take.start + plan.end, files: loopFiles } }),
     // Spans of the Take to suggest to the user as Fast-forwards, never applied here.
-    deadTime: deadTime(timeline, edit, map, spokenInFinal.filter(line => cardOf(line) === null), rendered?.textScale),
+    deadTime: deadTime(timeline, edit, map, spokenInFinal.filter(line => cardOf(line) === null), rendered?.stage),
   };
   await writeJson(join(dir, 'verification.json'), verification);
   await writeJson(join(dir, 'project.json'), { ...project, status: 'verified' });

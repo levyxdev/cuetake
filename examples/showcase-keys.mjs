@@ -1,6 +1,7 @@
 // The keyboard beats of showcase.mjs on their own: typing filters a table, typing over the query, then ⌘K
 // opens a command palette and Enter in it routes to the Board without a reload. About 11 s. Check:
-// - #130: whether a viewer notices ⌘K and the Enter that changes the page (keycaps, single keys).
+// - #130: ⌘K pops up centered above the Subtitles' row with its name, Commands, and Enter in the palette's
+//   query shows ↩ as the Board replaces the page; at ⌘K the camera does not zoom back onto the search field.
 // - #117: the second `type` types over the field without clicking it again.
 // Same Orbit fixture and Look as showcase.mjs, which this borrows.
 import { config as showcase } from './showcase.mjs';
@@ -22,7 +23,7 @@ export async function run(d) {
   await d.wait(1200);
 
   // Palette: a Shortcut opens it, a query picks Board, Enter routes there.
-  await d.press('Meta+K');
+  await d.press('Meta+K', { name: 'Commands' });
   const cmd = page.getByLabel('Command');
   await cmd.waitFor();
   await d.type(cmd, 'board');

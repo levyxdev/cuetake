@@ -376,8 +376,8 @@ export async function run(d) {
   await d.scroll(page.locator('#hello'), { block: 'start' });
   await d.wait(600);
 
-  // Beat 8: the command palette, from a Shortcut, routes to the Board without a reload.
-  await d.press('Meta+K');
+  // Beat 8: the command palette, from a named Shortcut, routes to the Board without a reload as Enter shows.
+  await d.press('Meta+K', { name: 'Commands' });
   const cmd = page.getByLabel('Command');
   await cmd.waitFor();
   await d.type(cmd, 'board');

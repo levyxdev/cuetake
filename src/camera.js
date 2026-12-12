@@ -34,11 +34,26 @@ export function actionZoom(target, viewport, camera, textScale) {
   return target.fontSize > 0 && textScale > 0 ? Math.min(fit, camera.textSize / (target.fontSize * textScale)) : fit;
 }
 
-/** The viewport crop centered on (x, y) at `zoom`, kept inside the viewport. */
-export function cropAround(x, y, zoom, viewport) {
+/** The part of `area` ({ x, y, width, height }) shown at `zoom` centered on (x, y), kept inside it. */
+function inside(x, y, zoom, area) {
+  const w = area.width / zoom, h = area.height / zoom;
+  return { x: clamp(x - w / 2, area.x, area.x + area.width - w), y: clamp(y - h / 2, area.y, area.y + area.height - h), w, h };
+}
+
+/** The viewport whole, as an area from its top left corner: the zoom box of a camera that zooms inside the viewport. */
+const whole = viewport => ({ x: 0, y: 0, width: viewport.width, height: viewport.height });
+
+/**
+ * What the camera shows framing (x, y) at `zoom`: the viewport's crop around it, kept inside the viewport,
+ * and around that crop's center the part of `zoomBox` the zoom shows, kept inside `zoomBox`. `zoomBox` is
+ * what the camera shows at zoom 1, in the viewport's CSS pixels from its top left corner (stage.js
+ * zoomArea): the viewport, or a box around it holding the chrome and the Final's edges, which the camera
+ * shows beside the page only as far as it must to keep inside it. Its zoom is zoomBox's width over its own.
+ */
+export function cropAround(x, y, zoom, viewport, zoomBox = whole(viewport)) {
   zoom = Math.max(1, zoom);
-  const w = viewport.width / zoom, h = viewport.height / zoom;
-  return { x: clamp(x - w / 2, 0, viewport.width - w), y: clamp(y - h / 2, 0, viewport.height - h), w, h };
+  const crop = inside(x, y, zoom, whole(viewport));
+  return inside(crop.x + crop.w / 2, crop.y + crop.h / 2, zoom, zoomBox);
 }
 
 /**
@@ -247,19 +262,25 @@ export function intents(segments, viewport, camera, pointerAt) {
 }
 
 /**
- * The visible viewport crop for every output frame. The intent is followed by the camera's springs,
- * which ease each move in and out and settle in about `response` seconds, so it never jumps: it eases
- * out after each of the `switched` (times) and for the `navigations` and `scrolls` like anything else
- * (zoomSegments).
+ * What the camera shows for every output frame, a crop of `zoomBox` (cropAround), in the viewport's CSS
+ * pixels. The camera's springs follow the center and zoom of what it would show resting on each intent,
+ * so it never jumps and nothing moves it after them: it eases each move in and out and settles in about
+ * `response` seconds, after each of the `switched` (times) and for the `navigations` and `scrolls` like
+ * anything else (zoomSegments). What it shows stays inside `zoomBox` all the way, since the springs' view
+ * is a weighted mean of where they were headed, and every center and log-zoom that keeps inside it
+ * lies between two that do.
  */
-export function cameraTrack({ targets, viewport, camera, duration, fps, pointerAt, switched = [], navigations = [], scrolls = [], textScale }) {
+export function cameraTrack({ targets, viewport, camera, duration, fps, pointerAt, switched = [], navigations = [], scrolls = [], textScale, zoomBox = whole(viewport) }) {
   const intentAt = intents(zoomSegments(targets, viewport, camera, duration, { switched, navigations, scrolls, textScale }), viewport, camera, pointerAt);
-  const start = intentAt(0), pair = springs(camera, { x: start.x, y: start.y, z: Math.log(start.zoom) }), state = pair.view;
+  const aimAt = t => {
+    const { x, y, zoom } = intentAt(t), crop = cropAround(x, y, zoom, viewport, zoomBox);
+    return { x: crop.x + crop.w / 2, y: crop.y + crop.h / 2, z: Math.log(zoom) };
+  };
+  const pair = springs(camera, aimAt(0)), state = pair.view;
   const track = [];
   for (let i = 0, frames = Math.round(duration * fps); i < frames; i++) {
-    const goal = intentAt(i / fps);
-    pair.toward({ x: goal.x, y: goal.y, z: Math.log(goal.zoom) }, 1 / fps);
-    track.push(cropAround(state.x, state.y, Math.exp(state.z), viewport));
+    pair.toward(aimAt(i / fps), 1 / fps);
+    track.push(inside(state.x, state.y, Math.max(1, Math.exp(state.z)), zoomBox));
   }
   return track;
 }

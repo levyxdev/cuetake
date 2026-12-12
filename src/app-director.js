@@ -8,14 +8,16 @@ import { settleSeconds } from './camera.js';
 import { PRESS_OUT } from './cursor.js';
 import { DEFAULT_STYLE, cameraTargets } from './edit.js';
 import { cameraMoves } from './final-camera.js';
-import { layout, textScale } from './stage.js';
+import { cameraStage, layout } from './stage.js';
 import { macKeys } from './mac-keys.js';
 import { shortcutKeys } from './shortcuts.js';
 import { withWebViews } from './web-views.js';
 
-// The AX roles of an element that takes typing, where a key pressed alone is typing, not a Shortcut.
+// The AX roles of an element that takes typing, where a key pressed alone is typing, not a Shortcut,
+// unless it acts (shortcuts.js); in a text area, which takes more than one line, Enter is typing too.
 const FIELDS = new Set(['AXTextField', 'AXTextArea', 'AXComboBox', 'AXSearchField']);
 const isField = ({ role, subrole } = {}) => FIELDS.has(role) || FIELDS.has(subrole);
+const fieldOf = element => ({ field: isField(element), multiline: element?.role === 'AXTextArea' || element?.subrole === 'AXTextArea' });
 // Characters typed as their key, since a text field takes them as a key press, not as text.
 const TYPED_AS_KEYS = { '\n': 'Enter', '\t': 'Tab' };
 // How many times d.scroll turns toward a passage the App has not laid out before it searches for it instead.
@@ -128,8 +130,8 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
       if (follow === false) notes.wide.push({ start, end: time() });
     }
   }
-  // 1080p pixels a Desktop point shows at zoom 1, as Render will lay out the Final (stage.js), with no chrome.
-  const scaleOfText = viewport && textScale(layout(edit, viewport, 0));
+  // What the camera needs of the stage, as Render will lay out the Final (stage.js cameraStage), with no chrome.
+  const stage = viewport && cameraStage(layout(edit, viewport, 0));
   /** About how long a person pauses on a target before pressing, to place the press when asking whether the camera moves for it. */
   const PRESS_AFTER_S = 0.12;
   /**
@@ -145,7 +147,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     const target = { type: 'click', t: press, end: press, setOff, box, tab: 0, ...(fontSize > 0 && { fontSize }) };
     const timeline = { viewport, tabs: [{ id: 0, opener: null, viewport }], windows: true, events: [...notes.events.map(event => ({ ...event, tab: 0 })), target] };
     const camera = { ...edit.camera, targets: cameraTargets(timeline, notes.focus, notes.wide), scrolls: (notes.scrolls ?? []).map(({ t, end }) => ({ start: t, end })) };
-    return cameraMoves(timeline, { ...edit, camera }, clock.finalSoFar(), scaleOfText, target) ? settle : own;
+    return cameraMoves(timeline, { ...edit, camera }, clock.finalSoFar(), stage, target) ? settle : own;
   }
   /** After a release: a person's pause, and at least until the Cursor has sprung back, so nothing follows before the press is seen whole (ADR 0019). */
   const seenWhole = () => wait(Math.max(pauseMs('afterRelease', speed, rand), PRESS_OUT * 1000));
@@ -227,15 +229,19 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     await wait(hold);
     await helper.request({ key: { keyCode, modifiers, down: false } });
   }
-  /** Presses a key or combination, such as 'Meta+K', on whatever has focus; the Final shows a Shortcut as keycaps. */
+  /**
+   * Presses a key or combination, such as 'Meta+K', on whatever has focus; the Final shows a Shortcut as
+   * keycaps, with its `name`, if given, after them.
+   */
   function press(keys, opts) {
-    return act(options(opts), async () => {
+    const { name, ...rest } = options(opts);
+    return act(rest, async () => {
       const { down: keydown } = macKeys(keys);
       await pause('beforeKey');
       const focused = await helper.request({ focused: {} }) ?? {}, t = now();
       await key(keys, pauseMs('press', speed, rand));
-      const shown = shortcutKeys({ ...keydown, field: isField(focused) });
-      if (shown) notes.events.push({ type: 'shortcut', t, keys: shown });
+      const shown = shortcutKeys({ ...keydown, ...fieldOf(focused) });
+      if (shown) notes.events.push({ type: 'shortcut', t, keys: shown, ...(name && { name: String(name) }) });
       await pause('afterKey');
     });
   }
@@ -277,9 +283,12 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
         await pause('afterKey');
         if (!chars.length) await key('Backspace', 0);
       }
+      // A new line typed into a field of one line submits it, a Shortcut, as when pressed (shortcuts.js).
+      const into = chars.includes('\n') ? fieldOf(await helper.request({ focused: {} }) ?? {}) : null;
       const t = now();
       for (let i = 0; i < chars.length; i++) {
         if (i) await wait(delays[i - 1]);
+        if (chars[i] === '\n' && shortcutKeys({ ...macKeys('Enter').down, ...into })) notes.events.push({ type: 'shortcut', t: now(), keys: ['Enter'] });
         if (TYPED_AS_KEYS[chars[i]]) await key(TYPED_AS_KEYS[chars[i]], 0);
         else await helper.request({ text: chars[i] });
       }

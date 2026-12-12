@@ -10,7 +10,7 @@ import { fitZoom, cropAround, zoomSegments, cameraTrack, headsAt, intents, settl
 import { cameraTargets, createEdit, DEFAULT_STYLE, withDefaults, addressBar, addressOf, merge } from '../src/edit.js';
 import { pointerAt, presses, sparksAt, heldSpans, pressScale, shapeAt, drawnShape, cursorTrack, cursorHiddenSpans, cursorHiddenAt, afterPress, PRESS_OUT } from '../src/cursor.js';
 import { random, reachMs, reach, landing, pauseMs, typingDelays, scrollMs } from '../src/motion.js';
-import { atShortSide, layout, windowBox, cameraView, onScreen, cueOnTop, brandHue, brandColor, accentColor, previewSheet } from '../src/stage.js';
+import { atShortSide, layout, windowBox, zoomArea, cameraView, onScreen, cueOnTop, brandHue, brandColor, accentColor, previewSheet } from '../src/stage.js';
 import { draw as drawSubtitles } from '../src/styles/subtitles.js';
 import { draw as drawKeycaps } from '../src/styles/keycaps.js';
 import { exposure, moments, cropAt, shutterOf } from '../src/shutter.js';
@@ -408,7 +408,7 @@ test('Capture tells whether the camera moves for the next click as Render will m
   const sofar = events => ({ viewport: main, tabs: [{ id: 0, opener: null, viewport: main }], events });
   const moves = (events, next) => {
     const timeline = sofar([...events, next]);
-    return cameraMoves(timeline, { ...edit, camera: { ...edit.camera, targets: cameraTargets(timeline, []) } }, timeMap([], 60), 1.08, next);
+    return cameraMoves(timeline, { ...edit, camera: { ...edit.camera, targets: cameraTargets(timeline, []) } }, timeMap([], 60), { textScale: 1.08, zoomBox: { x: 0, y: 0, width: main.width, height: main.height } }, next);
   };
   const button = (t, x, y, setOff) => ({ type: 'click', t, end: t + 0.1, x, y, box: { x, y, width: 80, height: 30 }, fontSize: 15, tab: 0, setOff });
   // From the wide shot it moves.
@@ -515,7 +515,7 @@ test('an action zooms only until its text shows at textSize; a shot frames its b
   const zooms = (targets, windows) => {
     const edit = withDefaults({ camera: { targets } });
     const timeline = { viewport: wide, tabs: windows ? tabs.slice(0, 1) : tabs, pointer: [], events: [], ...(windows && { windows }) };
-    return finalCamera(timeline, edit, timeMap([], 40), 1.5).segments.map(segment => +segment.zoom.toFixed(3));
+    return finalCamera(timeline, edit, timeMap([], 40), { textScale: 1.5 }).segments.map(segment => +segment.zoom.toFixed(3));
   };
   expect(zooms([{ t: 1, box: button, fontSize: 16 }])).toEqual([1.667]);
   // Text already large stays wide; a box the text would overflow is framed whole, and maxZoom caps any.
@@ -695,7 +695,7 @@ test('a shot or an action on a Tab ends when the Tab closes or stops showing, an
   const popup = { width: 160, height: 120 };
   const tabs = [{ id: 0, opener: null, opened: 0, closed: null, viewport, start: 0 }, { id: 1, opener: 0, opened: 1, closed: 4, viewport: popup, start: 1 }];
   const events = [{ type: 'front', t: 1, tab: 1 }, { type: 'front', t: 4, tab: 0 }];
-  const spans = targets => finalCamera({ viewport, tabs, pointer: [], events }, withDefaults({ camera: { ...camera, targets } }), timeMap([], 12), 0)
+  const spans = targets => finalCamera({ viewport, tabs, pointer: [], events }, withDefaults({ camera: { ...camera, targets } }), timeMap([], 12), { textScale: 0 })
     .segments.map(s => [+s.start.toFixed(3), +s.end.toFixed(3), s.still ?? false]);
   // A shot on the popup, open or longer than the popup lasts, ends as it closes.
   expect(spans([{ t: 2, box: small(20, 20), still: true, tab: 1 }])).toEqual([[1.4, 4, true]]);
@@ -706,7 +706,7 @@ test('a shot or an action on a Tab ends when the Tab closes or stops showing, an
   expect(spans([{ t: 3.5, box: small(20, 20), tab: 1 }, { t: 4.3, box: small(200, 50), tab: 0 }])).toEqual([[2.9, 3.7, false], [3.7, 5.8, false]]);
   // A Tab stops showing when a tab of the window replaces it, too.
   const replaced = [{ id: 0, opener: null, opened: 0, closed: null, viewport, start: 0 }, { id: 1, opener: 0, opened: 5, closed: null, viewport, start: 5 }];
-  const shots = finalCamera({ viewport, tabs: replaced, pointer: [], events: [{ type: 'front', t: 5, tab: 1 }] }, withDefaults({ camera: { ...camera, targets: [{ t: 2, box: small(20, 20), still: true, until: 8, tab: 0 }] } }), timeMap([], 12), 0).segments;
+  const shots = finalCamera({ viewport, tabs: replaced, pointer: [], events: [{ type: 'front', t: 5, tab: 1 }] }, withDefaults({ camera: { ...camera, targets: [{ t: 2, box: small(20, 20), still: true, until: 8, tab: 0 }] } }), timeMap([], 12), { textScale: 0 }).segments;
   expect(shots.map(s => [s.start, s.end])).toEqual([[1.4, 5]]);
 });
 
@@ -897,6 +897,26 @@ test('the Timeline holds each Tab\'s title and favicon as they change, each favi
   expect(plain.favicons).toBeUndefined();
 });
 
+test('a Shortcut d.press pressed with a name carries it into the Timeline; one in another Tab or outside the press does not', () => {
+  const main = { width: 1280, height: 800 };
+  const stopped = { durationSeconds: 6, fronts: [], tabs: [
+    { id: 0, opener: null, opened: 0, closed: null, viewport: main, url: 'https://app.test/', start: 0, navigations: [], titles: [] },
+    { id: 1, opener: 0, opened: 1, closed: null, viewport: main, url: 'https://app.test/', start: 1, navigations: [], titles: [] },
+  ] };
+  const seen = events => ({ pointer: [], shapes: [], events, turned: [], unplaced: [] });
+  const observed = new Map([
+    [0, seen([{ type: 'shortcut', t: 2.03, keys: ['Meta', 'K'] }, { type: 'shortcut', t: 3, keys: ['Enter'] }])],
+    [1, seen([{ type: 'shortcut', t: 2.04, keys: ['Meta', 'K'] }])],
+  ]);
+  const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], named: [{ t: 2, end: 2.1, tab: 0, name: 'Search' }] };
+  const timeline = timelineOf({ url: 'https://app.test/', viewport: main, scale: 2 }, stopped, observed, notes, 50_000);
+  expect(timeline.events.filter(event => event.type === 'shortcut')).toEqual([
+    { type: 'shortcut', t: 2.03, keys: ['Meta', 'K'], tab: 0, name: 'Search' },
+    { type: 'shortcut', t: 2.04, keys: ['Meta', 'K'], tab: 1 },
+    { type: 'shortcut', t: 3, keys: ['Enter'], tab: 0 },
+  ]);
+});
+
 test('Render shows the Tab in front: a tab of the window replaces the page, a popup sits over its opener and animates', () => {
   const tabs = [tab(0, null, 1440, 900), tab(1, 0, 1440, 900, { opened: 2 }), tab(2, 0, 500, 600, { opened: 5, closed: 7 })];
   const events = [{ type: 'click', t: 1, tab: 0 }, { type: 'front', t: 2, tab: 1 }, { type: 'front', t: 4, tab: 0 }, { type: 'front', t: 5, tab: 2 }, { type: 'front', t: 7, tab: 0 }];
@@ -1040,7 +1060,7 @@ test('the camera is wide before a switch glides to the strip, and the switch\'s 
   const tabs = [tab(0, null, 1440, 900, { opened: 0 }), tab(1, 0, 1440, 900, { opened: 1 })];
   const events = [{ type: 'front', t: 1, tab: 1 }, { type: 'switch', t: 4, press: 4.6, end: 4.7, tab: 1, to: 0, x: 120, y: -60 }, { type: 'front', t: 4.72, tab: 0 }];
   const edit = withDefaults({ camera: { targets: [{ t: 3, box: { x: 600, y: 300, width: 100, height: 30 }, tab: 1 }] } });
-  const { segments } = finalCamera({ viewport: main, tabs, pointer: [], events }, edit, timeMap([], 10), 1);
+  const { segments } = finalCamera({ viewport: main, tabs, pointer: [], events }, edit, timeMap([], 10), { textScale: 1 });
   // The click before it is left `response` before the glide starts, so the strip shows as the Cursor reaches it.
   expect(segments.map(segment => [segment.start, +segment.end.toFixed(3)])).toEqual([[3 - edit.camera.lead, 4 - edit.camera.response]]);
   expect(clickPlays(events, timeMap([], 10))).toEqual([{ at: 4.6, release: false, ducked: false }, { at: 4.7, release: true, ducked: false }]);
@@ -1579,8 +1599,8 @@ test('Dead time needs the Cursor still: not moving, pressing, typing, or showing
     pointer: [[0, 100, 100, 0], [2, 100, 100, 0], [2.5, 150, 100, 0], [3, 200, 100, 0], [4, 200, 100, 0]],
     events: [{ type: 'click', t: 5, end: 5.1, x: 200, y: 100, tab: 0 }, { type: 'type', t: 7, end: 8, tab: 0 }],
   });
-  // Meta+K shows its keycaps for 1.5 s; Enter, pressed alone, shows none but is still a Shortcut.
-  const shortcuts = [{ t: 9, keys: ['Enter'] }, { t: 10, keys: ['Meta', 'K'] }];
+  // Meta+K shows its keycaps for 1.5 s; Enter, pressed alone and hidden by its own `show`, still is a Shortcut.
+  const shortcuts = [{ t: 9, keys: ['Enter'], show: false }, { t: 10, keys: ['Meta', 'K'] }];
   expect(deadIn(timeline, { shortcuts })).toEqual([[0, 2], [3, 5], [5.1, 7], [8, 9], [9, 10]]);
 });
 
@@ -1713,8 +1733,8 @@ test('clicks and drag starts spark for the click effect duration', () => {
   expect(sparksAt(list, false, 1.2)).toEqual([]);
 });
 
-test('a key shows outside a text field, or with Control, Alt or Meta inside one; typing, lone modifiers and repeats do not', () => {
-  const down = (key, code, more = {}) => ({ key, code, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, repeat: false, field: false, ...more });
+test('a key shows outside a text field, or with Control, Alt or Meta inside one, or Enter or Escape acting in one; typing, lone modifiers and repeats do not', () => {
+  const down = (key, code, more = {}) => ({ key, code, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, repeat: false, field: false, multiline: false, ...more });
   expect(shortcutKeys(down('k', 'KeyK', { metaKey: true }))).toEqual(['Meta', 'K']);
   expect(shortcutKeys(down('r', 'KeyR'))).toEqual(['R']);
   expect(shortcutKeys(down('Escape', 'Escape'))).toEqual(['Escape']);
@@ -1725,7 +1745,15 @@ test('a key shows outside a text field, or with Control, Alt or Meta inside one;
   // In a text field only Control, Alt or Meta make a key a Shortcut; Shift is typing a capital.
   expect(shortcutKeys(down('a', 'KeyA', { field: true }))).toBeNull();
   expect(shortcutKeys(down('A', 'KeyA', { field: true, shiftKey: true }))).toBeNull();
-  expect(shortcutKeys(down('Enter', 'Enter', { field: true }))).toBeNull();
+  expect(shortcutKeys(down('Tab', 'Tab', { field: true }))).toBeNull();
+  expect(shortcutKeys(down('Backspace', 'Backspace', { field: true }))).toBeNull();
+  // Enter submits a field of one line, and Escape closes or clears any; in a field of many lines Enter starts a new one.
+  expect(shortcutKeys(down('Enter', 'Enter', { field: true }))).toEqual(['Enter']);
+  expect(shortcutKeys(down('Escape', 'Escape', { field: true }))).toEqual(['Escape']);
+  expect(shortcutKeys(down('Escape', 'Escape', { field: true, multiline: true }))).toEqual(['Escape']);
+  expect(shortcutKeys(down('Enter', 'Enter', { field: true, multiline: true }))).toBeNull();
+  expect(shortcutKeys(down('Enter', 'Enter', { field: true, multiline: true, shiftKey: true }))).toBeNull();
+  expect(shortcutKeys(down('Enter', 'Enter', { field: true, multiline: true, metaKey: true }))).toEqual(['Meta', 'Enter']);
   expect(shortcutKeys(down('a', 'KeyA', { field: true, metaKey: true }))).toEqual(['Meta', 'A']);
   expect(shortcutKeys(down('z', 'KeyZ', { field: true, ctrlKey: true }))).toEqual(['Control', 'Z']);
   expect(shortcutKeys(down('Meta', 'MetaLeft', { metaKey: true }))).toBeNull();
@@ -1746,36 +1774,59 @@ test('keycaps show for their duration, count repeated presses, and a new Shortcu
 
   const track = keycapTrack([{ t: 1, keys: z }, { t: 1.4, keys: z }, { t: 3, keys: k }, { t: 3.5, keys: ['Escape'] }], { duration: 1.5, singleKeys: true });
   expect(track.at(0.9)).toBeNull();
-  // Easing in, it fades up and rises into place.
+  // Easing in, it fades up and pops into place: it grows from 0.85, a little past its size, and settles.
+  expect(track.at(1)).toMatchObject({ opacity: 0, scale: 0.85 });
   expect(track.at(1.06)).toMatchObject({ index: 0, keys: z, count: 1, opacity: expect.closeTo(0.5, 6) });
-  expect(track.at(1.06).rise).toBeGreaterThan(0);
-  expect(track.at(1.2)).toEqual({ index: 0, keys: z, count: 1, opacity: 1, rise: 0 });
+  expect(track.at(1.06).scale).toBeGreaterThan(0.85);
+  expect(track.at(1.1).scale).toBeGreaterThan(1);
+  expect(track.at(1.1).scale).toBeLessThan(1.02);
+  expect(track.at(1.2)).toEqual({ index: 0, keys: z, count: 1, opacity: 1, scale: 1 });
   expect(track.at(1.5)).toMatchObject({ count: 2, opacity: 1 });
   // It fades out over the end of its duration, from the last press.
   expect(track.at(2.775).opacity).toBeCloseTo(0.5);
   expect(track.at(2.95)).toBeNull();
   // A replacement appears at once, without fading the one before out.
   expect(track.at(3.49)).toMatchObject({ index: 1, opacity: 1 });
-  expect(track.at(3.5)).toEqual({ index: 2, keys: ['Escape'], count: 1, opacity: 1, rise: 0 });
+  expect(track.at(3.5)).toEqual({ index: 2, keys: ['Escape'], count: 1, opacity: 1, scale: 1 });
   expect(track.at(5.1)).toBeNull();
   expect(keycapTrack([{ t: 1, keys: k }], false).at(1.2)).toBeNull();
   expect(keycapTrack([{ t: 1, keys: k }], {}).at(2.4)).not.toBeNull();
 });
 
-test('keycaps leave out a key pressed alone unless singleKeys is set', () => {
+test('keycaps show a key pressed alone unless singleKeys is false, and a Shortcut\'s own show overrides it', () => {
   const shortcuts = [{ t: 1, keys: ['Meta', 'K'] }, { t: 3, keys: ['Escape'] }, { t: 5, keys: ['Shift', 'Tab'] }];
-  expect(DEFAULT_STYLE.keycaps.singleKeys).toBe(false);
-  const track = keycapTrack(shortcuts, DEFAULT_STYLE.keycaps);
-  expect(track.shows.map(show => show.keys)).toEqual([['Meta', 'K'], ['Shift', 'Tab']]);
-  expect(track.at(3.2)).toBeNull();
-  expect(keycapTrack(shortcuts, { ...DEFAULT_STYLE.keycaps, singleKeys: true }).at(3.2)).toMatchObject({ keys: ['Escape'] });
+  expect(DEFAULT_STYLE.keycaps.singleKeys).toBe(true);
+  expect(keycapTrack(shortcuts, DEFAULT_STYLE.keycaps).at(3.2)).toMatchObject({ keys: ['Escape'] });
+  const hiding = keycapTrack(shortcuts, { ...DEFAULT_STYLE.keycaps, singleKeys: false });
+  expect(hiding.shows.map(show => show.keys)).toEqual([['Meta', 'K'], ['Shift', 'Tab']]);
+  expect(hiding.at(3.2)).toBeNull();
+  // One Shortcut shown while single keys are hidden, and one hidden while they show.
+  const own = [{ t: 1, keys: ['Meta', 'K'], show: false }, { t: 3, keys: ['Escape'], show: true }, { t: 5, keys: ['Enter'] }];
+  expect(keycapTrack(own, { ...DEFAULT_STYLE.keycaps, singleKeys: false }).shows.map(show => show.keys)).toEqual([['Escape']]);
+  expect(keycapTrack(own, DEFAULT_STYLE.keycaps).shows.map(show => show.keys)).toEqual([['Escape'], ['Enter']]);
+});
+
+test('a Shortcut\'s name shows with its keycaps, and presses count up only under the same name', () => {
+  const k = ['Meta', 'K'];
+  const shows = keycapShows([{ t: 1, keys: k, name: 'Search' }, { t: 1.5, keys: k, name: 'Search' }, { t: 2, keys: k }], 1.5);
+  expect(shows.map(({ t, name, presses }) => ({ t, name, presses }))).toEqual([{ t: 1, name: 'Search', presses: [1, 1.5] }, { t: 2, name: undefined, presses: [2] }]);
+  expect(keycapTrack([{ t: 1, keys: k, name: 'Search' }], DEFAULT_STYLE.keycaps).at(1.2)).toMatchObject({ keys: k, name: 'Search' });
+  // The built-in draws it on a cap of its own after the keys, the whole row still centered.
+  const frame = { width: 1920, height: 1080, window: { x: 0, y: 0, width: 1920, height: 1000 }, count: 1, params: {} };
+  const plain = drawnBoxes(drawKeycaps, { ...frame, keys: k }), named = drawnBoxes(drawKeycaps, { ...frame, keys: k, name: 'Search' });
+  expect(named).toHaveLength(3);
+  expect(named[2].x).toBeGreaterThan(named[1].x + named[1].w);
+  expect((named[0].x + named[2].x + named[2].w) / 2).toBeCloseTo(960, 6);
+  expect(named[0].x).toBeLessThan(plain[0].x);
 });
 
 test('the first Edit shows the Shortcuts the Timeline recorded, and a Look keeps the keycap styling but not them', () => {
   const timeline = { events: [{ type: 'click', t: 1, x: 0, y: 0, box }, { type: 'shortcut', t: 2, keys: ['Meta', 'K'] }, { type: 'type', t: 2, end: 2, box }] };
   const edit = createEdit(scenarioSchema.parse({ name: 'demo', url: 'https://example.com', keycaps: { symbols: false } }), timeline, []);
   expect(edit.shortcuts).toEqual([{ t: 2, keys: ['Meta', 'K'] }]);
-  expect(edit.keycaps).toEqual({ draw: 'keycaps', duration: 1.5, singleKeys: false, symbols: false });
+  expect(edit.keycaps).toEqual({ draw: 'keycaps', duration: 1.5, singleKeys: true, symbols: false });
+  const named = createEdit(scenarioSchema.parse({ name: 'demo', url: 'https://example.com' }), { events: [{ type: 'shortcut', t: 2, keys: ['Meta', 'K'], name: 'Search' }] }, []);
+  expect(named.shortcuts).toEqual([{ t: 2, keys: ['Meta', 'K'], name: 'Search' }]);
   expect(withDefaults({}).shortcuts).toEqual([]);
   const look = lookFromEdit(edit);
   expect(look).not.toHaveProperty('shortcuts');
@@ -1939,9 +1990,9 @@ test('under the vertical Looks the camera zooms up to 5 inside the window\'s box
 });
 
 test('a cue moves to the top when a target the camera frames while it shows lands under it, and not at the top', () => {
-  const stage = layout(framed({ padding: 0.03 }), pageViewport);
-  const wide = { x: 0, y: 0, w: 1440, h: 900 }, zoomedTop = { x: 0, y: 0, w: 720, h: 450 };
-  const camera = crop => ({ stage, viewport: pageViewport, cropAt: () => crop, fps: 60 });
+  const stage = layout(framed({ padding: 0.03 }), pageViewport), box = zoomArea(stage);
+  const wide = cropAround(720, 450, 1, pageViewport, box), zoomedTop = cropAround(360, 225, 2, pageViewport, box);
+  const camera = crop => ({ stage, cropAt: () => crop, fps: 60 });
   // The Subtitles cover the bottom 300 output pixels; the cue shows from 2 s to 4 s.
   const area = [0, 1860, 3840, 300], cue = { start: 2, end: 4 };
   const at = (y, start = 2.4, end = 4.5) => ({ box: { x: 700, y, width: 40, height: 30 }, start, end });
@@ -1984,42 +2035,69 @@ test.each(feedLooks)('under the $name Look the Subtitles sit 40 below the window
     const left = Math.min(...caps.map(c => c.x)), right = Math.max(...caps.map(c => c.x + c.w));
     expect((left + right) / 2).toBeCloseTo(540, 6);
     expect(Math.min(...caps.map(c => c.y))).toBeGreaterThan(band.y + band.h);
-    // Keycaps rise 12 into place as they appear.
-    expect(Math.max(...caps.map(c => c.y + c.h)) + 12).toBeLessThanOrEqual(clear);
+    // Keycaps pop up about their middle, at most 2% past their size.
+    expect(Math.max(...caps.map(c => c.y + c.h)) + 0.01 * caps[0].h).toBeLessThanOrEqual(clear);
   }
 });
 
-test('under the default styling the Subtitles sit 40 above the Final\'s bottom and keycaps at its bottom right', () => {
+test('under the default styling the Subtitles sit 40 above the Final\'s bottom and keycaps centered just above a row of them', () => {
   const { edit } = forRender(withDefaults({}), tmpdir()), frame = { width: 1920, height: 1080 };
   const window = windowBox(layout(edit, pageViewport, 44));
   const [band] = drawnBoxes(drawSubtitles, { ...frame, window, rows: ['Open the editor.'], params: { ...edit.subtitles, band: '#000000' } });
   expect(band.y + band.h).toBeCloseTo(1080 - 40, 6);
   const caps = drawnBoxes(drawKeycaps, { ...frame, window, keys: ['Meta', 'K'], count: 1, params: edit.keycaps });
-  expect(Math.max(...caps.map(c => c.x + c.w))).toBeCloseTo(1920 - 80, 6);
-  expect(Math.max(...caps.map(c => c.y + c.h))).toBeCloseTo(1080 - 40, 6);
+  const left = Math.min(...caps.map(c => c.x)), right = Math.max(...caps.map(c => c.x + c.w)), bottom = Math.max(...caps.map(c => c.y + c.h));
+  expect((left + right) / 2).toBeCloseTo(960, 6);
+  expect(bottom).toBeCloseTo(1080 - 160, 6);
+  // Clear of a row of Subtitles, popping up past their size included.
+  expect(bottom + 0.01 * caps[0].h).toBeLessThan(band.y);
+  // `align: 'right'` puts them `right` from the Final's right edge.
+  const righted = drawnBoxes(drawKeycaps, { ...frame, window, keys: ['Meta', 'K'], count: 1, params: { ...edit.keycaps, align: 'right' } });
+  expect(Math.max(...righted.map(c => c.x + c.w))).toBeCloseTo(1920 - 80, 6);
 });
 
 test('a cue placed outside the window covers no target, so it stays put while the camera zooms', async () => {
   const { look } = await loadLook('vertical');
-  const viewport = look.viewport, stage = layout(withDefaults(look), viewport, 44);
-  const camera = crop => ({ stage, viewport, cropAt: () => crop, fps: 60 });
+  const viewport = look.viewport, stage = layout(withDefaults(look), viewport, 44), box = zoomArea(stage);
+  const camera = crop => ({ stage, cropAt: () => crop, fps: 60 });
   const cue = { start: 2, end: 4 }, field = { box: { x: 100, y: 920, width: 200, height: 40 }, start: 2.4, end: 4.5 };
   // Zoomed on the bottom left of the page, the field shows where the Subtitles sit below the window.
-  const zoomed = { x: 0, y: 480, w: 640, h: 480 };
+  const zoomed = cropAround(320, 720, 2, viewport, box);
   const below = [0, stage.window.y + stage.window.h + 80, 2160, 200], over = [0, stage.window.y + stage.window.h - 100, 2160, 200];
   expect(cueOnTop(cue, [field], over, camera(zoomed))).toBe(true);
   expect(cueOnTop(cue, [field], below, camera(zoomed))).toBe(false);
-  expect(cueOnTop(cue, [field], below, camera({ x: 0, y: 0, w: 1280, h: 960 }))).toBe(false);
+  expect(cueOnTop(cue, [field], below, camera(cropAround(640, 480, 1, viewport, box)))).toBe(false);
 });
 
 test('at zoom 1 the camera shows the whole stage; zoomed views stay inside it', () => {
-  const stage = layout(framed(), pageViewport, 44);
-  expect(cameraView({ x: 0, y: 0, w: 1440, h: 900 }, stage, pageViewport)).toEqual({ x: 1920, y: 1080, zoom: 1 });
-  const corner = cameraView({ x: 0, y: 0, w: 720, h: 450 }, stage, pageViewport);
-  expect(corner.zoom).toBe(2);
+  const stage = layout(framed(), pageViewport, 44), box = zoomArea(stage);
+  // The zoom box is the whole Final in the page's CSS pixels: with the chrome and padding beside the page.
+  expect(box.y).toBeCloseTo(-stage.page.y / stage.scale, 6); expect(box.width).toBeCloseTo(3840 / stage.scale, 6);
+  const wide = cameraView(cropAround(720, 450, 1, pageViewport, box), stage);
+  expect(wide.x).toBeCloseTo(1920, 6); expect(wide.y).toBeCloseTo(1080, 6); expect(wide.zoom).toBeCloseTo(1, 9);
+  const corner = cameraView(cropAround(360, 225, 2, pageViewport, box), stage);
+  expect(corner.zoom).toBeCloseTo(2, 9);
   expect(corner.x).toBeCloseTo(stage.page.x + 360 * stage.scale, 6);
   expect(corner.y).toBeCloseTo(stage.page.y + 225 * stage.scale, 6);
   expect(corner.x - 3840 / 4).toBeGreaterThanOrEqual(0);
+});
+
+test('heading back wide, the camera eases its center and zoom together, so the page never slides into place at the end', () => {
+  // With the chrome above the page, the page's middle sits below the Final's: the wide shot is centered on the Final's.
+  const stage = layout(framed(), pageViewport, 44), zoomBox = zoomArea(stage), fps = 60;
+  const track = cameraTrack({ targets: [{ t: 1, box: { x: 680, y: 430, width: 80, height: 40 }, zoom: 2 }], viewport: pageViewport, camera, duration: 8, fps, zoomBox });
+  const views = track.map(crop => cameraView(crop, stage)), held = views[Math.round(2.4 * fps)], end = views.at(-1);
+  expect(held.zoom).toBeCloseTo(2, 3);
+  expect(end.y).toBeCloseTo(1080, 3); expect(end.zoom).toBeCloseTo(1, 4);
+  // From the hold to the wide shot, the view's center has come as far of its way as its log-zoom at every frame.
+  const leaving = views.slice(Math.round(2.4 * fps)).filter(view => view.zoom < held.zoom - 1e-3 && view.zoom > 1 + 1e-4);
+  expect(leaving.length).toBeGreaterThan(20);
+  for (const view of leaving) expect((view.y - end.y) / (held.y - end.y)).toBeCloseTo(Math.log(view.zoom) / Math.log(held.zoom), 3);
+  // And it never shows past the Final's edges on the way.
+  for (const crop of track) {
+    expect(crop.y).toBeGreaterThanOrEqual(zoomBox.y - 1e-6);
+    expect(crop.y + crop.h).toBeLessThanOrEqual(zoomBox.y + zoomBox.height + 1e-6);
+  }
 });
 
 test('with camera.inWindow the camera zooms inside the window\'s box at zoom 1, never past its edges', () => {
@@ -2028,21 +2106,23 @@ test('with camera.inWindow the camera zooms inside the window\'s box at zoom 1, 
   const viewport = { width: 1280, height: 933.3333333333334 }, stage = layout(edit, viewport, 66.66666666666667);
   expect(stage.window).toMatchObject({ x: 120, y: 600, w: 1920 }); expect(stage.window.h).toBeCloseTo(1500, 6);
   const shown = (view, p) => onScreen(p, view, stage);
+  const box = zoomArea(stage), crop = (x, y, zoom) => cropAround(x, y, zoom, viewport, box);
   // At zoom 1 it is the whole stage, as without the switch.
-  expect(cameraView({ x: 0, y: 0, w: 1280, h: viewport.height }, stage, viewport)).toEqual({ x: 1080, y: 1920, zoom: 1 });
+  const wide = cameraView(crop(640, viewport.height / 2, 1), stage);
+  expect(wide.x).toBeCloseTo(1080, 6); expect(wide.y).toBeCloseTo(1920, 6); expect(wide.zoom).toBeCloseTo(1, 9);
   // At zoom 2 on the middle of the page, the point it centers shows at the window's center, not the Final's.
-  const middle = cameraView({ x: 320, y: viewport.height / 4 + 50, w: 640, h: viewport.height / 2 }, stage, viewport);
-  expect(middle.zoom).toBe(2);
+  const middle = cameraView(crop(640, viewport.height / 2 + 50, 2), stage);
+  expect(middle.zoom).toBeCloseTo(2, 9);
   const [cx, cy] = shown(middle, [120 + 640 * 1.5, 700 + (viewport.height / 2 + 50) * 1.5]);
   expect(cx).toBeCloseTo(1080, 6); expect(cy).toBeCloseTo(1350, 6);
   // Zoomed on the page's top left corner, its left edge stays on the box's and part of the chrome above it shows.
-  const corner = cameraView({ x: 0, y: 0, w: 640, h: viewport.height / 2 }, stage, viewport);
+  const corner = cameraView(crop(320, viewport.height / 4, 2), stage);
   const [x, y] = shown(corner, [120, 700]);
   expect(x).toBeCloseTo(120, 6); expect(y).toBeGreaterThan(600); expect(y).toBeLessThan(800);
   // Wherever it zooms, the box's corners show points of the window: nothing outside it comes into view.
   const seen = (view, [px, py]) => [(px - 1080) / view.zoom + view.x, (py - 1920) / view.zoom + view.y];
-  const far = cameraView({ x: 640, y: viewport.height / 2, w: 640, h: viewport.height / 2 }, stage, viewport);
-  for (const view of [middle, corner, far, cameraView({ x: 0, y: 0, w: 320, h: viewport.height / 4 }, stage, viewport)]) {
+  const far = cameraView(crop(960, viewport.height * 3 / 4, 2), stage);
+  for (const view of [middle, corner, far, cameraView(crop(160, viewport.height / 8, 4), stage)]) {
     for (const p of [[120, 600], [2040, 600], [120, 2100], [2040, 2100]]) {
       const [sx, sy] = seen(view, p);
       expect(sx).toBeGreaterThanOrEqual(120 - 1e-6); expect(sx).toBeLessThanOrEqual(2040 + 1e-6);
@@ -3573,6 +3653,18 @@ test('a Take of Apps has no browser chrome or address bar by default, unless the
   expect(named.frame.chrome).toEqual({ draw: 'macos' });
 });
 
+test('in a Take of Apps, a new line typed into a field of one line submits it, a Shortcut, and Enter pressed there is one too', async () => {
+  const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] };
+  const d = createAppDirector({ startedAt: Date.now(), helper: fakeHelper(textEdit(), { focused: { role: 'AXTextField' } }) }, notes);
+  await d.type({ x: 100, y: 70 }, 'board\n', { msPerChar: 5 });
+  await d.press('Enter');
+  await d.press('Tab');
+  expect(notes.events.filter(e => e.type === 'shortcut').map(e => e.keys)).toEqual([['Enter'], ['Enter']]);
+  const [typed] = notes.events.filter(e => e.type === 'shortcut'), typing = notes.events.find(e => e.type === 'type');
+  expect(typed.t).toBeGreaterThanOrEqual(typing.t);
+  expect(typed.t).toBeLessThanOrEqual(typing.end);
+});
+
 test('the Director of a Take of Apps keeps time, says Lines, fast-forwards and focuses', async () => {
   const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] };
   const d = createAppDirector({ startedAt: Date.now(), helper: fakeHelper(textEdit()) }, notes);
@@ -4332,14 +4424,16 @@ test('the App Director glides the real pointer at the capture rate, presses wher
   expect(notes.events.map(e => e.type)).toEqual(['click', 'click', 'type']);
   expect(notes.events[2]).toMatchObject({ box: { x: 20, y: 60, width: 1160, height: 680 } });
 
-  // A Shortcut is noted as a page would note it; a key alone in a text field is typing, not a Shortcut.
-  await d.press('Meta+B');
+  // A Shortcut is noted as a page would note it, with the name it is pressed with; a key alone in a text
+  // field is typing, not a Shortcut, unless it acts, as Escape does. In a text area Enter is typing (above).
+  await d.press('Meta+B', { name: 'Bold' });
   await d.press('ArrowLeft');
-  expect(helper.posted.filter(p => p.key).slice(-4).map(p => p.key)).toEqual([
+  await d.press('Escape');
+  expect(helper.posted.filter(p => p.key).slice(-6, -2).map(p => p.key)).toEqual([
     { keyCode: 11, modifiers: ['command'], down: true }, { keyCode: 11, modifiers: ['command'], down: false },
     { keyCode: 123, modifiers: [], down: true }, { keyCode: 123, modifiers: [], down: false },
   ]);
-  expect(notes.events.filter(e => e.type === 'shortcut').map(e => e.keys)).toEqual([['Meta', 'B']]);
+  expect(notes.events.filter(e => e.type === 'shortcut').map(({ keys, name }) => ({ keys, name }))).toEqual([{ keys: ['Meta', 'B'], name: 'Bold' }, { keys: ['Escape'], name: undefined }]);
 
   // A point in Desktop points works where the App exposes no element; a drag notes where it went.
   await d.click({ x: 600, y: 400 });

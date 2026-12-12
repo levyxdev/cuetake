@@ -3,24 +3,26 @@
  * camera moves sees what Render draws: the Timeline's input and the Edit's camera targets moved into
  * the window's CSS pixels (tabs.js) and into Final time (time-map.js), and what camera.js makes of them.
  */
-import { cameraTrack, intents, wideFor, zoomSegments } from './camera.js';
+import { cameraTrack, cropAround, intents, wideFor, zoomSegments } from './camera.js';
 import { pointerAt } from './cursor.js';
 import { inWindow, tabTrack, windowMaps } from './tabs.js';
 import { retimed } from './time-map.js';
 
 /**
  * The camera of a Take from its Timeline's `viewport`, `tabs`, `pointer` and `events`, its Edit and its
- * time map: where each Tab sits in the window (`maps`), the input placed there (`placed`), the camera's
- * `targets` and the zoom segments made of them, both in Final time, the Tabs shown (`shownTabs`), and
- * `crops(fps)`, the camera's crop for every output frame. It follows the pointer at each moment's Source
+ * time map, and the stage's `textScale` and `zoomBox` (stage.js cameraStage): where each Tab sits in the
+ * window (`maps`), the input placed there (`placed`), the camera's `targets` and the zoom segments made of
+ * them, both in Final time, the Tabs shown (`shownTabs`), and `crops(fps)`, the camera's crop for every
+ * output frame. It follows the pointer at each moment's Source
  * time, holds what it framed through a tab's transition and leaves once the window shows the new tab
  * whole, steps back where a page it shows navigates, leaves what it framed on a Tab as the Tab stops
  * showing, and is wide for each switch's glide to the strip (tabTrack). An action zooms only until
  * its text shows at the camera's `textSize`, from `textScale`, 1080p pixels a window CSS pixel at zoom 1
  * (stage.js textScale); in a Take of Apps (`windows`), an action whose element gave no font size is
- * taken to hold `appTextSize` points of text.
+ * taken to hold `appTextSize` points of text. What it shows is a crop of the stage's `zoomBox`, in window CSS
+ * pixels (stage.js zoomArea), the viewport whole without one.
  */
-export function finalCamera({ viewport, tabs, pointer, events, windows }, edit, map, textScale) {
+export function finalCamera({ viewport, tabs, pointer, events, windows }, edit, map, { textScale, zoomBox } = {}) {
   const { camera } = edit;
   const sized = windows ? camera.targets.map(target => target.still || target.fontSize ? target : { ...target, fontSize: camera.appTextSize }) : camera.targets;
   const maps = windowMaps(tabs, viewport, edit.tabs.placement), placed = inWindow({ pointer, events }, sized, maps);
@@ -30,7 +32,7 @@ export function finalCamera({ viewport, tabs, pointer, events, windows }, edit, 
   return {
     maps, placed, targets, shownTabs,
     segments: zoomSegments(targets, viewport, camera, map.duration, around),
-    crops: fps => cameraTrack({ targets, viewport, camera, duration: map.duration, fps, pointerAt: t => pointerAt(placed.pointer, map.sourceAt(t)), ...around }),
+    crops: fps => cameraTrack({ targets, viewport, camera, duration: map.duration, fps, pointerAt: t => pointerAt(placed.pointer, map.sourceAt(t)), zoomBox, ...around }),
   };
 }
 
@@ -55,22 +57,23 @@ const STILL_PX = 1, STILL_ZOOM = 0.01;
 
 /**
  * Whether the camera moves for the action a Director is about to take, as Render will move it: from the
- * Timeline so far (`viewport`, `tabs`, `events`, and `windows` in a Take of Apps) and the Edit, whose
- * camera targets hold the action's own, with its `setOff` and its press at `t` (Source seconds). It moves
- * unless its aim at the press, zoom and center, is the one it holds just before the Cursor sets off: the
- * camera already frames an earlier action whose zoom segment this one joins, with this box in view.
+ * Timeline so far (`viewport`, `tabs`, `events`, and `windows` in a Take of Apps), the Edit, whose
+ * camera targets hold the action's own, with its `setOff` and its press at `t` (Source seconds), and the
+ * stage (stage.js cameraStage). It moves unless what it would show resting on its aim at the press, zoom
+ * and center, is what it shows just before the Cursor sets off: the camera already frames an earlier
+ * action whose zoom segment this one joins, with this box in view.
  * Camera targets that come later, which Capture cannot know yet, may still move it in the Final.
  */
-export function cameraMoves(timeline, edit, map, textScale, { setOff, t }) {
-  const { segments } = finalCamera({ pointer: [], ...timeline }, edit, map, textScale);
-  const aimAt = intents(segments, timeline.viewport, edit.camera, null);
+export function cameraMoves(timeline, edit, map, stage, { setOff, t }) {
+  const { viewport } = timeline, { segments } = finalCamera({ pointer: [], ...timeline }, edit, map, stage);
+  const aimAt = intents(segments, viewport, edit.camera, null);
+  const shown = ({ x, y, zoom }) => cropAround(x, y, zoom, viewport, stage.zoomBox);
   const before = map.outputAt(setOff) - AIM_STEP, press = map.outputAt(t);
   // The aim is followed in time order from the start of the segment the camera is in before the Cursor sets off.
   const first = Math.max(0, segments.find(segment => before >= segment.start && before < segment.end)?.start ?? before);
-  let held = { x: timeline.viewport.width / 2, y: timeline.viewport.height / 2, zoom: 1 };
+  let held = { x: viewport.width / 2, y: viewport.height / 2, zoom: 1 };
   for (let u = first; u <= before; u += AIM_STEP) held = aimAt(u);
-  let aim = held;
-  for (let u = Math.max(first, before + AIM_STEP); u < press; u += AIM_STEP) aim = aimAt(u);
-  aim = aimAt(press);
-  return Math.abs(Math.log(aim.zoom / held.zoom)) > STILL_ZOOM || Math.hypot(aim.x - held.x, aim.y - held.y) > STILL_PX;
+  for (let u = Math.max(first, before + AIM_STEP); u < press; u += AIM_STEP) aimAt(u);
+  const from = shown(held), to = shown(aimAt(press));
+  return Math.abs(Math.log(to.w / from.w)) > STILL_ZOOM || Math.hypot(to.x + to.w / 2 - from.x - from.w / 2, to.y + to.h / 2 - from.y - from.h / 2) > STILL_PX;
 }
