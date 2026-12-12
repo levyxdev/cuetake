@@ -15,7 +15,7 @@ A Take is one continuous film of the Outcomes a Brief agreed. What the viewer se
   ```
 
 - Open on the page as the viewer would find it, with everything the story needs loaded in `prepare`: examples, assets, dismissed banners and tours. Every action in `run` serves an Outcome.
-- Close on the last Outcome, wide, so the viewer sees it in the context of the whole page.
+- Close on the page that shows the last Outcome, wide, so the viewer sees it in the context of the whole page.
 
 ## Pacing
 
