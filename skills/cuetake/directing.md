@@ -49,7 +49,7 @@ The camera works like Screen Studio's auto zoom. It follows the clicks, typing a
 
 A click, typing or drag zooms only until its text is readable: until the text where it happened shows at `textSize` (40) in the Final, counted in 1080p pixels (the frame's short side as 1080), the same in every Look. For 16px text that is about zoom 2 in 16:9 and about 3.3 under a `vertical` Look, and what is around the action comes into view with it. The camera zooms less where the box with `padding` (36 CSS px, or 16 in the `vertical` Looks, whose zoomed view is narrow) would not fit, and never past `maxZoom` (3, or 5 in the `vertical` Looks). An action whose text is already that large, or whose box is too large to reach `minZoom` (1.2), stays wide. In a Take of an App, Accessibility gives the font size; an element that gives none, such as an icon button, is taken to hold `appTextSize` (13) points of text. Set `zoom` on a target in `edit.json` to fix it; its segment then zooms no further.
 
-To look closely at something small, such as a figure in a table or the label on an icon, focus it: `d.focus(box)` frames its whole box, up to `maxZoom`, whatever its text, and `d.focus(box, { zoom: 2 })` holds zoom 2 instead, to keep its surroundings in view. A given zoom stops at `maxZoom`, and one below `minZoom` holds the wide shot. `d.focus(box)` is a shot, like a manual zoom in Screen Studio; the rest of the Take keeps following actions:
+To look closely at something small, such as a figure in a table or the label on an icon, focus it: `d.focus(figure)` frames its whole box, up to `maxZoom`, whatever its text, and `d.focus(figure, { zoom: 2 })` holds zoom 2 instead, to keep its surroundings in view. A given zoom stops at `maxZoom`, and one below `minZoom` holds the wide shot. `d.focus(figure)` is a shot, like a manual zoom in Screen Studio; the rest of the Take keeps following actions:
 
 - The camera is on the box when `d.focus` is called: it starts heading there `lead` before. A shot on what a click revealed, such as a menu that opens, comes late instead, once the click is seen whole (see above).
 - `await d.focus(box, { for: 6 })` keeps it there 6 s, and `const shot = await d.focus(box)` until `shot.end()`; then it leaves at once, back to wide. Clicks, typing and drags inside the shot do not take the camera away. A click that falls right after the shot ends, within `lead`, takes the camera straight there, without first going wide.
@@ -67,9 +67,9 @@ In a vertical Final, plan for the deeper zoom:
 
 Trust the automatic camera, and step in only for these:
 
-- **A reveal away from the action.** A toast in a corner, a chart beside the form, a row added to a list: the camera follows the click, not its result. When the reveal shows, `await d.focus(await reveal.boundingBox())`. `hover` adds no target either, so focus on the tooltip or menu it reveals.
+- **A reveal away from the action.** A toast in a corner, a chart beside the form, a row added to a list: the camera follows the click, not its result. When the reveal shows, `await d.focus(reveal)`. `hover` adds no target either, so focus on the tooltip or menu it reveals.
 - **A long read.** The camera leaves a click 1.5 s after it. A focus on the reveal stays until the next action takes the camera; to head back wide once the viewer has read it, give the focus the length of the read: `await d.focus(box, { for: 3 })`.
-- **What plays.** After a click on Play, the camera frames the button and leaves it 1.5 s later, though what plays is the subject. Keep it on the player for as long as the page plays, the whole span where its Sound is heard ([scenarios.md](scenarios.md), Sound): `const shot = await d.focus(await player.boundingBox())` after the click, and `shot.end()` when it stops: the camera leaves the player at once.
+- **What plays.** After a click on Play, the camera frames the button and leaves it 1.5 s later, though what plays is the subject. Keep it on the player for as long as the page plays, the whole span where its Sound is heard ([scenarios.md](scenarios.md), Sound): `const shot = await d.focus(player)` after the click, and `shot.end()` when it stops: the camera leaves the player at once.
 - **An incidental action.** Closing a dialog, clicking a tab to get somewhere, moving focus: pass `focus: false`, so the camera stays wide and does not chain the beats around it into one long zoom.
 - **A busy camera.** Actions within about 4 s of each other chain into one segment, and the camera pans between them. Finish each area before moving to the next, and never go back and forth between two areas: each change of area is a pan.
 
@@ -103,7 +103,7 @@ await intro;                                                       // the last L
 await d.click(d.page.getByRole('link', { name: 'Courses' }), { focus: false });   // no zoom on the link
 const list = d.page.getByRole('list', { name: 'Courses' });
 await d.fastForward(() => list.waitFor());                         // a short load shows no badge
-await d.focus(await list.boundingBox());                           // after a moment of the new page, wide
+await d.focus(list);                                               // after a moment of the new page, wide
 const courses = d.say('courses');
 ```
 
@@ -116,7 +116,7 @@ On a page or in a talk the opening still waits about a second before the first L
 ```js
 const hook = d.say('hook');                                        // at 0, without d.at
 await hook.word('invite');
-await d.focus(await d.page.getByRole('button', { name: 'Invite' }).boundingBox());
+await d.focus(d.page.getByRole('button', { name: 'Invite' }));
 await hook;
 ```
 
@@ -144,8 +144,7 @@ export async function run(d) {
   // Beat 2: send it. The toast shows in the top right, away from the button.
   await d.click(d.page.getByRole('button', { name: 'Send invite' }));
   await toast.waitFor();
-  const box = await toast.boundingBox();
-  await d.focus(box, { for: 3.2 });                                  // the reveal, not the button: "Invite sent to ada@example.com"
+  await d.focus(toast, { for: 3.2 });                                // the reveal, not the button: "Invite sent to ada@example.com"
   await d.wait(3200);
 
   await d.wait(2000);                                                // ending: the Outcome, wide

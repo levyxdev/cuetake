@@ -16,6 +16,7 @@ import { loopPlan, loopFileProblems } from '../src/loop.js';
 import { merge, withDefaults } from '../src/edit.js';
 import { timeMap } from '../src/time-map.js';
 import { easeOutSeconds } from '../src/camera.js';
+import { finalCamera } from '../src/final-camera.js';
 import { layout, previewSheet, outputSize } from '../src/stage.js';
 import { forRender } from '../src/styles.js';
 import { withRows } from '../src/narration.js';
@@ -517,6 +518,47 @@ test('after a page change the Director holds the next action the camera follows 
   } finally { await cleanup(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 60_000);
 
+test('a click returns before the page it loads commits, so a fast-forward after it covers a slow load and shortens the Final', async () => {
+  // The server takes 2 s to answer for /slow.
+  const server = createServer((request, response) => {
+    response.setHeader('content-type', 'text/html');
+    const body = request.url === '/slow' ? '<body style="margin:0;background:rgb(30,180,60)"><h1>Slow</h1></body>' : '<body style="margin:0"><a href="/slow" style="display:block;width:200px;height:100px">Slow</a></body>';
+    setTimeout(() => response.end(body), request.url === '/slow' ? 2000 : 0);
+  });
+  await new Promise(done => server.listen(0, done));
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-slow-load-'));
+  try {
+    const config = {
+      name: 'slow', url: `http://127.0.0.1:${server.address().port}/`, viewport: { width: 640, height: 400 }, capture: { fps: 30, resolutionScale: 1 },
+      output: { width: 640, height: 400 }, frame: { padding: 0, radius: 0, chrome: false, background: [], effects: [] }, camera: { endWide: 0 },
+    };
+    await fs.writeFile(join(dir, 'slow.mjs'), `export const config = ${JSON.stringify(config)};
+export async function run(d) {
+  await d.wait(300);
+  await d.click(d.page.getByRole('link'), { focus: false });
+  await d.fastForward(() => d.page.getByRole('heading').waitFor(), { rate: 4 });
+  await d.wait(300);
+}
+`);
+    const take = join(dir, 'take');
+    const { verification } = await recordScenario(join(dir, 'slow.mjs'), take);
+    const read = name => fs.readFile(join(take, name), 'utf8').then(JSON.parse);
+    const [timeline, edit] = await Promise.all(['timeline.json', 'edit.json'].map(read));
+    const load = timeline.events.find(event => event.type === 'navigate' && event.url.endsWith('/slow'));
+    const [click] = timeline.events.filter(event => event.type === 'click');
+    const [span] = edit.fastForward;
+    // The span starts after the click, not once the page commits, and lasts until the heading shows.
+    expect(load.commit - load.t).toBeGreaterThan(1.9);
+    expect(span.start).toBeGreaterThanOrEqual(click.end);
+    expect(span.start).toBeLessThan(load.t + 0.5);
+    expect(span.end).toBeGreaterThanOrEqual(load.commit);
+    // The Final plays the load faster, easing to 4 times and back (time-map.js), so it is shorter than the Timeline.
+    expect(span.end - span.start).toBeGreaterThan(1.5);
+    expect(verification.media.duration).toBeCloseTo(timeMap(edit.fastForward, timeline.duration).duration, 1);
+    expect(verification.media.duration).toBeLessThan(timeline.duration - 1);
+  } finally { await cleanup(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 120_000);
+
 test('Capture notes the same-document navigations that change the page, but not a replaceState', async () => {
   const page = '<body style="margin:0;height:3000px"><a id="pricing" href="#pricing" style="display:block;width:320px;height:240px">Pricing</a></body>';
   const server = await sites({ '/': page });
@@ -712,7 +754,7 @@ test('Capture records each Tab the demo opens; the Director acts only in the one
     const tab = await opened;
     expect(d.page).toBe(tab);
     // A person can't click a tab they can't see.
-    await expect(d.click(first.locator('#pop'))).rejects.toThrow(/Tab 0, behind the one in front; .*d\.switchTo/);
+    await expect(d.click(first.locator('#pop'))).rejects.toThrow(/Tab 0, behind Tab 1 in front; .*d\.switchTo/);
     await d.click(tab.locator('#done'));
     await d.switchTo(first);
     // The popup opens away from the cursor: the glide into it starts where its page cannot see the pointer.
@@ -819,6 +861,42 @@ export async function run(d) {
     expect(pageTop).toBeGreaterThan(180);
   } finally { await browser.close(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 120_000);
+
+test('d.focus on a locator of a Tab behind fails naming the fix, and a shot on a popup ends as the popup closes', async () => {
+  const button = (id, onclick, top = 40) => `<button id="${id}" onclick="${onclick}" style="position:fixed;left:40px;top:${top}px;width:120px;height:40px">${id}</button>`;
+  const server = await sites({
+    '/': `<body style="margin:0;background:rgb(220,30,30)">${button('pop', "window.open('/pop', 'pop', 'popup,width=300,height=200')")}${button('settings', '', 300)}</body>`,
+    '/pop': `<body style="margin:0;background:rgb(30,60,200)">${button('authorize', 'setTimeout(() => window.close(), 100)')}</body>`,
+  });
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-focus-tabs-'));
+  try {
+    const { sessionId } = await startRecording(`http://127.0.0.1:${server.port}/`, { width: 640, height: 400, resolutionScale: 1, fps: 30, outputDir: dir, deferCapture: true });
+    const { tabs, startedAt } = await beginCapture(sessionId);
+    const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [] }, edit = withDefaults({});
+    const d = createDirector(tabs, { startedAt: Date.parse(startedAt), fps: 30, speed: 4, edit }, notes);
+    const first = d.page, opened = first.waitForEvent('popup');
+    await d.click(first.locator('#pop'));
+    const popup = await opened;
+    await d.focus(popup.locator('#authorize'));
+    // The popup is in front, so a locator of the first page is behind it.
+    await expect(d.focus(first.locator('#settings'))).rejects.toThrow("d.focus's locator is in Tab 0, behind Tab 1 in front; bring it in front first with d.switchTo(page), or, when Tab 1 closes itself, as a popup may after a click, wait until it has closed with await popup.waitForEvent('close')");
+    const closed = popup.waitForEvent('close');
+    await d.click(popup.locator('#authorize'));
+    await closed;
+    await d.wait(1500);
+    await d.focus(first.locator('#settings'), { for: 1 });
+    await d.wait(2500);
+    const stopped = await stopRecording(sessionId);
+    expect(notes.focus.map(target => target.tab)).toEqual([1, 0]);
+    const timeline = { viewport: { width: 640, height: 400 }, tabs: stopped.tabs, pointer: [], events: stopped.fronts.filter(front => front.t > 0).map(front => ({ type: 'front', ...front })) };
+    const shots = finalCamera(timeline, withDefaults({ camera: { targets: notes.focus.map(target => ({ ...target, still: true })) } }), timeMap([], stopped.durationSeconds), 1)
+      .segments.filter(segment => segment.still);
+    // The shot on the popup ends as the popup closes, and the camera is wide until the next shot heads in.
+    expect(shots).toHaveLength(2);
+    expect(shots[0].end).toBeCloseTo(stopped.tabs[1].closed, 2);
+    expect(shots[1].start).toBeGreaterThan(shots[0].end + 0.5);
+  } finally { await cleanup(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 60_000);
 
 test('Render maps CSS camera targets onto the 2× Source and holds the last frame to the Take duration', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-render-'));
@@ -1052,20 +1130,24 @@ test('the Director starts the first click from where the cursor rests, never swe
   } finally { await browser.close(); }
 }, 30_000);
 
-test('the Director leaves a Cursor hidden from the start off the page until an action shows it', async () => {
+test('the Director leaves a Cursor hidden from the start off the page until an action shows it, and the Final fades it in where it rests', async () => {
   const browser = testBrowser();
   try {
     const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
     await page.setContent(`<body style="margin:0"><div style="height:5000px;position:relative">
       <h2 id="far" style="position:absolute;top:2500px;margin:0;height:40px">Far</h2></div></body>`);
     const moves = recordMoves(page), notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [] };
-    const d = createDirector(followTabs(page), { startedAt: Date.now(), fps: 60, speed: 4 }, notes);
+    const startedAt = Date.now(), d = createDirector(followTabs(page), { startedAt, fps: 60, speed: 4 }, notes);
     d.hideCursor();
     await d.wait(200);
     expect(moves).toEqual([]);
     expect(notes.pointer).toEqual([]);
-    // Shown again, the cursor rests on the page before the wheel turns, so the wheel turns where the Final draws it.
+    // Shown again, the Final draws the cursor where it rested all along, so it fades in there; the page's mouse stays put until an action.
     d.showCursor();
+    expect(notes.pointer).toEqual([[startedAt, expect.any(Number), expect.any(Number), expect.any(Number)]]);
+    expect(restsRight({ x: notes.pointer[0][1], y: notes.pointer[0][2] })).toBe(true);
+    expect(moves).toEqual([]);
+    // The cursor rests on the page before the wheel turns, so the wheel turns where the Final draws it.
     await d.scroll('#far');
     expect(moves).toHaveLength(1);
     expect(restsRight(moves[0])).toBe(true);
@@ -1147,6 +1229,29 @@ test('the Director types over what a field holds, never emptying it, and its Sel
   } finally { await browser.close(); }
 }, 30_000);
 
+test('the Director types into the field that has focus without clicking it, as after a Shortcut opens a search', async () => {
+  const browser = testBrowser();
+  try {
+    const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
+    await page.setContent(`<input id="q" style="position:fixed;left:100px;top:100px;width:200px;height:30px">
+      <input id="other" style="position:fixed;left:100px;top:200px;width:200px;height:30px">
+      <script>window.downs = 0; addEventListener('mousedown', () => downs++);
+        addEventListener('keydown', e => { if (e.key.toLowerCase() === 'k' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); q.focus(); } })</script>`);
+    const d = createDirector(followTabs(page), { startedAt: Date.now(), fps: 60, speed: 4 }, { focus: [], wide: [], said: [], forwarded: [], pointer: [] });
+    await d.press('ControlOrMeta+K');
+    // The Cursor may stay hidden: typing where the caret already is moves no pointer.
+    d.hideCursor();
+    await d.type('#q', 'board');
+    await d.type('#q', 'Board', { replace: true });
+    expect(await page.inputValue('#q')).toBe('Board');
+    expect(await page.evaluate(() => window.downs)).toBe(0);
+    d.showCursor();
+    await d.type('#other', 'x');
+    expect(await page.inputValue('#other')).toBe('x');
+    expect(await page.evaluate(() => window.downs)).toBe(1);
+  } finally { await browser.close(); }
+}, 30_000);
+
 test('the Director fails a scroll that moves nothing, and one that cannot bring its element into view', async () => {
   const browser = testBrowser();
   try {
@@ -1204,19 +1309,21 @@ test('the Director says why a scroll could not bring its element into view: the 
   } finally { await browser.close(); }
 }, 30_000);
 
-test('the Director refuses a focus on a locator at the call, saying how to pass its box', async () => {
+test('the Director frames a locator by its box as it shows, and refuses what it could not frame', async () => {
   const browser = testBrowser();
   try {
     const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
-    await page.setContent('<button>Save</button><p id="gone" hidden>Gone</p>');
+    await page.setContent('<body style="margin:0"><button style="margin:40px;width:100px;height:30px">Save</button><p id="gone" hidden>Gone</p><p style="margin-top:2000px">Below</p></body>');
     const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [] };
     const d = createDirector(followTabs(page), { startedAt: Date.now(), fps: 60, speed: 4 }, notes);
-    const save = d.page.getByRole('button', { name: 'Save' });
-    expect(() => d.focus(save)).toThrow("d.focus needs a box { x, y, width, height } of finite numbers, but got the locator getByRole('button', { name: 'Save' }); pass its box in CSS pixels, as d.focus(await locator.boundingBox()), or d.focus(await d.scroll(locator)) to scroll it into view first");
-    // A hidden element has no box, so boundingBox() gives null.
-    expect(() => d.focus(null)).toThrow('d.focus needs a box { x, y, width, height } of finite numbers, but got null, as boundingBox() gives for an element that is hidden or gone');
-    await d.focus(await save.boundingBox());
-    expect(notes.focus).toMatchObject([{ box: { x: expect.any(Number), y: expect.any(Number), width: expect.any(Number), height: expect.any(Number) }, tab: 0 }]);
+    await d.focus(d.page.getByRole('button', { name: 'Save' }), { for: 1 });
+    await d.focus('button');
+    expect(notes.focus).toMatchObject([{ box: { x: 40, y: 40, width: 100, height: 30 }, until: expect.any(Number), tab: 0 }, { box: { x: 40, y: 40, width: 100, height: 30 }, tab: 0 }]);
+    // A hidden element has no box, and one below the page's view needs a scroll first.
+    await expect(d.focus(d.page.locator('#gone'))).rejects.toThrow("d.focus(locator('#gone')) found no visible box for its element; wait until it shows, such as with await locator.waitFor()");
+    await expect(d.focus(d.page.getByText('Below'))).rejects.toThrow("d.focus(getByText('Below')) found its element outside the page's view; scroll to it first with d.focus(await d.scroll(locator))");
+    expect(() => d.focus(null)).toThrow('d.focus needs a locator or a box { x, y, width, height } of finite numbers, but got null, as boundingBox() gives for an element that is hidden or gone');
+    expect(notes.focus).toHaveLength(2);
   } finally { await browser.close(); }
 }, 30_000);
 
@@ -2249,10 +2356,10 @@ test('Render opens the Final on the Start card, its shader handing over from the
     expect(Math.max(...handing[0], ...handing[1])).toBeLessThan(60); expect(handing[2][0]).toBeGreaterThan(180);
     expect(Math.max(...started[0], ...started[1])).toBeLessThan(40); expect(started[2][0]).toBeGreaterThan(200);
     expect(later[2][1]).toBeGreaterThan(200); expect(later[2][0]).toBeLessThan(80);
-    // The built-in overture: black without the Background, the logo landed, and no Take until the card ends when it cuts.
+    // The built-in overture: black without the Background, the logo in place from the first frame, and no Take until the card ends when it cuts.
     await render({ seconds: 2, background: false, enter: 0 });
-    const [landed, last, cut] = [await at(1.5), await at(1.95), await at(2.05)];
-    expect(landed[0][1]).toBeGreaterThan(200); expect(Math.max(...landed[1], ...landed[2])).toBeLessThan(40);
+    const [first, held, last, cut] = [await at(0), await at(1.5), await at(1.95), await at(2.05)];
+    for (const shown of [first, held]) { expect(shown[0][1]).toBeGreaterThan(200); expect(Math.max(...shown[1], ...shown[2])).toBeLessThan(40); }
     expect(Math.max(...last[1], ...last[2])).toBeLessThan(40);
     expect(cut[2][0]).toBeGreaterThan(200); expect(Math.max(...cut[0])).toBeLessThan(40);
     // Handing over, its last frame is all but the Take's first.
@@ -2291,7 +2398,8 @@ test('a Preview shows the Start card at a moment before the Take, and the Take a
   try {
     const { sourcePath, timeline, opening } = await startCardTake(dir, browser);
     const preview = (at, card = {}) => composePreview({ sources: [sourcePath], timeline, at, ...previewOf(dir, [['current', opening(card)]]) });
-    const [card] = await pixelsAt(browser, await preview(0.9, { seconds: 2 }), [[160, 120]]);
+    // The built-in overture shows the whole card from its first moment.
+    const [card] = await pixelsAt(browser, await preview(0, { seconds: 2 }), [[160, 120]]);
     expect(card[1]).toBeGreaterThan(220);
     // 0.1 s into the Take its square is red; without --at the Preview shows its last moment, the square green.
     const [, early] = await pixelsAt(browser, await preview(2.1, { seconds: 2 }), [[160, 120], [250, 110]]);

@@ -6,7 +6,7 @@
  * tints it as a selection a hand just made, keeping the text under it legible. A mask
  * names either a fixed `box` in its Tab's CSS pixels, or an `element`: one of the Timeline's
  * `elements`, whose boxes Capture recorded over time, or with its `text`, the line boxes of each match
- * of that passage in it. Its `start` and `end` are Source seconds; without
+ * of that passage in it, which Render then follows by the Source's pixels (follow.js). Its `start` and `end` are Source seconds; without
  * them it runs from the start or to the end of the Take. Masks sit on the page under the camera.
  */
 
@@ -71,12 +71,6 @@ export const unknownParams = (effect, keys) => {
   return unknown.length ? `takes ${listed(takes)}, not ${unknown.join(', ')}` : null;
 };
 
-// Seconds before and after a moment whose boxes a blur or cover also hides. Tab capture shows a
-// change tens of milliseconds after the page made it, more on a busy machine, so the Source can still
-// show an element where it was after its box has moved. Capture sees an element the page replaced
-// elsewhere, or one in a new document, only when the Director next watches it (director.js).
-const SLACK = { before: 0.2, after: 0.25 };
-
 /** Whether a mask of `effect` hides what it follows, as a blur or cover does, rather than pointing at it. */
 export const hides = effect => MASK_EFFECTS[effect]?.drawn === 'hide';
 
@@ -116,17 +110,26 @@ const nameOf = (mask, i) => `Mask ${i} (${mask.effect}${typeof mask.start === 'n
  * What stops Render from masking as the Edit asks, each naming its mask: an unknown effect or a
  * parameter its effect does not take, a mask with neither or both of a box and an element the
  * Timeline recorded (`elements`), a box on a Tab the Take does not show (`tabs`, their ids, when
- * given), an empty span, or a parameter paramProblems refuses. A mask Render cannot draw would show
- * what it hides, or point at what the Scenario did not, so any of these stops it.
+ * given), an empty span, a parameter paramProblems refuses, or a blur or cover over a span where Render
+ * lost its element (follow.js: `lost` on a followed element, in Source seconds). A mask Render cannot
+ * draw would show what it hides, or point at what the Scenario did not, so any of these stops it; a
+ * cover drawn wider than its element in its place would hide more than the Scenario asked.
  */
 export function maskProblems(masks = [], elements = [], tabs = null) {
   if (!Array.isArray(masks)) return ['masks must be a list of masks'];
-  const ids = new Set(elements.map(element => element.id));
+  const byId = new Map(elements.map(element => [element.id, element]));
   return masks.flatMap((mask, i) => {
     if (!Object.hasOwn(MASK_EFFECTS, mask?.effect ?? '')) return [`Mask ${i} has effect '${mask?.effect}'; use ${EFFECT_NAMES}`];
     const name = nameOf(mask, i), problems = [];
     if (mask.element !== undefined && mask.box !== undefined) problems.push(`${name} names both a box and an element; keep one`);
-    else if (mask.element !== undefined) { if (!ids.has(mask.element)) problems.push(`${name} follows element ${mask.element}, which the Timeline does not record`); }
+    else if (mask.element !== undefined) {
+      const element = byId.get(mask.element), { start = 0, end = Infinity } = mask;
+      if (!element) problems.push(`${name} follows element ${mask.element}, which the Timeline does not record`);
+      else for (const span of hides(mask.effect) ? element.lost ?? [] : []) {
+        if (span.until < start || span.from > end) continue;
+        problems.push(`${name} lost ${element.name} in its Tab's Source from ${Math.max(span.from, start).toFixed(2)} s to ${Math.min(span.until, end).toFixed(2)} s of the Take: it moved while no frame showed it as it looked when it held still, nor what is around it, and a blur or cover is never drawn wider than its element. Let the element hold still while it changes, such as typing before or after a scroll, or mask the element around it`);
+      }
+    }
     else if (!isBox(mask.box)) problems.push(`${name} needs a box { x, y, width, height } in CSS pixels, or the element a Scenario masked`);
     else if (tabs && !tabs.includes(mask.tab ?? 0)) problems.push(`${name} is on Tab ${mask.tab}, which the Take does not show; its Tabs are ${tabs.join(', ')}`);
     const { effect, box, element, start = 0, end = Infinity, tab, ...params } = mask, unknown = unknownParams(effect, Object.keys(params));
@@ -140,7 +143,7 @@ const padded = ({ x, y, width, height }, p) => ({ x: x - p, y: y - p, width: wid
 const rectOf = ([x, y, width, height]) => ({ x, y, width, height });
 
 /** The index of the last sample at or before Source time `s`, or the first: a box holds until the next one, and back to the start. */
-function heldAt(boxes, s) {
+export function heldAt(boxes, s) {
   let low = 0, high = boxes.length - 1, found = 0;
   while (low <= high) { const mid = (low + high) >> 1; if (boxes[mid][0] <= s) { found = mid; low = mid + 1; } else high = mid - 1; }
   return found;
@@ -160,21 +163,13 @@ export const isPassageMatch = entry => Array.isArray(entry) && typeof entry[0] =
 const groupsOf = sample => sample.slice(1).map(entry => isPassageMatch(entry) ? entry : [entry]);
 
 /**
- * An element's boxes at Source time `s`, as groups of rects (groupsOf): those it held then, or with
- * `slack`, every box it held from `slack.before` seconds before to `slack.after` after, each alone. A
- * sample `[t, ...boxes]` lists each element the locator matched as [x, y, width, height], and each
- * match of a passage as a list of such boxes, its lines; one with neither means none showed.
+ * An element's boxes at Source time `s`, as groups of rects (groupsOf): those it held then. A sample
+ * `[t, ...boxes]` lists each element the locator matched as [x, y, width, height], and each match of a
+ * passage as a list of such boxes, its lines; one with neither means none showed.
  */
-function elementBoxesAt(element, s, slack) {
+function elementBoxesAt(element, s) {
   const { boxes } = element;
-  if (!boxes?.length) return [];
-  if (!slack) return groupsOf(boxes[heldAt(boxes, s)]).map(group => group.map(rectOf));
-  const from = heldAt(boxes, s - slack.before), to = heldAt(boxes, s + slack.after), seen = new Set(), rects = [];
-  for (const sample of boxes.slice(from, to + 1)) for (const box of groupsOf(sample).flat()) {
-    const key = box.join();
-    if (!seen.has(key)) { seen.add(key); rects.push([rectOf(box)]); }
-  }
-  return rects;
+  return boxes?.length ? groupsOf(boxes[heldAt(boxes, s)]).map(group => group.map(rectOf)) : [];
 }
 
 /** A group of boxes swept a `reached` share of their widths together, one after another: the part of each it has crossed, leaving out those it has not reached. */
@@ -187,8 +182,9 @@ function swept(group, reached) {
  * The masks through the Final: `at(t)` lists those showing at Final time `t`, each with its index in
  * `masks`, its Tab, its effect, how it is `drawn` (MASK_EFFECTS) and its parameters, a highlight's
  * `color` by its `blend` unless it names one, its `opacity` and its `rects`, padded, in its Tab's CSS
- * pixels. A blur or cover hides where its element just was or is about to be too (SLACK); a spotlight
- * or highlight shows only where it is. Its rects are the part it has reached (a highlight's sweep),
+ * pixels, where its element's boxes are at that moment: Render gives a mask that follows an element
+ * the boxes it found the element at in each Source frame (follow.js), and a spotlight or highlight
+ * only the best of them, `best`, where it has them. Its rects are the part it has reached (a highlight's sweep),
  * from their left edges, leaving out a box it has not reached yet: the line boxes of one match of a
  * passage one after another, each by its share of their widths, and the rest together. `spans` gives
  * each mask's `effect` and the Final span it lasts, `start` to `end`. `map` is the Take's time map
@@ -198,9 +194,11 @@ export function maskTrack(masks = [], elements = [], map) {
   const byId = new Map(elements.map(element => [element.id, element]));
   const placed = masks.map((mask, index) => {
     const { effect, box, element: id, start = 0, end = Infinity, tab = 0, ...rest } = mask;
-    const { defaults, drawn } = MASK_EFFECTS[effect], params = { ...defaults, ...rest }, element = byId.get(id), slack = hides(effect) ? SLACK : undefined;
+    const { defaults, drawn } = MASK_EFFECTS[effect], params = { ...defaults, ...rest }, element = byId.get(id);
     if (params.blend) params.color ??= HIGHLIGHT_COLORS[params.blend];
-    const groups = element ? s => elementBoxesAt(element, s, slack) : () => [[box]];
+    // A spotlight or highlight points at the one place a frame shows its element best; a blur or cover hides every place.
+    const followed = element && !hides(effect) && element.best ? { ...element, boxes: element.best } : element;
+    const groups = element ? s => elementBoxesAt(followed, s) : () => [[box]];
     return { index, tab: element ? element.tab : tab, effect, drawn, params, from: map.outputAt(start), until: end === Infinity ? map.duration : map.outputAt(end), groups };
   });
   return {

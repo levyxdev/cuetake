@@ -163,7 +163,7 @@ const CLOCK_SLACK_S = 0.05;
  * the probe's by Tab id), what the Director noted and what the recorder saw: every input and page load carries the Tab it happened in,
  * in that Tab's CSS pixels, and `front` events note which Tab is in front from when. `tabTitle` events
  * note each Tab's title and favicon (an index of `favicons`, its data URLs) as its page changed them, and
- * `switch` events each switch the Director glided to the tab strip for (ADR 0017). Each element a
+ * `switch` events each switch the Director glided to the tab strip for (ADR 0018). Each element a
  * Scenario masked is in `elements`, with its boxes over time, and each mask is a `mask` event.
  */
 export function timelineOf(take, stopped, observed, notes, startedAtMs) {

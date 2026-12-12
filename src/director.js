@@ -188,16 +188,19 @@ function focusedNotField(element, isTextField) {
 }
 // Built from source, so Playwright sends the page probe.js's textField with it.
 const focusedNotTextField = new Function('element', `return (${focusedNotField})(element, ${textField});`);
+// Whether an element has focus in its document or shadow root, or holds the element that has.
+const holdsFocus = element => { const active = element.getRootNode().activeElement; return !!active && (active === element || element.contains(active)); };
 
 /** How long after the voice said a word the Scenario may wait for it before `verify` warns. */
 const LATE_WORD_S = 0.2;
 
 const BOX_KEYS = ['x', 'y', 'width', 'height'];
+/** Whether a box in a page's CSS pixels lies wholly outside its `viewport`. */
+const offView = (box, viewport) => box.x + box.width <= 0 || box.y + box.height <= 0 || box.x >= viewport.width || box.y >= viewport.height;
 const isBox = box => box !== null && typeof box === 'object' && !isAppLocator(box) && BOX_KEYS.every(key => Number.isFinite(box[key]));
 /** What d.focus got instead of a box, and how to pass one. An App's locator is checked first: reading other properties of it throws. */
 function notBox(value) {
   if (isAppLocator(value)) return `the locator ${value}; an App's locator has no box to read, so pass the element's frame in Desktop points, as scripts/cuetake tree lists it`;
-  if (typeof value?.boundingBox === 'function') return `the locator ${value}; pass its box in CSS pixels, as d.focus(await locator.boundingBox()), or d.focus(await d.scroll(locator)) to scroll it into view first`;
   if (value === null) return 'null, as boundingBox() gives for an element that is hidden or gone';
   if (typeof value === 'object') return `{ ${BOX_KEYS.map(key => `${key}: ${value[key]}`).join(', ')} }`;
   return typeof value === 'string' ? `'${value}'` : String(value);
@@ -222,7 +225,8 @@ export const options = (value, key) => typeof value === 'number' ? { [key]: valu
  * waits, where the Cursor is hidden (`hidden`, { t, end? }) and where the Sound is heard (`heard`,
  * { t, end? }), timed from `startedAt` (epoch ms) and
  * noted in `notes`. `front()` is the Tab a focus target is in. `state.waited` turns true once the
- * Scenario first waits. `audible` names what is heard in its messages: the page, or the Apps (APPS).
+ * Scenario first waits or acts, as every action waits; until then `opening()` is true, and a span that
+ * hides something starts at 0, so it holds from the Take's first frame. `audible` names what is heard in its messages: the page, or the Apps (APPS).
  * `timelineSoFar()` gives a page Take's Timeline so far, as far as the camera needs it after a page
  * change (cameraFree), and `edit` the camera and Tabs settings the first Edit will hold.
  */
@@ -272,21 +276,25 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAU
    * Scenario can keep what is around the box in view. The camera is on it by then and stays `for` seconds, or
    * until `end()` is called on the shot it resolves to, then leaves at once; with neither, it stays until
    * something else takes the camera (camera.js). Without `at` it first waits until the camera may take
-   * it (cameraFree), so the Scenario awaits it before what should follow the camera's arrival.
+   * it (cameraFree), so the Scenario awaits it before what should follow the camera's arrival. The shot
+   * is in the Tab in front then, or, with `locate`, where `locate()` places it as the shot starts: the
+   * `{ box, tab }` of a locator a page's Director measures in place of `box`.
    */
-  function focus(box, opts) {
+  function focus(box, opts, locate = null) {
     const { at: given, for: seconds, zoom } = opts !== null && typeof opts === 'object' ? opts : opts === undefined ? {} : { at: opts };
     const shown = value => typeof value === 'string' ? `'${value}'` : value;
-    if (!isBox(box)) throw new Error(`d.focus needs a box { x, y, width, height } of finite numbers, but got ${notBox(box)}`);
+    if (!locate && !isBox(box)) throw new Error(`d.focus needs a box { x, y, width, height } of finite numbers, but got ${notBox(box)}`);
     if (given !== undefined && !Number.isFinite(given)) throw new Error(`d.focus needs its time in seconds as a finite number, not ${shown(given)}`);
     if (seconds !== undefined && !(typeof seconds === 'number' && seconds >= 0 && Number.isFinite(seconds))) throw new Error(`d.focus lasts a number of seconds of at least 0, not ${shown(seconds)}`);
     if (zoom !== undefined && !(typeof zoom === 'number' && zoom >= 1 && Number.isFinite(zoom))) throw new Error(`d.focus zooms to a number of at least 1, not ${shown(zoom)}`);
-    const shot = t => {
-      const target = { t, ...(seconds !== undefined && { until: t + seconds }), ...(zoom !== undefined && { zoom }), box: { x: box.x, y: box.y, width: box.width, height: box.height }, tab: front() };
+    const shot = (placed, t) => {
+      const { x, y, width, height } = placed.box, target = { t, ...(seconds !== undefined && { until: t + seconds }), ...(zoom !== undefined && { zoom }), box: { x, y, width, height }, tab: placed.tab };
       focusTargets.push(target);
       return { end() { if (target.until === undefined) target.until = Math.max(t, time()); } };
     };
-    return given === undefined ? cameraFree().then(() => shot(time())) : Promise.resolve(shot(given));
+    const place = async () => locate ? locate() : { box, tab: front() };
+    if (given !== undefined) return place().then(placed => shot(placed, given));
+    return cameraFree().then(async () => { const t = time(); return shot(await place(), t); });
   }
   /**
    * Runs `action`, a wait the viewer need not sit through, such as `() => reply.waitFor()`;
@@ -344,10 +352,12 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAU
   }
   /** The span the Cursor is hidden in now, if any. */
   const hiding = () => hidden.at(-1)?.end === undefined ? hidden.at(-1) : null;
-  /** Hides the Cursor in the Final from now until `showCursor`, or to the end. */
+  /** Whether the Scenario has yet to wait or act: the Director starts a moment into Capture, and what it hides now hides the Take from its first frame. */
+  const opening = () => !state.waited;
+  /** Hides the Cursor in the Final from now until `showCursor`, or to the end; while `opening()`, from 0, so the Take opens without it. */
   function hideCursor() {
     if (hiding()) throw new Error(`d.hideCursor was called while the Cursor is already hidden, since ${hiding().t.toFixed(2)} s; remove this call, or d.showCursor() before it`);
-    hidden.push({ t: time() });
+    hidden.push({ t: opening() ? 0 : time() });
   }
   /** Shows the Cursor again where it rests. */
   function showCursor() {
@@ -390,7 +400,7 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAU
     if (late > 0) await wait(late * 1000 * (state.forwarding?.rate ?? 1));
   }
   return {
-    state, wait, time, at, cameraFree, focus, fastForward, say, hideCursor, showCursor, assertCursorShown, cursorHidden: () => !!hiding(), unmute, mute, actionEnded,
+    state, opening, wait, time, at, cameraFree, focus, fastForward, say, hideCursor, showCursor, assertCursorShown, cursorHidden: () => !!hiding(), unmute, mute, actionEnded,
     /** Before a scroll: the camera is wide `response` before the page moves (camera.js), so it heads out only once the action is seen. */
     beforeScroll: () => actionSeen(edit.camera.response),
     /** Before the Take ends: the camera heads back wide `endWide` before it, only once the last action is seen. */
@@ -441,7 +451,7 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
       ],
     };
   };
-  const clock = clockOf({ startedAt, voiced, edit, timelineSoFar }, notes, () => tabs.front.id), { wait, time, focus, fastForward, say, hideCursor, showCursor } = clock;
+  const clock = clockOf({ startedAt, voiced, edit, timelineSoFar }, notes, () => tabs.front.id), { wait, time, fastForward, say, hideCursor } = clock;
   const pause = name => wait(pauseMs(name, speed, rand));
   /** Moves the front Tab's mouse; where its page cannot see the pointer, the Director notes the path itself. */
   async function point(front, x, y) {
@@ -462,12 +472,28 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
   // runs, a moment into Capture, so the Director notes it from Capture's start, where the Final draws it
   // from its first frame. A Cursor hidden from the start rests once an action shows it, so the page
   // reacts to no hover the viewer can't see.
+  let restNoted = false;
+  /** Notes that the cursor rests where the seed put it from Capture's start, so the Final draws it there from its first frame. */
+  const noteRest = ({ x, y }) => {
+    if (restNoted) return;
+    restNoted = true;
+    pointer.push([startedAt, x, y, first.id]);
+  };
   const firstRest = tabs.ready(first.page).then(async () => {
     if (clock.cursorHidden()) return;
-    const { x, y } = cursor;
+    const at = cursor;
     await rest(first);
-    pointer.push([startedAt, x, y, first.id]);
+    noteRest(at);
   }).catch(() => {});
+  /**
+   * Shows the Cursor again where it rests. One hidden before the cursor first rested has rested there all
+   * along in the Final, so it fades in there rather than appearing as the next action starts; the page's
+   * mouse is put there by that action.
+   */
+  function showCursor() {
+    clock.showCursor();
+    if (!placed) noteRest(cursor);
+  }
   /**
    * The Tab in front, once it records and the cursor rests on the page. The cursor follows a change of
    * Tab: it stays where it was over the window, so the new page's mouse is moved there, as converted
@@ -514,13 +540,20 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
   }
   /** The located target, refused unless it is in the Tab in front: a person can't click a tab they can't see. */
   async function located(locator, action) {
-    const front = await inFront();
+    return inTab(locator, await inFront(), `${action} target`);
+  }
+  /**
+   * `locator`, or the CSS selector, in the `front` Tab, refused when it is in a Tab behind or on a page
+   * Capture does not follow, naming `what` it is. A popup that closes itself after a click is still in
+   * front until it has closed.
+   */
+  function inTab(locator, front, what) {
     const target = typeof locator === 'string' ? front.page.locator(locator) : locator;
     if (target.page() !== front.page) {
       const tab = tabs.of(target.page());
       throw new Error(tab
-        ? `${action} target is in Tab ${tab.id}, behind the one in front; bring it in front first with d.switchTo(page)`
-        : `${action} target is on a page Capture does not follow; act on d.page, or on a page the demo opened`);
+        ? `${what} is in Tab ${tab.id}, behind Tab ${front.id} in front; bring it in front first with d.switchTo(page), or, when Tab ${front.id} closes itself, as a popup may after a click, wait until it has closed with await popup.waitForEvent('close')`
+        : `${what} is on a page Capture does not follow; use d.page, or a page the demo opened`);
     }
     return target;
   }
@@ -563,8 +596,15 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
       const { target, position, share } = await approach(locator, duration, 'Click');
       await pause('beforePress');
       if (share) await unblocked(target, share, 'Click');
-      // A person holds the button for a moment, so the Cursor's press shows. A popup may close itself on the click.
-      await target.click({ position, button, delay: pauseMs('press', speed, rand), force: !!share }).catch(error => { if (!target.page().isClosed()) throw error; });
+      else await target.click({ position, button, trial: true });
+      // The mouse, already where the Cursor landed, presses there, so the click returns without waiting for a
+      // page it loads, as Playwright's click would: a d.fastForward after it covers the load, and the next
+      // action the camera follows waits for the load anyway (cameraFree). A person holds the button for a
+      // moment, so the Cursor's press shows. A popup may close itself on the click.
+      const page = target.page();
+      await page.mouse.down({ button });
+      await wait(pauseMs('press', speed, rand));
+      await page.mouse.up({ button }).catch(error => { if (!page.isClosed()) throw error; });
       await pause('afterRelease');
     });
   }
@@ -583,18 +623,21 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
     await approach(locator, duration, 'Hover');
   }
   /**
-   * Clicks a field and types into it. `replace: true` first selects what the field holds, as a person
-   * does with Select All, so the first character replaces it and the field never shows empty; with no
-   * text, it empties the field. That Select All is typing, not a Shortcut (`replaced`).
+   * Types into a field, clicking it first unless it has focus already, or holds what has, as a person
+   * types on where the caret is, such as in a search a Shortcut opened. `replace: true` first selects
+   * what the field holds, as a person does with Select All, so the first character replaces it and the
+   * field never shows empty; with no text, it empties the field. That Select All is typing, not a
+   * Shortcut (`replaced`).
    */
   function type(locator, text, opts) {
     const { msPerChar = 70 / speed, replace = false, ...rest } = options(opts, 'msPerChar');
     return act(rest, async () => {
-      await click(locator, rest);
+      const focused = await (await located(locator, 'Type')).evaluate(holdsFocus);
+      if (!focused) await click(locator, rest);
       const { page } = await inFront(), chars = [...text], delays = typingDelays(text, msPerChar, rand);
       if (replace) {
-        const target = await located(locator, 'Type'), focused = await target.evaluate(focusedNotTextField);
-        if (focused) throw new Error(`d.type(${target}, { replace: true }) needs a text field, but after the click ${focused} has focus`);
+        const target = await located(locator, 'Type'), other = await target.evaluate(focusedNotTextField);
+        if (other) throw new Error(`d.type(${target}, { replace: true }) needs a text field, but ${focused ? '' : 'after the click '}${other} has focus`);
         await pause('beforeKey');
         const start = time();
         await page.keyboard.press('ControlOrMeta+A', { delay: pauseMs('press', speed, rand) });
@@ -635,7 +678,7 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
     const { effect, params, text } = maskOptions(opts);
     const target = typeof locator === 'string' ? tabs.front.page.locator(locator) : locator, tab = tabs.of(target.page());
     if (!tab) throw new Error('d.mask target is on a page Capture does not follow; mask on d.page, or on a page the demo opened');
-    const t = hides(effect) && !clock.state.waited ? 0 : time();
+    const t = hides(effect) && clock.opening() ? 0 : time();
     await tabs.ready(tab.page);
     const id = elements.length;
     const watch = () => target.evaluateAll((found, [id, text]) => window.__cuetakeProbe?.watch(id, found, text) ?? false, [id, passageToJson(text)]);
@@ -724,7 +767,7 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
       await pause('afterScroll');
     }
     const box = await boxOnPage(target), { viewport } = tabs.front;
-    if (!box || box.x + box.width <= 0 || box.y + box.height <= 0 || box.x >= viewport.width || box.y >= viewport.height) {
+    if (!box || offView(box, viewport)) {
       // Where everything ended, read with the box: the page may have moved during the pause after the wheel.
       const end = await scrollSteps(target, block, inline) ?? plan;
       const containers = begun.steps.map(step => ({ step, last: end.steps[step.index] }))
@@ -735,15 +778,35 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
     return box;
   }
   /**
+   * Puts the camera on a box in the CSS pixels of the Tab in front, or on a locator's box (a CSS
+   * selector works too) as it shows there when the shot starts (clockOf focus). A locator of a Tab
+   * behind is refused, as an action refuses it: its box would be framed over the Tab in front.
+   */
+  function focus(target, opts) {
+    const locator = typeof target === 'string' || (!isAppLocator(target) && typeof target?.boundingBox === 'function');
+    if (!locator && !isBox(target)) throw new Error(`d.focus needs a locator or a box { x, y, width, height } of finite numbers, but got ${notBox(target)}`);
+    return locator ? clock.focus(null, opts, () => locatedBox(target)) : clock.focus(target, opts);
+  }
+  /** A focused locator's box on the page in front, and that Tab, refused unless the box shows there. */
+  async function locatedBox(locator) {
+    const front = tabs.front, target = inTab(locator, front, "d.focus's locator");
+    const box = await boxOnPage(target);
+    if (!box) throw new Error(`d.focus(${target}) found no visible box for its element; wait until it shows, such as with await locator.waitFor()`);
+    if (offView(box, front.viewport)) throw new Error(`d.focus(${target}) found its element outside the page's view; scroll to it first with d.focus(await d.scroll(locator))`);
+    return { box, tab: front.id };
+  }
+  /**
    * Brings a Tab back in front, such as the one a closed tab's demo continues in. A tab of the window comes
    * in front as a person brings it: the Director glides to its tab in the strip, where the built-in chrome
    * draws it, presses it, and the window shows it as the button comes up. The browser's pointer cannot
    * reach the chrome, so the Director notes the glide it spent the time on (`switches`), and Render draws
-   * it onto the Edit's chrome (ADR 0017). The camera is wide before it glides, as before a scroll. A popup
+   * it onto the Edit's chrome (ADR 0018). The camera is wide before it glides, as before a scroll. A popup
    * window comes in front at once, the cursor staying where it was, and so does the tab the window already
    * shows beneath a popup in front, whose tab is already marked; a Tab in front needs nothing.
    */
   async function switchTo(page) {
+    // A switch of Tab is an action the viewer sees, though it need not wait.
+    clock.state.waited = true;
     const tab = tabs.of(page), all = tabs.list(), viewport = all[0].viewport;
     if (tab && tab === tabs.front) return;
     // The tab the window shows: the one in front, or the one beneath the popup in front.

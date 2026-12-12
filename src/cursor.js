@@ -18,10 +18,11 @@ export const CURSOR_FADE = 0.3;
 /**
  * The spans of the Final, in Final seconds, where the Cursor is hidden: each the Edit lists
  * (`cursorHidden`, in Source seconds, moved by `outputAt`), open to the end when it has none, and one
- * from `endWide` before the Take ends, as the camera heads back wide.
+ * from `endWide` before the Take ends, as the camera heads back wide. A span from Source 0 is open at
+ * its start too, so the Cursor is gone from the Final's first frame, through a Start card, with no fade-out.
  */
 export function cursorHiddenSpans(cursorHidden, outputAt, { duration, endWide }) {
-  return [...cursorHidden.map(({ start, end }) => ({ start: outputAt(start), end: end === undefined ? Infinity : outputAt(end) })), { start: duration - endWide, end: Infinity }];
+  return [...cursorHidden.map(({ start, end }) => ({ start: start === 0 ? -Infinity : outputAt(start), end: end === undefined ? Infinity : outputAt(end) })), { start: duration - endWide, end: Infinity }];
 }
 
 /** How hidden the Cursor is at Final time `t`, 0 shown to 1 gone: it fades out over `fade` after a span starts and back in over `fade` before it ends. */

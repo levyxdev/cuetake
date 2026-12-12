@@ -6,8 +6,8 @@
  * var(--fontSize); CueTake sets --accent, the Background's hue lit (the shader's uAccent), and --subtitleBand,
  * the 1080p pixels at the bottom the layout leaves to the Subtitles of the Start card's Lines. Fonts in
  * `files` are font families named by their key; images are custom properties holding url(), such as
- * var(--texture). The logo and each element of the words are given --layer, so the shader brings them in one
- * after another.
+ * var(--texture). The logo and each element of the words are given --layer, so the shader draws each on its
+ * own, with a halo of the accent under it.
  * Parameters: fontSize (the headline's), weight, color, shadow (a drop shadow), logoHeight, gap (between the
  * logo and the words).
  */
