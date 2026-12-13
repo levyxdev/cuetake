@@ -2,7 +2,7 @@
 // highlighted; a click on a link whose server takes 2.5 s, fast-forwarded through the full load; and a
 // last hold the Scenario chose. About 10 s of Final from 20 s of recording. Check:
 // - #118: the fast-forward covers the whole load to Settings, from the click on.
-// - #127: the `deadTime` the recording prints, against the ending hold the Scenario chose.
+// - #127: the `deadTime` the recording prints is empty: the ending is a Hold the Scenario chose, never Dead time.
 // Same Orbit fixture and Look as showcase.mjs, which this borrows.
 import { config as showcase } from './showcase.mjs';
 export { prepare } from './showcase.mjs';
