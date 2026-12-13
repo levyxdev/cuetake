@@ -5,8 +5,18 @@ import { fileURLToPath } from 'node:url';
 
 /** The title the demo page wears for an instant, so Chromium hands its tab to the recorder. */
 const CAPTURE_TITLE = '__cuetake_capture__';
-/** Chromium flags Capture needs: pick the tab with that title without asking. */
-export const captureArgs = [`--auto-select-tab-capture-source-by-title=${CAPTURE_TITLE}`];
+/**
+ * The features Playwright's own `--disable-features` turns off (its chromiumSwitches.ts). Chromium reads
+ * only the last `--disable-features`, so Capture's repeats them; a test fails when Playwright's list changes.
+ */
+const PLAYWRIGHT_DISABLED_FEATURES = ['AvoidUnnecessaryBeforeUnloadCheckSync', 'DestroyProfileOnBrowserClose', 'DialMediaRouteProvider', 'GlobalMediaControls', 'HttpsUpgrades', 'LensOverlay', 'MediaRouter', 'PaintHolding', 'ThirdPartyStoragePartitioning', 'BlockOriginHeaderModificationOnRedirect', 'Translate', 'AutoDeElevate', 'OptimizationHints', 'msForceBrowserSignIn', 'msEdgeUpdateLaunchServicesPreferredVersion'];
+/**
+ * Chromium flags Capture needs: pick the tab with that title without asking; and draw no "Debugger paused
+ * in another tab" over a Tab while Playwright holds a page it opened, as it holds each new page until it
+ * has attached to it: a popup shares its opener's renderer, which pauses the opener with it, and the Source
+ * would show that overlay for a frame. Without it the paused opener shows its last frame.
+ */
+export const captureArgs = [`--auto-select-tab-capture-source-by-title=${CAPTURE_TITLE}`, `--disable-features=${[...PLAYWRIGHT_DISABLED_FEATURES, 'ShowHudDisplayForPausedPages'].join(',')}`];
 /** The recorder's page, answered by its own route so it is a secure context that loads nothing else. */
 const RECORDER_ORIGIN = 'https://recorder.cuetake.invalid', RECORDER_URL = `${RECORDER_ORIGIN}/`;
 /** What the recorder page loads: its module (capture-page.js), the encoder choice and Mediabunny's bundle. */

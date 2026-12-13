@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { basename, dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
-import { contentType } from './styles.js';
+import { contentType, forRender } from './styles.js';
 
 /**
  * Render runs in a headless Chromium page (ADR 0001). Files reach the page through intercepted
@@ -312,6 +312,17 @@ export function measureLines(lines) {
   const files = {};
   const served = servedLines(lines, files);
   return withRenderPage({ files, what: 'measuring the Lines' }, page => page.evaluate(lines => window.cuetakeMeasure(lines), served));
+}
+
+/**
+ * The height in CSS px of the chrome the Edit's `frame` draws across a window `width` CSS px wide, 0 for
+ * none: measured by the render page's own code, so Capture lays out the Final as Render will, and the
+ * agent's drawing code runs only there. Refs resolve against `dir`.
+ */
+export async function chromeHeight(edit, dir, width) {
+  if (!edit.frame?.chrome) return 0;
+  const { edit: served, files } = forRender({ frame: { chrome: edit.frame.chrome } }, dir);
+  return withRenderPage({ files, what: 'measuring the chrome' }, page => page.evaluate(([item, width]) => window.cuetakeChromeHeight(item, width), [served.frame.chrome, width]));
 }
 
 /** A PNG of the Final, or of a Source, at `seconds`, for agents to look at without FFmpeg. */

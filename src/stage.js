@@ -61,25 +61,32 @@ export const pageBox = stage => inUnits(stage, stage.page);
 /** Where stage point `p` shows in the Final, in output pixels, under the camera `view`. */
 export const onScreen = (p, view, stage) => [(p[0] - view.x) * view.zoom + stage.width / 2, (p[1] - view.y) * view.zoom + stage.height / 2];
 
+/** A stage box ({ x, y, w, h }, stage pixels) in the window's CSS pixels, from the page's top left corner. */
+const inPageCss = (stage, { x, y, w, h }) => ({ x: (x - stage.page.x) / stage.scale, y: (y - stage.page.y) / stage.scale, width: w / stage.scale, height: h / stage.scale });
+
 /**
- * The stage's `zoomBox` in the window's CSS pixels, from the page's top left corner: what the camera shows
- * at zoom 1 and keeps inside as it zooms (camera.js cropAround), beside the page where it holds the chrome
- * or the Final around the window.
+ * The stage's `zoomBox` in the window's CSS pixels, from the page's top left corner: the View at zoom 1,
+ * which it never leaves as it zooms (camera.js viewAt), beside the page where it holds the chrome or the
+ * Final around the window.
  */
-export const zoomArea = stage => ({
-  x: (stage.zoomBox.x - stage.page.x) / stage.scale, y: (stage.zoomBox.y - stage.page.y) / stage.scale,
-  width: stage.zoomBox.w / stage.scale, height: stage.zoomBox.h / stage.scale,
-});
+export const zoomArea = stage => inPageCss(stage, stage.zoomBox);
 
-/** What the camera needs of the stage (final-camera.js), as Render reports it for verify: its `textScale` and its `zoomBox` (zoomArea). */
-export const cameraStage = stage => ({ textScale: textScale(stage), zoomBox: zoomArea(stage) });
+/** The window's box, its chrome included, in the window's CSS pixels from the page's top left corner: what the View keeps to wherever the window can fill it (camera.js viewAt). */
+export const windowArea = stage => inPageCss(stage, stage.window);
 
 /**
- * The camera for its crop (camera.js), the part of the stage's zoomBox it shows in window CSS pixels: the
+ * What the camera needs of the stage (final-camera.js), as Render reports it for verify: its `textScale`,
+ * and the bounds of the View (camera.js pageBounds), its `zoomBox` (zoomArea) and its `window` (windowArea).
+ */
+export const cameraStage = stage => ({ textScale: textScale(stage), zoomBox: zoomArea(stage), window: windowArea(stage) });
+
+/**
+ * The camera for its crop (camera.js), the View as a box of the stage's zoomBox in window CSS pixels: the
  * stage point at the Final's center and the zoom. The zoomBox whole, at zoom 1, shows the whole stage;
- * zoomed, the view fills the zoomBox: the whole stage, so the Background shows beside the page near its
- * edges, or the window's box, so nothing outside the window comes into view. A view in the window's box
- * is given as the full-Final view that draws the same there, which the compositor clips to the box.
+ * zoomed, the View fills the zoomBox: the whole stage, though at rest it keeps to the window wherever the
+ * window can fill it (camera.js viewAt), or the window's box, so nothing outside the window comes into
+ * view. A View in the window's box is given as the full-Final view that draws the same there, which the
+ * compositor clips to the box.
  */
 export function cameraView(crop, stage) {
   const box = stage.zoomBox, zoom = box.w / (crop.w * stage.scale);

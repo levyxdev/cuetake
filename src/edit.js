@@ -29,7 +29,7 @@ export const DEFAULT_STYLE = {
   // padding is a fraction of the short side, one number or [top, right, bottom, left]; radius is in 1080p pixels.
   // The window is centered inside the padding, or at its top with `align: 'top'`.
   frame: { padding: 0.03, radius: 12, chrome: { draw: 'browser' }, background: [{ shader: 'fluted' }], effects: [{ shader: 'shadow' }] },
-  // See camera.js. Each target is framed with `padding` CSS px around it, zooming at most `maxZoom`;
+  // See camera.js. Each target is framed with `padding` CSS px around it, to the edges of what the camera shows, zooming at most `maxZoom`;
   // a click, typing or drag zooms no further than shows its text at `textSize`, in 1080p pixels (the
   // frame's short side counted as 1080), an App's element whose font size Accessibility does not give
   // taken to hold `appTextSize` points of text. Zooms below `minZoom` stay wide. The camera sets off for

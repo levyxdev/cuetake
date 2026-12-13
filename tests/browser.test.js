@@ -11,7 +11,7 @@ import { maskWarnings } from '../src/masks.js';
 import { createDirector } from '../src/director.js';
 import { followTabs } from '../src/follow-tabs.js';
 import { timelineOf, recordScenario, renderTake, verifyTake } from '../src/pipeline.js';
-import { renderFinal, renderLoop, inspectFinal, inspectLoop, extractFrame, composePreview, closeRenderBrowser } from '../src/render.js';
+import { renderFinal, renderLoop, inspectFinal, inspectLoop, extractFrame, composePreview, closeRenderBrowser, chromeHeight } from '../src/render.js';
 import { loopPlan, loopFileProblems } from '../src/loop.js';
 import { merge, withDefaults } from '../src/edit.js';
 import { timeMap } from '../src/time-map.js';
@@ -801,6 +801,40 @@ test('Capture records each Tab the demo opens; the Director acts only in the one
   } finally { await cleanup(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 60_000);
 
+test('Capture keeps every feature Playwright turns off, and a page paused while its popup is held shows its last frame, not the paused overlay', async () => {
+  const server = await sites({ '/': '<body style="margin:0;background:rgb(220,30,30)"></body>', '/pop': '<body style="background:rgb(30,60,200)"><script>setInterval(() => {}, 20)</script></body>' });
+  const browser = await chromium.launch({ headless: true, channel: 'chromium', args: captureArgs });
+  try {
+    // Chromium reads only the last --disable-features, so Capture's must hold every one Playwright passes before it.
+    const version = await browser.newPage();
+    await version.goto('chrome://version');
+    const commandLine = (await version.locator('#command_line').textContent()).split(/\s+/);
+    await version.close();
+    const lists = commandLine.filter(arg => arg.startsWith('--disable-features=')).map(arg => arg.slice('--disable-features='.length).split(','));
+    expect(lists.length).toBeGreaterThan(1);
+    for (const list of lists) expect(lists.at(-1)).toEqual(expect.arrayContaining(list));
+    expect(lists.at(-1)).toContain('ShowHudDisplayForPausedPages');
+    const page = await (await browser.newContext({ viewport: { width: 320, height: 240 } })).newPage();
+    await page.goto(`http://127.0.0.1:${server.port}/`);
+    const own = await page.context().newCDPSession(page);
+    const shot = async () => (await own.send('Page.captureScreenshot')).data;
+    const before = await shot();
+    const [popup] = await Promise.all([page.waitForEvent('popup'), page.evaluate(() => { window.open('/pop', 'pop', 'popup,width=200,height=160'); })]);
+    await popup.waitForLoadState();
+    // Playwright holds a new popup only for a moment; pausing the popup in the debugger pauses its opener
+    // the same way, sharing its renderer, for as long as it takes to look.
+    const debug = await page.context().newCDPSession(popup);
+    await debug.send('Debugger.enable');
+    const paused = new Promise(resolve => debug.once('Debugger.paused', resolve));
+    await debug.send('Debugger.pause');
+    await paused;
+    await new Promise(done => setTimeout(done, 300));
+    const during = await shot();
+    await debug.send('Debugger.resume');
+    expect(during).toBe(before);
+  } finally { await browser.close(); server.close(); }
+}, 60_000);
+
 test('a Take that opens a new tab draws its tabs in the bar from its first frame, and d.switchTo glides to the tab and presses it before the window changes', async () => {
   const icon = encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#00c000"/></svg>');
   const server = await sites({
@@ -1511,7 +1545,8 @@ test('the Director masks a passage inside each element a locator matches: one bo
         </ul>
         <p id="late" style="position:absolute;left:10px;top:200px;width:40ch"></p>
       </div>`);
-    const ch = await page.evaluate(() => { const probe = document.createElement('span'); probe.style.cssText = 'font: 16px monospace; width: 1ch; display: inline-block'; document.body.append(probe); const width = probe.getBoundingClientRect().width; probe.remove(); return width; });
+    // One character's advance, from a run of 100: a box 1ch wide is rounded to Chromium's 1/64 px.
+    const ch = await page.evaluate(() => { const probe = document.createElement('span'); probe.style.font = '16px monospace'; probe.textContent = '0'.repeat(100); document.body.append(probe); const width = probe.getBoundingClientRect().width / 100; probe.remove(); return width; });
     const startedAtMs = Date.now();
     await installProbe(page);
     const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [] }, ran = new AbortController();
@@ -1548,27 +1583,29 @@ test('the Director masks a passage inside each element a locator matches: one bo
       const line = Math.floor((y - top) / 20);
       expect(height).toBeGreaterThan(14);
       expect(y - top - line * 20 + height).toBeLessThanOrEqual(20.5);
-      return [Math.round(x), line, Math.round(width)];
+      return [x, line, width];
     };
+    // A length to within half a pixel: Chromium places text in 1/64 px, so n characters can end a hair off n × ch.
+    const px = length => expect.closeTo(length, 0);
     // The wrapped passage: "144 FPS on" on the first line after "Up to ", "every display" from the start of the second.
     const [first] = samples(0), [[line1, line2]] = first.slice(1);
     expect(first.slice(1)).toHaveLength(1);
     expect(first[1]).toHaveLength(2);
     const [x1, top1, width1] = onLine(line1, 10);
-    expect([x1, top1]).toEqual([Math.round(10 + 6 * ch), 0]);
+    expect([x1, top1]).toEqual([px(10 + 6 * ch), 0]);
     // The space where the line wraps may count.
     expect(width1).toBeGreaterThanOrEqual(Math.floor(10 * ch));
     expect(width1).toBeLessThanOrEqual(Math.ceil(11 * ch));
-    expect(onLine(line2, 10)).toEqual([10, 1, Math.round(13 * ch)]);
+    expect(onLine(line2, 10)).toEqual([10, 1, px(13 * ch)]);
     // Scrolled 100 px up, then found again in the new paragraph at 400 px: 300 px down from where it was.
     expect(samples(0).some(([, [[, y]]]) => near(y, line1[1] - 100))).toBe(true);
     const [, [last1, last2]] = samples(0).at(-1);
-    expect([onLine(last1, 300), onLine(last2, 300)].map(([x, line]) => [x, line])).toEqual([[Math.round(10 + 6 * ch), 0], [10, 1]]);
+    expect([onLine(last1, 300), onLine(last2, 300)].map(([x, line]) => [x, line])).toEqual([[px(10 + 6 * ch), 0], [10, 1]]);
     // Every match in every element, in order: two in the first item, one in the second, none in the third.
     const emails = samples(1)[0].slice(1);
     expect(emails.map(match => match.length)).toEqual([1, 1, 1]);
     expect(emails.map(([box]) => onLine(box, 10))).toEqual([
-      [300, 0, Math.round(15 * ch)], [Math.round(300 + 20 * ch), 0, Math.round(15 * ch)], [Math.round(300 + 13 * ch), 1, Math.round(14 * ch)],
+      [300, 0, px(15 * ch)], [px(300 + 20 * ch), 0, px(15 * ch)], [px(300 + 13 * ch), 1, px(14 * ch)],
     ]);
     // Never in another case.
     expect(samples(2).every(sample => sample.length === 1)).toBe(true);
@@ -1576,7 +1613,7 @@ test('the Director masks a passage inside each element a locator matches: one bo
     const late = samples(3);
     expect(late[0]).toHaveLength(1);
     expect(late.at(-1).slice(1)).toHaveLength(1);
-    expect(onLine(late.at(-1)[1][0], 100)).toEqual([10, 0, Math.round(9 * ch)]);
+    expect(onLine(late.at(-1)[1][0], 100)).toEqual([10, 0, px(9 * ch)]);
     expect(maskWarnings(notes.masks.map(({ t, end, element, effect }) => ({ effect, element, start: t, ...(end != null && { end }) })), watched.map(w => ({ ...notes.elements[w.id], boxes: w.boxes })))).toEqual([
       "Mask 2 (cover from 0.00 s) found no 'fps' in locator('#fps') on the page during its span, so it drew nothing; check the passage and the locator, or when the passage shows",
     ]);
@@ -2093,6 +2130,23 @@ test('a Preview composes each Look over the Source exactly where Render would pl
 /** An Edit for a 320×240 viewport in a 540×960 Final under the vertical Look's frame, with a band 240 px tall above the window. */
 const titled = title => bare({ output: { width: 540, height: 960 }, frame: { padding: [4 / 9, 0.03, 4 / 9, 0.03], align: 'top' }, title });
 
+test('Capture measures the chrome as Render draws it: each built-in, an image at the window\'s width, and none', async () => {
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-chrome-'));
+  try {
+    const framed = chrome => ({ frame: { chrome } });
+    expect(await chromeHeight(framed({ draw: 'browser' }), dir, 1440)).toBe(44);
+    expect(await chromeHeight(framed({ draw: 'macos-dark' }), dir, 1440)).toBe(28);
+    expect(await chromeHeight(framed(false), dir, 1440)).toBe(0);
+    // Agent-written drawing code runs only in the render page; its height may be a function of its params.
+    await fs.writeFile(join(dir, 'bar.js'), 'export const height = params => params.tall ? 60 : 30; export function draw() {}');
+    expect(await chromeHeight(framed({ draw: 'bar.js', tall: true }), dir, 1440)).toBe(60);
+    // An image 400×20 drawn across a window 1200 wide is 60 tall, unless the item gives its height.
+    await fs.writeFile(join(dir, 'bar.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="20"><rect width="400" height="20" fill="#ddd"/></svg>');
+    expect(await chromeHeight(framed({ image: 'bar.svg' }), dir, 1200)).toBe(60);
+    expect(await chromeHeight(framed({ image: 'bar.svg', height: 36 }), dir, 1200)).toBe(36);
+  } finally { await fs.rm(dir, { recursive: true, force: true }); }
+}, 60_000);
+
 test('a Preview draws the Title in the band above the window, styled by its stylesheet, and none under the default styling', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-title-preview-'));
   const browser = testBrowser();
@@ -2129,9 +2183,10 @@ test('Render draws the Title from the Edit\'s words outside the camera, rising i
     expect(wide.filter(Boolean).length).toBeGreaterThan(10);
     expect(rising).not.toEqual(wide);
     expect(zoomed).toEqual(wide);
-    // The camera did zoom: the red square it framed moved to the middle of the Final.
-    const [middleWide] = await pixelsAt(browser, await extractFrame(outputPath, 0.05), [[270, 480]]);
-    const [middleZoomed] = await pixelsAt(browser, await extractFrame(outputPath, 1.2), [[270, 480]]);
+    // The camera did zoom: the red square it framed, too near the page's right edge to be centered, moved to
+    // just right of the Final's middle, 286 to 350 across, with the window's right edge on the Final's.
+    const [middleWide] = await pixelsAt(browser, await extractFrame(outputPath, 0.05), [[318, 480]]);
+    const [middleZoomed] = await pixelsAt(browser, await extractFrame(outputPath, 1.2), [[318, 480]]);
     expect(middleWide[0]).toBeLessThan(60); expect(middleZoomed[0]).toBeGreaterThan(120);
     // Other words in the Edit render other pixels.
     await renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline, ...forRender(titled({ css: 'title', html: 'Ship', sweep: 0 }), dir) });

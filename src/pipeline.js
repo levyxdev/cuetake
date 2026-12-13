@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { doctor } from './environment.js';
 import { z } from 'zod';
 import { startRecording, getRecordingPage, beginCapture, stopRecording, cleanup } from './recorder.js';
-import { renderFinal, renderLoop, inspectFinal, inspectLoop, composePreview, measureLines } from './render.js';
+import { renderFinal, renderLoop, inspectFinal, inspectLoop, composePreview, measureLines, chromeHeight } from './render.js';
 import { outputSize, atShortSide } from './stage.js';
 import { resolveAuthProfile } from './auth.js';
 import { FINISH, createDirector } from './director.js';
@@ -284,6 +284,10 @@ function refuseForApp(given, options) {
 
 /** Captures a start page: the Tabs' Sources, capture.json and poster.png in `dir`; returns the Timeline, the Director's notes and the evidence. */
 async function capturePage(scenario, config, dir, { authState, headed, voiced }) {
+  // The camera, Tabs, frame and output as the first Edit will hold them (createEdit), and the chrome as
+  // Render will draw it, so the Director paces the actions for that camera.
+  const edit = withDefaults({ camera: config.camera, tabs: config.tabs, frame: config.frame, output: config.output });
+  const chrome = await chromeHeight(edit, dir, config.viewport.width);
   try {
     const session = await startRecording(config.url, {
       ...config.viewport, ...config.capture, outputDir: dir, deferCapture: true, storageState: authState, headed,
@@ -295,9 +299,7 @@ async function capturePage(scenario, config, dir, { authState, headed, voiced })
     const startedAtMs = Date.parse(capture.startedAt);
     const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], elements: [], masks: [] };
     const ran = new AbortController();
-    // The camera, Tabs, frame and output as the first Edit will hold them (createEdit), so the Director paces the actions for that camera.
-    const edit = withDefaults({ camera: config.camera, tabs: config.tabs, frame: config.frame, output: config.output });
-    const director = createDirector(capture.tabs, { startedAt: startedAtMs, fps: config.capture.fps, voiced, ...config.director, signal: ran.signal, edit }, notes);
+    const director = createDirector(capture.tabs, { startedAt: startedAtMs, fps: config.capture.fps, voiced, ...config.director, signal: ran.signal, edit, chrome }, notes);
     const evidence = await scenario.run(director).then(async evidence => { await director[FINISH](); return evidence; }).finally(() => ran.abort());
     await capture.tabs.started();
     await capture.tabs.front.page.screenshot({ path: join(dir, 'poster.png') });
@@ -327,6 +329,10 @@ async function captureApp(scenario, config, dir, { voiced, useRunning, fit }) {
   try {
     config.capture.resolutionScale = desktop.ready.scale;
     const viewport = { width: desktop.ready.desktop.width, height: desktop.ready.desktop.height };
+    // The camera, frame and output as the first Edit will hold them (createEdit), and the chrome as Render
+    // will draw it, none unless the Scenario names one, so the Director paces its glides for that camera.
+    const edit = withDefaults({ camera: config.camera, frame: { chrome: false, ...config.frame }, output: config.output });
+    const chrome = await chromeHeight(edit, dir, viewport.width);
     const apps = given.map((app, i) => ({ ...app, name: desktop.ready.apps[i].name, bundle: desktop.ready.apps[i].bundle }));
     if (scenario.prepare) {
       const arranged = appLocators(desktop, apps, { arrange: true });
@@ -337,9 +343,7 @@ async function captureApp(scenario, config, dir, { voiced, useRunning, fit }) {
     const startedAtMs = await desktop.start();
     const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [], elements: [], masks: [] };
     const ran = new AbortController();
-    // The camera, frame and output as the first Edit will hold them (createEdit), so the Director paces its glides for that camera.
-    const edit = withDefaults({ camera: config.camera, frame: { chrome: false, ...config.frame }, output: config.output });
-    const director = createAppDirector({ startedAt: startedAtMs, fps, voiced, ...config.director, helper: desktop, apps, signal: ran.signal, edit, viewport }, notes);
+    const director = createAppDirector({ startedAt: startedAtMs, fps, voiced, ...config.director, helper: desktop, apps, signal: ran.signal, edit, chrome, viewport }, notes);
     const evidence = await scenario.run(director).then(async evidence => { await director[FINISH](); return evidence; }).finally(() => ran.abort());
     const stopped = await desktop.stop();
     const { width, height } = stopped.size;

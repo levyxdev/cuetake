@@ -81,9 +81,10 @@ const NO_SOUND = 'has nothing to hear: this Mac records no Sound of Apps, since 
  * when masks stop following their locators. Each click and drag notes `setOff`, when the Cursor set off
  * for it: the Cursor's glide to what the camera moves for takes as long as the camera takes to come to
  * rest, as `edit` (the camera, frame and output the first Edit will hold) moves it over the Desktop of
- * `viewport` points (ADR 0019).
+ * `viewport` points, below the `chrome` Render draws above it, its height in points (render.js
+ * chromeHeight), none by default (ADR 0019).
  */
-export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 1, seed = 1, helper: desktop, apps = [], signal, switchTimeout = SWITCH_TIMEOUT_MS, edit = DEFAULT_STYLE, viewport = null }, notes) {
+export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 1, seed = 1, helper: desktop, apps = [], signal, switchTimeout = SWITCH_TIMEOUT_MS, edit = DEFAULT_STYLE, chrome = 0, viewport = null }, notes) {
   const { elements = [], masks = [], scrolls = [], searches = [] } = notes;
   Object.assign(notes, { elements, masks, scrolls, searches });
   const clock = clockOf({ startedAt, voiced, audible: APPS }, notes, () => 0), { wait, time } = clock;
@@ -127,11 +128,11 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
       if (follow === false) notes.wide.push({ start, end: time() });
     }
   }
-  // The camera as Render will lay out the Final (stage.js cameraStage), with no chrome.
+  // The camera as Render will lay out the Final (stage.js cameraStage), with the chrome it draws.
   // The Timeline so far is the Desktop's, of `viewport` points, as one Tab; without a viewport the Director paces no glide by the camera.
   const timelineSoFar = () => ({ viewport, tabs: [{ id: 0, opener: null, viewport }], windows: true, events: [...notes.events, ...scrolls.map(({ t, end }) => ({ type: 'scroll', t, end }))].map(event => ({ ...event, tab: 0 })) });
   const { glideMs, seenWhole } = pressPace({
-    clock, edit, stage: viewport && cameraStage(layout(edit, viewport, 0)), speed, rand,
+    clock, edit, stage: viewport && cameraStage(layout(edit, viewport, chrome)), speed, rand,
     focus: notes.focus, wide: notes.wide, timelineSoFar, following: () => following && !!viewport,
   });
   /** How long the Cursor's glide from where it is to `to` takes, in ms, for `aim` (pressPace glideMs). */

@@ -1740,6 +1740,9 @@ window.cuetakeInspectGif = async url => {
   } finally { decoder.close(); }
 };
 
+/** The height in CSS px of the chrome `item` (forRender) drawn across a window `width` CSS px wide, as Render draws it (loadChrome); 0 for none. */
+window.cuetakeChromeHeight = async (item, width) => item ? (await loadChrome(item, width)).height : 0;
+
 /** Each Line's audio duration in seconds, for the Director to hold each Line while it is spoken. */
 window.cuetakeMeasure = async lines => {
   const buffers = await decodeLines(lines);
