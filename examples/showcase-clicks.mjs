@@ -24,7 +24,7 @@ export const config = { ...showcase, name: 'showcase-clicks' };
 export async function run(d) {
   const page = d.page;
   await d.mask(page.locator('.email'));
-  await d.wait(800);
+  await d.wait(200);
 
   // Board: a route without a reload, from a link the camera zooms into.
   await d.click(page.getByRole('link', { name: 'Board' }));
