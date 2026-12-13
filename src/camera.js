@@ -214,7 +214,7 @@ export function settleSeconds(camera) {
 }
 
 /** The share of `response` the smallest move takes, so even a nudge eases in and out rather than snapping. */
-const LEAST_MOVE = 0.4;
+const LEAST_MOVE = 0.3;
 
 /**
  * The share of `response` a move of the camera takes, from `from` to `to` (springs' { x, y, z }: center

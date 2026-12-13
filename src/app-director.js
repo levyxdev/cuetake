@@ -132,8 +132,8 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
   }
   // What the camera needs of the stage, as Render will lay out the Final (stage.js cameraStage), with no chrome.
   const stage = viewport && cameraStage(layout(edit, viewport, 0));
-  /** About how long a person pauses on a target before pressing, to place the press when asking whether the camera moves for it. */
-  const PRESS_AFTER_S = 0.12;
+  /** How long a person pauses on a target before pressing, without its jitter, to place the press when asking how the camera moves for it. */
+  const PRESS_AFTER_S = pauseMs('beforePress', speed, () => 0.5) / 1000;
   /**
    * How long the Cursor's glide from where it is to `to` takes, in ms, for an action the camera follows
    * on `box` (whose text is `fontSize` points, when known): a person's (motion.js), or, when the camera's

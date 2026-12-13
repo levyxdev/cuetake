@@ -560,8 +560,8 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
   // What the camera needs of the stage, as Render will lay out the Final (stage.js cameraStage), the
   // built-in chrome's height taken for any chrome the Edit draws.
   const stage = cameraStage(layout(edit, first.viewport, edit.frame?.chrome ? barHeight : 0));
-  /** About how long a person pauses on a target before pressing, to place the press when asking whether the camera moves for it. */
-  const PRESS_AFTER_S = 0.12;
+  /** How long a person pauses on a target before pressing, without its jitter, to place the press when asking how the camera moves for it. */
+  const PRESS_AFTER_S = pauseMs('beforePress', speed, () => 0.5) / 1000;
   /**
    * How long the Cursor's glide from where it is to `to` takes, in ms, for an action the camera follows
    * on `box` in Tab `tab` (whose text is `fontSize` CSS px, when known): a person's (motion.js), or, when
@@ -637,9 +637,9 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
     const { duration, button = 'left', ...rest } = options(opts, 'duration');
     return act(rest, async () => {
       const { target, box, tab, fontSize, setOff, position, share } = await approach(locator, duration, 'Click');
-      await pause('beforePress');
-      if (share) await unblocked(target, share, 'Click');
-      else await target.click({ position, button, trial: true });
+      // A person's pause on the target, during which the Director checks what the press will hit, as
+      // Playwright's click does, so the Cursor rests only the pause unless the check takes longer.
+      await Promise.all([pause('beforePress'), share ? unblocked(target, share, 'Click') : target.click({ position, button, trial: true })]);
       // The mouse, already where the Cursor landed, presses there, so the click returns without waiting for a
       // page it loads, as Playwright's click would: a d.fastForward after it covers the load, and the next
       // action the camera follows waits for the load anyway (cameraFree). A person holds the button for a
