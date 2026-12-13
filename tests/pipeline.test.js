@@ -3770,6 +3770,10 @@ test('d.wait and d.at are Holds the Timeline keeps, but the Director\'s own paus
   expect(holds[0].end - holds[0].t).toBeCloseTo(0.2, 1);
   expect(holds[1].t).toBeCloseTo(typed, 1);
   expect(holds[1].end).toBeCloseTo(typed + 0.3, 1);
+  // A wait that asks for no time holds nothing, so it never splits a still span in two.
+  await d.wait(0);
+  await d.at(0.1);
+  expect(notes.held).toHaveLength(2);
 });
 
 test('in a Take of Apps, the Cursor glides to a click as long as the camera takes to come to rest on it, and no longer for a nudge', async () => {

@@ -319,8 +319,16 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAU
     finally { forwarded.push({ t: state.forwarding.t, end: time(), rate, ...(badge !== undefined && { badge }) }); state.forwarding = null; }
   }
   const at = seconds => wait(seconds * 1000 - (Date.now() - startedAt));
-  /** Waits on `until`, a wait the Scenario chose (`d.wait`, `d.at`), noting it as a Hold, which is never Dead time. */
-  const hold = async until => { const t = time(); await until; held.push({ t, end: time() }); };
+  /**
+   * Waits `seconds`, a wait the Scenario chose (`d.wait`, `d.at`), noting it as a Hold, which is never Dead time.
+   * One that asks for no time holds nothing, so it never splits a still span in two.
+   */
+  const hold = async seconds => {
+    if (!(seconds > 0)) return wait(0);
+    const t = time();
+    await wait(seconds * 1000);
+    held.push({ t, end: time() });
+  };
   /**
    * Starts a Line. With a Narration it holds for the Line's audio, so the picture follows the voice.
    * The promise's `word(text)` resolves when the voice reaches `text`, each looked for after the last.
@@ -408,7 +416,7 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAU
   return {
     state, opening, wait, time, finalSoFar,
     /** `d.wait` and `d.at`: the Holds the Scenario chose. */
-    holdFor: ms => hold(wait(ms)), holdUntil: seconds => hold(at(seconds)),
+    holdFor: ms => hold(ms / 1000), holdUntil: seconds => hold(seconds - time()),
     cameraFree, focus, fastForward, say, hideCursor, showCursor, assertCursorShown, cursorHidden: () => !!hiding(), unmute, mute, actionEnded,
     /** Before a scroll: the camera is wide `response` before the page moves (camera.js), so it heads out only once the action is seen. */
     beforeScroll: () => actionSeen(edit.camera.response),
