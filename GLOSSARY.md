@@ -100,6 +100,10 @@ _Avoid_: redaction, blur box
 What fills the Final around the window: a list of image and shader layers, each drawn over the one before. It stays still while the camera moves the window over it.
 _Avoid_: backdrop, wallpaper, gradient
 
+**View**:
+What the camera shows at a moment: at zoom 1, the wide shot, the whole Final, or the window's box under a Look that zooms inside it; zoomed N times, a part of that 1/N as wide and as tall, kept to the window wherever the window can fill it. A Target is framed, and the Cursor followed, against the View, not against the page.
+_Avoid_: crop, visible area
+
 **Title**:
 The words a Take shows above the window throughout it, such as the demo's name, rising into place as the Take starts, after any Start card, and leaving with the Take for an End card, styled and animated by the Look.
 _Avoid_: heading, headline, caption

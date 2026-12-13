@@ -40,14 +40,14 @@ const cursorMoves = pointer => pointer.slice(1).flatMap(([t, x, y, tab], i) => {
  * The Dead time of a Take, from its Timeline, its Edit (with defaults), the Final's time map and the Take's
  * Lines placed in the Final (`{ start, duration }`): each span of at least DEAD_TIME_MIN of the Take in the Final with no
  * Line, no Sound heard, the Cursor still (no move, press, typing or Shortcut), the camera still as Render
- * moved it (final-camera.js, with the `stage` Render reported, its `textScale` and `zoomBox`), no `d.focus` shot the camera frames, spotlight, highlight or Fast-forward,
+ * moved it (final-camera.js, with the `stage` Render reported, its `textScale`, `zoomBox` and `window`), no `d.focus` shot the camera frames, spotlight, highlight or Fast-forward,
  * and no Hold, which the Scenario chose. Each span
  * is `final` and `source` `{ start, end }`, to the hundredth.
  */
 export function deadTime(timeline, edit, map, lines, stage = {}) {
   const spansOf = types => timeline.events.filter(event => types.includes(event.type)).map(({ t, end }) => ({ start: t, end: end ?? t }));
   const shortcuts = retimed(edit.shortcuts, map), { fps } = edit.output;
-  const camera = finalCamera(timeline, edit, map, stage), zoomBox = stage.zoomBox ?? { width: timeline.viewport.width };
+  const camera = finalCamera(timeline, edit, map, stage);
   // What the viewer listens to, watches or looks at, and what the Scenario held on, in Final seconds.
   const busy = [
     ...lines.map(({ start, duration }) => ({ start, end: start + duration })),
@@ -55,7 +55,7 @@ export function deadTime(timeline, edit, map, lines, stage = {}) {
     ...retimed([...cursorMoves(timeline.pointer), ...spansOf(['click', 'drag', 'type', 'hold'])], map, ['start', 'end']),
     ...shortcuts.map(({ t }) => ({ start: t, end: t })),
     ...keycapTrack(shortcuts, edit.keycaps).shows.map(({ t, end }) => ({ start: t, end })),
-    ...cameraMoves(camera.crops(fps), fps, zoomBox),
+    ...cameraMoves(camera.crops(fps), fps, camera.bounds.zoomBox),
     ...camera.segments.flatMap(segment => segment.targets).filter(target => target.still),
     ...maskTrack(edit.masks, timeline.elements, map).spans.filter(mask => !hides(mask.effect)),
     ...map.spans,

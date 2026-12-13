@@ -13,15 +13,23 @@
  * navigation as it starts, once the click that brought it is seen whole, and rests wide once the new
  * page has loaded.
  *
- * Everything here is in CSS pixels of the captured viewport and seconds of the Final.
+ * The camera measures against the View, what it shows (`bounds`): at zoom 1 its `zoomBox`, the whole
+ * Final or the window's box, and zoomed in N times a part of it 1/N as wide and as tall, kept to the
+ * `window` (page and chrome) wherever the window can fill it, so near the page's edges the page meets
+ * the Final's edge rather than the Background showing beside it. A target is framed with `padding`,
+ * a later one counts as in view with `margin`, and the cursor is followed, against the View; the page
+ * size never stands in for it.
+ *
+ * Everything here is in CSS pixels of the captured viewport, from the page's top left corner, and
+ * seconds of the Final.
  */
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const SAFE_AREA = 0.8; // while zoomed, the cursor stays within this central fraction of the view
 
-/** The zoom that frames `box` with `padding` on every side, between 1 and `maxZoom`. */
-export function fitZoom(box, viewport, { maxZoom, padding }) {
-  return clamp(Math.min(viewport.width / (box.width + 2 * padding), viewport.height / (box.height + 2 * padding)), 1, maxZoom);
+/** The zoom whose View frames `box` with `padding` on every side, between 1 and `maxZoom`. */
+export function fitZoom(box, { zoomBox }, { maxZoom, padding }) {
+  return clamp(Math.min(zoomBox.width / (box.width + 2 * padding), zoomBox.height / (box.height + 2 * padding)), 1, maxZoom);
 }
 
 /**
@@ -30,8 +38,8 @@ export function fitZoom(box, viewport, { maxZoom, padding }) {
  * Final, `textScale` being 1080p pixels a CSS pixel at zoom 1. With the zoom no higher than the text
  * needs, what is around the action stays in view. One whose font size is unknown is framed whole.
  */
-export function actionZoom(target, viewport, camera, textScale) {
-  const fit = fitZoom(target.box, viewport, camera);
+export function actionZoom(target, bounds, camera, textScale) {
+  const fit = fitZoom(target.box, bounds, camera);
   return target.fontSize > 0 && textScale > 0 ? Math.min(fit, camera.textSize / (target.fontSize * textScale)) : fit;
 }
 
@@ -41,20 +49,42 @@ function inside(x, y, zoom, area) {
   return { x: clamp(x - w / 2, area.x, area.x + area.width - w), y: clamp(y - h / 2, area.y, area.y + area.height - h), w, h };
 }
 
-/** The viewport whole, as an area from its top left corner: the zoom box of a camera that zooms inside the viewport. */
+/** The viewport whole, as an area from its top left corner. */
 const whole = viewport => ({ x: 0, y: 0, width: viewport.width, height: viewport.height });
 
 /**
- * What the camera shows framing (x, y) at `zoom`: the viewport's crop around it, kept inside the viewport,
- * and around that crop's center the part of `zoomBox` the zoom shows, kept inside `zoomBox`. `zoomBox` is
- * what the camera shows at zoom 1, in the viewport's CSS pixels from its top left corner (stage.js
- * zoomArea): the viewport, or a box around it holding the chrome and the Final's edges, which the camera
- * shows beside the page only as far as it must to keep inside it. Its zoom is zoomBox's width over its own.
+ * The bounds of the View for a page shown with nothing around it, as when the page fills the Final: the
+ * View at zoom 1 (`zoomBox`) and the `window` it keeps to are both the viewport. Render's come from the
+ * stage (stage.js cameraStage), where the View at zoom 1 holds the chrome and the Final around the window.
  */
-export function cropAround(x, y, zoom, viewport, zoomBox = whole(viewport)) {
+export const pageBounds = viewport => ({ zoomBox: whole(viewport), window: whole(viewport) });
+
+/**
+ * Where a View `size` long along one axis starts, centered on `center` as nearly as it may be: inside
+ * the window's span (`from`, `length`) when it fits there; when it is longer, covering the window whole
+ * with as little beside it as it can; and always inside the span of the View at zoom 1 (`box`).
+ */
+function along(center, size, window, box) {
+  const low = Math.min(window.from, window.from + window.length - size), high = Math.max(window.from, window.from + window.length - size);
+  return clamp(clamp(center - size / 2, low, high), box.from, box.from + box.length - size);
+}
+
+/**
+ * The View framing (x, y) at `zoom`: the part of the View at zoom 1 (`zoomBox`) the zoom shows, 1/zoom as wide
+ * and as tall, centered on (x, y) as nearly as the `window` lets it: kept inside the window along a side
+ * where it fits there, and covering the window whole along one where it does not, so it shows what lies
+ * beside the window, the Background or the chrome, only as far as it must. Its zoom is the `zoomBox`'s
+ * width over its own.
+ */
+export function viewAt(x, y, zoom, { zoomBox, window }) {
   zoom = Math.max(1, zoom);
-  const crop = inside(x, y, zoom, whole(viewport));
-  return inside(crop.x + crop.w / 2, crop.y + crop.h / 2, zoom, zoomBox);
+  const w = zoomBox.width / zoom, h = zoomBox.height / zoom;
+  const span = (box, key, size) => ({ from: box[key], length: box[size] });
+  return {
+    x: along(x, w, span(window, 'x', 'width'), span(zoomBox, 'x', 'width')),
+    y: along(y, h, span(window, 'y', 'height'), span(zoomBox, 'y', 'height')),
+    w, h,
+  };
 }
 
 /**
@@ -94,7 +124,7 @@ export function cropAround(x, y, zoom, viewport, zoomBox = whole(viewport)) {
  * Cursor has sprung back from it) heads in no sooner than its end, even one that would head in `lead`
  * before it, as something the App focused just after a click.
  */
-export function zoomSegments(targets, viewport, camera, duration, { switched = [], navigations = [], scrolls = [], hidden = [], pressed = [], textScale } = {}) {
+export function zoomSegments(targets, bounds, camera, duration, { switched = [], navigations = [], scrolls = [], hidden = [], pressed = [], textScale } = {}) {
   const { hold, chainGap, minZoom, maxZoom, endWide, response } = camera;
   const last = duration - endWide;
   const breaks = [
@@ -119,13 +149,13 @@ export function zoomSegments(targets, viewport, camera, duration, { switched = [
   // (`after`), and when it leaves.
   const kinds = {
     shot: {
-      fit: target => fitZoom(target.box, viewport, camera),
+      fit: target => fitZoom(target.box, bounds, camera),
       zoom: fit => fit < minZoom ? 1 : fit,
       after: segment => segment.targets[0].t,
       leaves: target => target.until ?? Infinity,
     },
     automatic: {
-      fit: target => actionZoom(target, viewport, camera, textScale),
+      fit: target => actionZoom(target, bounds, camera, textScale),
       zoom: fit => fit < minZoom ? null : fit,
       after: segment => Math.min(segment.targets[0].until ?? segment.targets[0].t, segment.end),
       leaves: target => Math.max(target.t, target.until ?? target.t) + hold,
@@ -225,13 +255,13 @@ const LEAST_MOVE = 0.3;
  * The share of the largest move's time (settleSeconds) a move of the camera takes, from `from` to `to`
  * (springs' { x, y, z }: center in CSS px, log-zoom), and so the share of `response` its springs' pace
  * is: the larger of how far it zooms, as a share of zooming from wide to `maxZoom`, and how far the
- * page slides across the Final, as a share of its width, gives its size, 0 to 1; a move's time grows
+ * page slides across the View, as a share of its width at zoom 1, gives its size, 0 to 1; a move's time grows
  * with the square root of its size, from LEAST_MOVE for a nudge to the whole for a zoom in from wide,
  * so a short move is quick and a long one is not rushed.
  */
-function moveShare(camera, from, to, viewport) {
+function moveShare(camera, from, to, { zoomBox }) {
   const zoomed = Math.abs(to.z - from.z) / Math.log(camera.maxZoom) || 0;
-  const slid = Math.hypot(to.x - from.x, to.y - from.y) * Math.exp(Math.max(from.z, to.z)) / viewport.width;
+  const slid = Math.hypot(to.x - from.x, to.y - from.y) * Math.exp(Math.max(from.z, to.z)) / zoomBox.width;
   return LEAST_MOVE + (1 - LEAST_MOVE) * Math.sqrt(clamp(Math.max(zoomed, slid), 0, 1));
 }
 
@@ -240,15 +270,15 @@ function moveShare(camera, from, to, viewport) {
  * cameraTrack moves it: as long as its size asks (moveShare). The Cursor's glide to a target the camera
  * moves for takes at least as long (director.js), so the camera has come to rest by the press.
  */
-export const moveSeconds = (camera, from, to, viewport) => settleSeconds(camera) * moveShare(camera, from, to, viewport);
+export const moveSeconds = (camera, from, to, bounds) => settleSeconds(camera) * moveShare(camera, from, to, bounds);
 
 /**
- * Where the springs head for an intent ({ x, y, zoom }): the center of what the camera shows resting
- * on it, a crop of `zoomBox` (cropAround), and its log-zoom.
+ * Where the springs head for an intent ({ x, y, zoom }): the center of the View resting on it
+ * (viewAt), and its log-zoom.
  */
-export function aimOf({ x, y, zoom }, viewport, zoomBox = whole(viewport)) {
-  const crop = cropAround(x, y, zoom, viewport, zoomBox);
-  return { x: crop.x + crop.w / 2, y: crop.y + crop.h / 2, z: Math.log(zoom) };
+export function aimOf({ x, y, zoom }, bounds) {
+  const view = viewAt(x, y, zoom, bounds);
+  return { x: view.x + view.w / 2, y: view.y + view.h / 2, z: Math.log(zoom) };
 }
 
 /**
@@ -258,30 +288,32 @@ export function aimOf({ x, y, zoom }, viewport, zoomBox = whole(viewport)) {
  */
 export const wideFor = ({ start, end }, camera) => ({ start, end: Math.max(start + easeOutSeconds(camera), end) + camera.rest });
 
-/** The center nearest `center` whose view, `half` wide on each side, holds `low` to `high`, or their middle when the view is too small to hold them. */
+/** The center nearest `center` whose View, `half` wide on each side, holds `low` to `high`, or their middle when the View is too small to hold them. */
 const reach = (center, low, high, half) => high - low > 2 * half ? (low + high) / 2 : clamp(center, high - half, low + half);
 
 /**
  * Where the camera wants to be (center and zoom) before spring smoothing, asked frame by frame in time
  * order. It centers on a segment's first target, then moves only as far as each later target, with
- * `margin`, or the cursor needs to stay in view, so actions in one area play out under a still
+ * `margin`, or the cursor needs to stay in the View, so actions in one area play out under a still
  * camera. It follows the cursor only once the cursor has reached the latest target's box, with
  * `margin`, so the camera never lurches toward where the cursor rested before; while a shot (`still`)
- * is the latest target, it never follows, so the view stays on that box
- * wherever the cursor rests. `heading` names what it heads for: the target, or null for the wide shot.
- * `pointerAt(t)` may be null.
+ * is the latest target, it never follows, so the View stays on that box
+ * wherever the cursor rests. Each center is where the View rests (viewAt), so near the window's
+ * edges it is no nearer them than the View lets it be. `heading` names what it heads for: the target,
+ * or null for the wide shot. `pointerAt(t)` may be null.
  */
-export function intents(segments, viewport, camera, pointerAt) {
+export function intents(segments, bounds, camera, pointerAt) {
+  const { zoomBox } = bounds;
   let framing = null;
   return t => {
     const segment = segments.find(s => t >= s.start && t < s.end);
-    if (!segment) { framing = null; return { x: viewport.width / 2, y: viewport.height / 2, zoom: 1, heading: null }; }
+    if (!segment) { framing = null; return { x: zoomBox.x + zoomBox.width / 2, y: zoomBox.y + zoomBox.height / 2, zoom: 1, heading: null }; }
     // Head for each target from its `start`: as the Cursor sets off for it, or `lead` before it, so the
     // camera is there for the action, but not before an earlier press is seen whole (zoomSegments).
     const target = segment.targets.findLast(s => s.start <= t) ?? segment.targets[0];
     const { zoom } = segment, { box } = target, { margin } = camera;
     const near = { left: box.x - margin, top: box.y - margin, right: box.x + box.width + margin, bottom: box.y + box.height + margin };
-    const half = { x: viewport.width / (2 * zoom), y: viewport.height / (2 * zoom) };
+    const half = { x: zoomBox.width / (2 * zoom), y: zoomBox.height / (2 * zoom) };
     if (framing?.segment !== segment) framing = { segment, target, x: box.x + box.width / 2, y: box.y + box.height / 2, reached: false };
     else if (framing.target !== target) {
       Object.assign(framing, { target, reached: false });
@@ -295,15 +327,15 @@ export function intents(segments, viewport, camera, pointerAt) {
       framing.x = clamp(framing.x, pointer.x - half.x * SAFE_AREA, pointer.x + half.x * SAFE_AREA);
       framing.y = clamp(framing.y, pointer.y - half.y * SAFE_AREA, pointer.y + half.y * SAFE_AREA);
     }
-    framing.x = clamp(framing.x, half.x, viewport.width - half.x);
-    framing.y = clamp(framing.y, half.y, viewport.height - half.y);
+    const view = viewAt(framing.x, framing.y, zoom, bounds);
+    [framing.x, framing.y] = [view.x + half.x, view.y + half.y];
     return { x: framing.x, y: framing.y, zoom, heading: target };
   };
 }
 
 /**
- * What the camera shows for every output frame, a crop of `zoomBox` (cropAround), in the viewport's CSS
- * pixels. The camera's springs follow the center and zoom of what it would show resting on each intent,
+ * The View for every output frame, as a crop of the `zoomBox` in the viewport's CSS pixels: the View
+ * resting on each intent (viewAt), and between them where the springs are. The camera's springs follow the center and zoom of what it would show resting on each intent,
  * so it never jumps and nothing moves it after them: it eases each move in and out, after each of the
  * `switched` (times) and for the `navigations` and `scrolls` like anything else, the segments made of
  * the targets and what else zoomSegments takes (`around`: `switched`, `navigations`, `scrolls`,
@@ -311,16 +343,17 @@ export function intents(segments, viewport, camera, pointerAt) {
  * move, as it heads for something new, a target or the wide shot, settles as quickly as its size asks
  * (moveSeconds), measured from where the camera is then; following the cursor on the way keeps that pace.
  * What it shows stays inside `zoomBox` all the way, since the springs' view is a weighted mean of where
- * they were headed, and every center and log-zoom that keeps inside it lies between two that do.
+ * they were headed, and every center and log-zoom that keeps inside it lies between two that do; on the
+ * way between two Views it may show beside the window what neither shows.
  */
-export function cameraTrack({ targets, viewport, camera, duration, fps, pointerAt, zoomBox = whole(viewport), ...around }) {
-  const intentAt = intents(zoomSegments(targets, viewport, camera, duration, around), viewport, camera, pointerAt);
-  const first = intentAt(0), pair = springs(camera, aimOf(first, viewport, zoomBox)), state = pair.view;
+export function cameraTrack({ targets, bounds, camera, duration, fps, pointerAt, ...around }) {
+  const { zoomBox } = bounds, intentAt = intents(zoomSegments(targets, bounds, camera, duration, around), bounds, camera, pointerAt);
+  const first = intentAt(0), pair = springs(camera, aimOf(first, bounds)), state = pair.view;
   let heading = first.heading, within = camera.response;
   const track = [];
   for (let i = 0, frames = Math.round(duration * fps); i < frames; i++) {
-    const intent = intentAt(i / fps), aim = aimOf(intent, viewport, zoomBox);
-    if (intent.heading !== heading) [heading, within] = [intent.heading, camera.response * moveShare(camera, state, aim, viewport)];
+    const intent = intentAt(i / fps), aim = aimOf(intent, bounds);
+    if (intent.heading !== heading) [heading, within] = [intent.heading, camera.response * moveShare(camera, state, aim, bounds)];
     pair.toward(aim, 1 / fps, within);
     track.push(inside(state.x, state.y, Math.max(1, Math.exp(state.z)), zoomBox));
   }
