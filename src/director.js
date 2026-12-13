@@ -225,7 +225,7 @@ export const options = (value, key) => typeof value === 'number' ? { [key]: valu
 
 /**
  * The Director's clock, shared by pages and Apps: waits, camera focus targets, Lines, fast-forwarded
- * waits, where the Cursor is hidden (`hidden`, { t, end? }) and where the Sound is heard (`heard`,
+ * waits, the Holds the Scenario chose (`held`, { t, end }), where the Cursor is hidden (`hidden`, { t, end? }) and where the Sound is heard (`heard`,
  * { t, end? }), timed from `startedAt` (epoch ms) and
  * noted in `notes`. `front()` is the Tab a focus target is in. `state.waited` turns true once the
  * Scenario first waits or acts, as every action waits; until then `opening()` is true, and a span that
@@ -234,7 +234,7 @@ export const options = (value, key) => typeof value === 'number' ? { [key]: valu
  * change (cameraFree), and `edit` the camera and Tabs settings the first Edit will hold.
  */
 export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAULT_STYLE, timelineSoFar = () => null }, notes, front) {
-  const { focus: focusTargets, said, forwarded } = notes, hidden = notes.hidden ??= [], heard = notes.heard ??= [];
+  const { focus: focusTargets, said, forwarded } = notes, hidden = notes.hidden ??= [], heard = notes.heard ??= [], held = notes.held ??= [];
   const state = { waited: false, forwarding: null };
   // Node's clock, not a page's, since the page in front may close mid-wait.
   const wait = ms => { state.waited = true; return new Promise(resolve => setTimeout(resolve, Math.max(0, ms))); };
@@ -319,6 +319,8 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAU
     finally { forwarded.push({ t: state.forwarding.t, end: time(), rate, ...(badge !== undefined && { badge }) }); state.forwarding = null; }
   }
   const at = seconds => wait(seconds * 1000 - (Date.now() - startedAt));
+  /** Runs `waiting`, a wait the Scenario chose (`d.wait`, `d.at`), noting it as a Hold, which is never Dead time. */
+  const hold = async waiting => { const t = time(); await waiting; held.push({ t, end: time() }); };
   /**
    * Starts a Line. With a Narration it holds for the Line's audio, so the picture follows the voice.
    * The promise's `word(text)` resolves when the voice reaches `text`, each looked for after the last.
@@ -404,7 +406,10 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAU
     if (late > 0) await wait(late * 1000 * (state.forwarding?.rate ?? 1));
   }
   return {
-    state, opening, wait, time, at, finalSoFar, cameraFree, focus, fastForward, say, hideCursor, showCursor, assertCursorShown, cursorHidden: () => !!hiding(), unmute, mute, actionEnded,
+    state, opening, wait, time, at, finalSoFar,
+    /** `d.wait` and `d.at`: the Holds the Scenario chose. */
+    holdFor: ms => hold(wait(ms)), holdUntil: seconds => hold(at(seconds)),
+    cameraFree, focus, fastForward, say, hideCursor, showCursor, assertCursorShown, cursorHidden: () => !!hiding(), unmute, mute, actionEnded,
     /** Before a scroll: the camera is wide `response` before the page moves (camera.js), so it heads out only once the action is seen. */
     beforeScroll: () => actionSeen(edit.camera.response),
     /** Before the Take ends: the camera heads back wide `endWide` before it, only once the last action is seen. */
@@ -897,7 +902,7 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
   return {
     /** The Tab in front. */
     get page() { return tabs.front.page; },
-    wait, time, at: clock.at, move, hover, click, press, type, drag, scroll, focus, say, fastForward, mask, switchTo, hideCursor, showCursor, unmute: clock.unmute, mute: clock.mute,
+    wait: clock.holdFor, time, at: clock.holdUntil, move, hover, click, press, type, drag, scroll, focus, say, fastForward, mask, switchTo, hideCursor, showCursor, unmute: clock.unmute, mute: clock.mute,
     [FINISH]: clock.ending,
   };
 }

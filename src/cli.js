@@ -59,7 +59,7 @@ preview writes preview.png in the take: the current Edit beside each Look, at --
 render reuses the Sources, timeline.json and edit.json, replacing final.mp4 only on success, and writes the Loop,
   loop.mp4 and loop.gif, beside it when edit.json names a loop.
 verify checks final.mp4 and prints the verification report, as record and render do. Its deadTime lists every span
-  of Dead time, the opening and ending included, in Final and Source seconds, each for the user to decide on as a
+  of Dead time, where the Take waits on the page or App outside a d.wait or d.at, in Final and Source seconds, each for the user to decide on as a
   fast-forward; none is applied.
 frame saves one Final frame as a PNG for inspection.
 login opens a separate browser; close its window after logging in to save the profile.

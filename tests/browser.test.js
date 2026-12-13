@@ -572,6 +572,12 @@ export async function run(d) {
     expect(span.end - span.start).toBeGreaterThan(1.5);
     expect(verification.media.duration).toBeCloseTo(timeMap(edit.fastForward, timeline.duration).duration, 1);
     expect(verification.media.duration).toBeLessThan(timeline.duration - 1);
+    // Each d.wait is a Hold the Timeline keeps, the first before the click and the last after the load.
+    const holds = timeline.events.filter(event => event.type === 'hold');
+    expect(holds).toHaveLength(2);
+    expect(holds[0].end).toBeLessThanOrEqual(click.t);
+    expect(holds[1].t).toBeGreaterThanOrEqual(span.end);
+    for (const { t, end } of holds) expect(end - t).toBeCloseTo(0.3, 1);
   } finally { await cleanup(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 120_000);
 

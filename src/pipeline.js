@@ -182,7 +182,8 @@ const CLOCK_SLACK_S = 0.05;
  * note each Tab's title and favicon (an index of `favicons`, its data URLs) as its page changed them, and
  * `switch` events each switch the Director glided to the tab strip for (ADR 0018). Each click and drag
  * the Director glided to has `setOff`, when the Cursor set off for it (ADR 0019). Each element a
- * Scenario masked is in `elements`, with its boxes over time, and each mask is a `mask` event.
+ * Scenario masked is in `elements`, with its boxes over time, and each mask is a `mask` event. Each
+ * `d.wait` and `d.at` is a `hold` event, a Hold the Scenario chose.
  */
 export function timelineOf(take, stopped, observed, notes, startedAtMs) {
   const t = ms => Math.round(ms - startedAtMs) / 1000, inTab = (list, tab) => list.map(item => ({ ...item, tab }));
@@ -214,7 +215,7 @@ export function timelineOf(take, stopped, observed, notes, startedAtMs) {
       ...setOff([...observed].flatMap(([tab, seen]) => inTab(seen.events, tab)).filter(event => !selectedAll(event)).map(named), notes.setOffs ?? []),
       ...notes.focus.map(f => ({ type: 'focus', ...f })), ...notes.said.map(line => ({ type: 'say', ...line })), ...notes.forwarded.map(span => ({ type: 'fastForward', ...span })), ...(notes.masks ?? []).map(mask => ({ type: 'mask', ...mask })),
       ...(notes.scrolls ?? []).map(span => ({ type: 'scroll', ...span })), ...(notes.hidden ?? []).map(span => ({ type: 'cursorHidden', ...span })),
-      ...(notes.heard ?? []).map(span => ({ type: 'soundHeard', ...span })),
+      ...(notes.heard ?? []).map(span => ({ type: 'soundHeard', ...span })), ...(notes.held ?? []).map(span => ({ type: 'hold', ...span })),
       ...stopped.tabs.flatMap(tab => inTab(tab.navigations.map(load => ({ type: 'navigate', ...load })), tab.id)),
       ...stopped.fronts.filter(front => front.t > 0).map(front => ({ type: 'front', ...front })),
       ...titles, ...(notes.switches ?? []).map(glide => ({ type: 'switch', ...glide })),
@@ -248,7 +249,7 @@ export const appsOf = config => [config.app].flat().filter(Boolean);
  * viewport, and its scale), what the helper saw (`stopped`: the duration, the Apps' windows over time,
  * the system cursor's shapes, each element the App focused, as `focused` events the camera follows, and
  * the frames of each masked element, `watched`) and what the Director noted: its pointer path and
- * input, since the App shows none of its own, focus targets, Lines, fast-forwards, masks, scrolls, where the Cursor is hidden and where the Apps are heard. Input the Director did not make never enters it. The Take has one
+ * input, since the App shows none of its own, focus targets, Lines, fast-forwards, Holds (`hold`), masks, scrolls, where the Cursor is hidden and where the Apps are heard. Input the Director did not make never enters it. The Take has one
  * Tab, its Desktop; positions are Desktop points.
  */
 export function desktopTimelineOf({ apps, viewport, scale }, stopped, notes) {
@@ -263,6 +264,7 @@ export function desktopTimelineOf({ apps, viewport, scale }, stopped, notes) {
       ...notes.events.map(event => ({ ...event, tab: 0 })), ...(stopped.focused ?? []).map(f => ({ type: 'focused', ...f, tab: 0 })),
       ...(notes.masks ?? []).map(mask => ({ type: 'mask', ...mask })), ...(notes.scrolls ?? []).map(span => ({ type: 'scroll', ...span })),
       ...(notes.hidden ?? []).map(span => ({ type: 'cursorHidden', ...span })), ...(notes.heard ?? []).map(span => ({ type: 'soundHeard', ...span })),
+      ...(notes.held ?? []).map(span => ({ type: 'hold', ...span })),
     ].sort((a, b) => a.t - b.t),
   };
 }
