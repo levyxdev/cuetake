@@ -480,9 +480,10 @@ export const FINISH = Symbol('finish');
  * equally human ways to move. `signal` aborts once the Scenario has run, when masks stop following.
  * `edit` holds the camera, Tabs, frame and output settings the first Edit will have, which pace the
  * actions after a page change (clockOf, cameraFree) and the Cursor's glide to what the camera moves for
- * (pressPace).
+ * (pressPace), with `chrome`, the height in CSS px of the chrome Render draws above the page (render.js
+ * chromeHeight).
  */
-export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1, seed = 1, signal, edit = DEFAULT_STYLE }, notes) {
+export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1, seed = 1, signal, edit = DEFAULT_STYLE, chrome = 0 }, notes) {
   const { wide: wideWindows, pointer, elements = [], masks = [], scrolls = [], replaced = [], named = [], switches = [], aims = [] } = notes;
   Object.assign(notes, { elements, masks, scrolls, replaced, named, switches, aims });
   const rand = random(seed), first = tabs.front;
@@ -600,10 +601,9 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
       if (follow === false) wideWindows.push({ start, end: time() });
     }
   }
-  // The camera as Render will lay out the Final (stage.js cameraStage), the built-in chrome's height
-  // taken for any chrome the Edit draws.
+  // The camera as Render will lay out the Final (stage.js cameraStage), with the chrome it draws.
   const { glideMs, seenWhole } = pressPace({
-    clock, edit, stage: cameraStage(layout(edit, first.viewport, edit.frame?.chrome ? barHeight : 0)), speed, rand,
+    clock, edit, stage: cameraStage(layout(edit, first.viewport, chrome)), speed, rand,
     focus: notes.focus, wide: wideWindows, timelineSoFar, following: () => following,
   });
   /** How long the Cursor's glide from where it is to `to` takes, in ms, for `aim` (pressPace glideMs). */

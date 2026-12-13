@@ -11,7 +11,7 @@ import { maskWarnings } from '../src/masks.js';
 import { createDirector } from '../src/director.js';
 import { followTabs } from '../src/follow-tabs.js';
 import { timelineOf, recordScenario, renderTake, verifyTake } from '../src/pipeline.js';
-import { renderFinal, renderLoop, inspectFinal, inspectLoop, extractFrame, composePreview, closeRenderBrowser } from '../src/render.js';
+import { renderFinal, renderLoop, inspectFinal, inspectLoop, extractFrame, composePreview, closeRenderBrowser, chromeHeight } from '../src/render.js';
 import { loopPlan, loopFileProblems } from '../src/loop.js';
 import { merge, withDefaults } from '../src/edit.js';
 import { timeMap } from '../src/time-map.js';
@@ -2129,6 +2129,23 @@ test('a Preview composes each Look over the Source exactly where Render would pl
 
 /** An Edit for a 320×240 viewport in a 540×960 Final under the vertical Look's frame, with a band 240 px tall above the window. */
 const titled = title => bare({ output: { width: 540, height: 960 }, frame: { padding: [4 / 9, 0.03, 4 / 9, 0.03], align: 'top' }, title });
+
+test('Capture measures the chrome as Render draws it: each built-in, an image at the window\'s width, and none', async () => {
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-chrome-'));
+  try {
+    const framed = chrome => ({ frame: { chrome } });
+    expect(await chromeHeight(framed({ draw: 'browser' }), dir, 1440)).toBe(44);
+    expect(await chromeHeight(framed({ draw: 'macos-dark' }), dir, 1440)).toBe(28);
+    expect(await chromeHeight(framed(false), dir, 1440)).toBe(0);
+    // Agent-written drawing code runs only in the render page; its height may be a function of its params.
+    await fs.writeFile(join(dir, 'bar.js'), 'export const height = params => params.tall ? 60 : 30; export function draw() {}');
+    expect(await chromeHeight(framed({ draw: 'bar.js', tall: true }), dir, 1440)).toBe(60);
+    // An image 400×20 drawn across a window 1200 wide is 60 tall, unless the item gives its height.
+    await fs.writeFile(join(dir, 'bar.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="20"><rect width="400" height="20" fill="#ddd"/></svg>');
+    expect(await chromeHeight(framed({ image: 'bar.svg' }), dir, 1200)).toBe(60);
+    expect(await chromeHeight(framed({ image: 'bar.svg', height: 36 }), dir, 1200)).toBe(36);
+  } finally { await fs.rm(dir, { recursive: true, force: true }); }
+}, 60_000);
 
 test('a Preview draws the Title in the band above the window, styled by its stylesheet, and none under the default styling', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-title-preview-'));
