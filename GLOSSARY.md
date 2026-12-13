@@ -30,6 +30,10 @@ _Avoid_: zoom target, focus target
 A span the Scenario points the camera at with `d.focus`: the camera is on its box from the moment it is called until the shot ends, something else takes the camera, or its Tab closes or stops showing. The clicks, typing and drags the camera follows on its own are Targets too, but not Shots, and the wide shot, the camera at zoom 1, is not one either.
 _Avoid_: focus target, manual zoom
 
+**Hold**:
+A span the Scenario chose to keep the Take on what shows, with `d.wait` or `d.at`. It is deliberate, so it is never Dead time, even while the page goes on loading.
+_Avoid_: pause, delay, sleep
+
 **App**:
 An installed desktop application that a Scenario starts instead of opening a start page.
 _Avoid_: client, program, binary
@@ -59,7 +63,7 @@ What a page or App played aloud during Capture, recorded with the Source of its 
 _Avoid_: page audio, app audio, system audio
 
 **Timeline**:
-Every interaction observed during Capture (pointer path, presses and releases, the cursor shape the page asked for or macOS showed, typing, Shortcuts, focus targets, each element an App focused, the font size of what each click, typing, drag and App focus landed on, where each Line was said and any of its words the Scenario waited for after the voice said it, the Fast-forwards the Scenario marked, where it hid the Cursor, where it let Sound be heard, each navigation of a page, from a page load or reload to a same-document one such as a `pushState` or a fragment jump, which Tab is in front, each Tab's title and favicon as its page changed them, each switch to a tab of the strip with the time the Cursor's glide to it took, when the Cursor set off for each click and drag, the boxes of each element a Mask follows and the line boxes of each passage it follows), timed from the start of Capture and positioned in the CSS pixels of the Tab it happened in.
+Every interaction observed during Capture (pointer path, presses and releases, the cursor shape the page asked for or macOS showed, typing, Shortcuts, focus targets, each element an App focused, the font size of what each click, typing, drag and App focus landed on, where each Line was said and any of its words the Scenario waited for after the voice said it, the Fast-forwards the Scenario marked, its Holds, where it hid the Cursor, where it let Sound be heard, each navigation of a page, from a page load or reload to a same-document one such as a `pushState` or a fragment jump, which Tab is in front, each Tab's title and favicon as its page changed them, each switch to a tab of the strip with the time the Cursor's glide to it took, when the Cursor set off for each click and drag, the boxes of each element a Mask follows and the line boxes of each passage it follows), timed from the start of Capture and positioned in the CSS pixels of the Tab it happened in.
 _Avoid_: event log, camera events
 
 **Shortcut**:
@@ -85,7 +89,7 @@ A span of a Take the viewer need not sit through, that the Final plays faster at
 _Avoid_: speed-up, timelapse, idle skip
 
 **Dead time**:
-A span of the Final where the viewer neither waits for nor looks at anything: no Line is said, no Sound is heard, the Cursor and the camera are still, and nothing the Scenario pointed the camera, a spotlight or a highlight at shows. CueTake finds it so it can be suggested to the user as a Fast-forward.
+A span of the Final where nothing happens that the Scenario chose: no Line is said, no Sound is heard, the Cursor and the camera are still, nothing the Scenario pointed the camera, a spotlight or a highlight at shows, and it is no Hold. It is the Take waiting on the page or App, such as for a load; CueTake finds it so it can be suggested to the user as a Fast-forward.
 _Avoid_: idle span, gap, pause
 
 **Mask**:
