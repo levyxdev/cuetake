@@ -879,29 +879,39 @@ export async function run(d) {
     expect(back).toMatchObject({ tab: 0 });
     expect(back.t).toBeGreaterThanOrEqual(glide.end);
     const opened = timeline.tabs[1].opened;
-    // Alone, the first tab is the address field, white, centered from 80 to 560; with the second, the two share
-    // the row, 80 to 351 and 357 to 628, the one in front white and the other grey. Each favicon is 10 px into
-    // its tab.
+    // Alone, the first tab is a white pill where the address field was, from 80 to 560; with the second, the two
+    // share the row, 80 to 351 and 357 to 628, the one in front white and the other grey. Each tab shows its
+    // favicon right beside its title, the two centered in the tab: the favicon just left of the tab's middle.
     const fill = ([r]) => r > 238 ? 'front' : 'behind';
     const green = ([r, g, b]) => g > 150 && r < 80 && b < 80, blue = ([r, g, b]) => b > 150 && r < 80 && g < 80;
-    // Points in the Final: the first tab's fill and favicon, the second's favicon and fill, and the page.
-    const points = [[240, 11], [98, 22], [375, 22], [600, 11], [320, 300]];
+    // Points in the Final: the first tab's fill, the second's fill, the page, then the bar's middle row.
+    const row = Array.from({ length: 560 }, (_, i) => 70 + i);
+    const points = [[240, 11], [600, 11], [320, 300], ...row.map(x => [x, 22])];
+    const iconIn = (pixels, is, from, to) => {
+      const hits = row.filter((x, i) => x >= from && x <= to && is(pixels[3 + i]));
+      return hits.length ? (hits[0] + hits.at(-1)) / 2 : null;
+    };
+    const beside = (pixels, is, from, to) => {
+      const middle = iconIn(pixels, is, from, to);
+      expect(middle).not.toBeNull();
+      expect(middle).toBeGreaterThan((from + to) / 2 - 60); expect(middle).toBeLessThan((from + to) / 2 - 10);
+    };
     // From the first frame the bar holds the first tab alone, in front.
-    const [first, firstIcon, opening, , page] = await pixelsAt(browser, await extractFrame(final, 0.05), points);
-    expect(fill(first)).toBe('front'); expect(green(firstIcon)).toBe(true); expect(blue(opening)).toBe(false);
+    const alone = await pixelsAt(browser, await extractFrame(final, 0.05), points), [first, , page] = alone;
+    expect(fill(first)).toBe('front'); beside(alone, green, 80, 560); expect(iconIn(alone, blue, 80, 628)).toBeNull();
     expect(page[0]).toBeGreaterThan(180);
     // The new tab appears once the click that opened it is seen whole, the Cursor sprung back, in front.
     const clicked = timeline.events.find(event => event.type === 'click'), seen = Math.max(opened, clicked.end + 0.3);
-    const [behind, behindIcon, secondIcon, second, docs] = await pixelsAt(browser, await extractFrame(final, seen + 0.3), points);
-    expect(fill(behind)).toBe('behind'); expect(green(behindIcon)).toBe(true); expect(blue(secondIcon)).toBe(true);
+    const both = await pixelsAt(browser, await extractFrame(final, seen + 0.3), points), [behind, second, docs] = both;
+    expect(fill(behind)).toBe('behind'); beside(both, green, 80, 351); beside(both, blue, 357, 628);
     expect(fill(second)).toBe('front'); expect(docs[2]).toBeGreaterThan(180);
     // The Cursor presses the first tab, centered on 215, 22, while the window still shows the second, which
     // then gives way to the first.
     const [onTab, still] = await pixelsAt(browser, await extractFrame(final, (glide.press + glide.end) / 2), [[215, 22], [320, 300]]);
     expect(onTab[0]).toBeGreaterThan(200); expect(onTab[1]).toBeLessThan(80); expect(onTab[2]).toBeGreaterThan(200);
     expect(still[2]).toBeGreaterThan(180);
-    const [front, , movedIcon, moved, shown] = await pixelsAt(browser, await extractFrame(final, back.t + 0.15), points);
-    expect(fill(front)).toBe('front'); expect(blue(movedIcon)).toBe(true); expect(fill(moved)).toBe('behind');
+    const switched = await pixelsAt(browser, await extractFrame(final, back.t + 0.15), points), [front, moved, shown] = switched;
+    expect(fill(front)).toBe('front'); beside(switched, blue, 357, 628); expect(fill(moved)).toBe('behind');
     expect(shown[0]).toBeGreaterThan(180); expect(shown[2]).toBeLessThan(80);
 
     // A Take that opens only a popup window draws no tabs: its bar holds the address field alone, and switching
@@ -922,10 +932,10 @@ export async function run(d) {
     expect(popupTimeline.events.filter(event => event.type === 'switch')).toEqual([]);
     expect(popupTimeline.events.findLast(event => event.type === 'front')).toMatchObject({ tab: 0 });
     // Tabs would show from the first frame, while the camera is still wide (later it zooms on the click): the
-    // first tab's favicon at 98, 22, where the address field alone is white.
-    const [[r, g, b], pageTop] = await pixelsAt(browser, await extractFrame(join(popupTake, 'final.mp4'), 0.05), [[98, 22], [600, 60]]);
-    expect(Math.max(r, g, b) - Math.min(r, g, b)).toBeLessThan(30); expect(r).toBeGreaterThan(200);
-    expect(pageTop[0]).toBeGreaterThan(180); expect(pageTop[2]).toBeLessThan(80);
+    // first tab's favicon in the bar, where the address field alone shows a grey padlock and host.
+    const popupBar = await pixelsAt(browser, await extractFrame(join(popupTake, 'final.mp4'), 0.05), [[240, 11], [600, 60], [320, 300], ...row.map(x => [x, 22])]);
+    expect(iconIn(popupBar, green, 80, 560)).toBeNull(); expect(fill(popupBar[0])).toBe('front');
+    expect(popupBar[1][0]).toBeGreaterThan(180); expect(popupBar[1][2]).toBeLessThan(80);
   } finally { await browser.close(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 120_000);
 

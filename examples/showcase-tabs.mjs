@@ -2,8 +2,9 @@
 // open the docs in a new Tab that fades in, scroll to the shortcuts, switch back by pressing Settings' tab
 // in the bar to connect GitHub in a popup that scales in and closes itself, and hold on "Connected". About
 // 20 s. Check the frames around each switch:
-// - #121: the tabs in the bar from the first frame, Settings alone as the centered address field, each tab
-//   with Orbit's favicon; once the docs open, the two share the row, the one in front as the address field.
+// - #121: the tabs in the bar from the first frame, Settings alone as a pill where the address field was,
+//   each tab with Orbit's favicon; once the docs open, the two share the row, the one in front lit white.
+//   Each tab shows its title, never the host, its favicon right beside it, the two centered in the tab.
 //   On `switchTo`, the Cursor glides to the Settings tab and presses it, with its spark, while the window
 //   still shows the docs, which give way to Settings as the press ends; the popup gets no tab.
 // - #122: the click on "Read the docs" seen zoomed, press and release, the docs fading in under that zoom

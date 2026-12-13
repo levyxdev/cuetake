@@ -1,7 +1,7 @@
 // A browser window's top bar: traffic lights and a centered address field showing the url, or, when the Take
-// shows more than one tab of the window, the tabs in its place, in one row: the tab in front holds the
-// address field. Parameters: dark (a dark bar). Drawn in CSS pixels; CueTake clips it to the window's
-// rounded top.
+// shows more than one tab of the window, the tabs in its place, in one row, each its favicon and title
+// centered, the tab in front lit as the field. Parameters: dark (a dark bar). Drawn in CSS pixels; CueTake
+// clips it to the window's rounded top.
 export const height = 44;
 
 const LIGHTS = 80, RIGHT = 12, GAP = 6, TOP = 7, FIELD = 480, FIELD_HEIGHT = 28, FRONT_MIN = 260, TAB_MIN = 110, CORNER = 8;
@@ -14,10 +14,10 @@ function lone(width) {
 
 /**
  * Each of `count` tabs, the one at `front` in front, in a bar `width` CSS px wide, and the row they show in,
- * from `left` to `right`. One tab is the address field alone. Several share the row evenly, the tab in
- * front at least FRONT_MIN px and the others at least TAB_MIN; where they cannot all fit, the row is
- * scrolled just enough to show the tab in front whole, and the tabs past its ends are cut off. The tab at
- * `next`, which a switch heads for, scrolls on from there into view, `k` of the way.
+ * from `left` to `right`. One tab sits where the address field alone would. Several share the row evenly,
+ * the tab in front at least FRONT_MIN px and the others at least TAB_MIN; where they cannot all fit, the
+ * row is scrolled just enough to show the tab in front whole, and the tabs past its ends are cut off. The
+ * tab at `next`, which a switch heads for, scrolls on from there into view, `k` of the way.
  */
 function rowOf(width, count, front, next = -1, k = 1) {
   if (count === 1) return { boxes: [lone(width)], left: 0, right: width };
@@ -62,19 +62,21 @@ function lights(ctx) {
   });
 }
 
-/**
- * The address field's rounded box, and in it a padlock and `url`, centered right of `inset` px: as a tab,
- * its favicon in the inset and `url` cut to fit.
- */
-function field(ctx, { x, y, width: w, height: h }, url, t, inset = 0, radius = h / 2) {
+/** The address field's rounded box, lit as the bar's front: the address field, or the tab in front. */
+function lit(ctx, { x, y, width: w, height: h }, t, radius = h / 2) {
   ctx.beginPath(); ctx.roundRect(x, y, w, h, radius);
   ctx.fillStyle = t.field; ctx.fill(); ctx.strokeStyle = t.fieldLine; ctx.lineWidth = 0.8; ctx.stroke();
+}
+
+/** The address field alone, and in it a padlock and `url`, centered. */
+function field(ctx, box, url, t) {
+  lit(ctx, box, t);
   ctx.font = '13px system-ui, -apple-system, sans-serif'; ctx.textBaseline = 'middle';
-  const text = inset ? fitted(ctx, url, w - inset - 40) : url, left = x + inset + (w - inset) / 2 - (ctx.measureText(text).width + 16) / 2, middle = y + h / 2;
+  const left = box.x + box.width / 2 - (ctx.measureText(url).width + 16) / 2, middle = box.y + box.height / 2;
   ctx.fillStyle = t.lock;   // padlock
   ctx.beginPath(); ctx.roundRect(left, middle - 1, 9, 7, 1.5); ctx.fill();
   ctx.strokeStyle = t.lock; ctx.lineWidth = 1.3; ctx.beginPath(); ctx.arc(left + 4.5, middle - 1, 2.8, Math.PI, 0); ctx.stroke();
-  ctx.fillStyle = t.text; ctx.fillText(text, left + 16, middle + 0.5);
+  ctx.fillStyle = t.text; ctx.fillText(url, left + 16, middle + 0.5);
 }
 
 /** A tab's favicon, or a plain globe without one, 16 px at `x`, centered on `middle`. */
@@ -86,24 +88,30 @@ function icon(ctx, favicon, x, middle, t) {
 }
 
 /**
- * Each tab with its favicon: the tab in front as the address field showing `url`, a pill when alone, each
- * other with its title, the row scrolled toward the tab a switch heads for. Returns the part of each tab
- * the row shows.
+ * A tab's favicon and `title` side by side, 8 px apart, centered in its box, the title cut to fit: darker
+ * and larger in the tab in front.
  */
-function row(ctx, width, url, tabs, t) {
+function label(ctx, box, favicon, title, t, front) {
+  ctx.font = `${front ? 13 : 12}px system-ui, -apple-system, sans-serif`; ctx.textBaseline = 'middle';
+  const text = fitted(ctx, title, box.width - 48), wide = 16 + (text ? 8 + ctx.measureText(text).width : 0);
+  const x = box.x + (box.width - wide) / 2, middle = box.y + box.height / 2;
+  icon(ctx, favicon, x, middle, t);
+  ctx.fillStyle = front ? t.text : t.lock; ctx.fillText(text, x + 24, middle + 0.5);
+}
+
+/**
+ * Each tab with its favicon and title: the tab in front lit as the address field, a pill when alone, the
+ * row scrolled toward the tab a switch heads for. Returns the part of each tab the row shows.
+ */
+function row(ctx, width, tabs, t) {
   const next = tabs.findIndex(tab => tab.next !== undefined);
   const laid = rowOf(width, tabs.length, tabs.findIndex(tab => tab.front), next, tabs[next]?.next);
   ctx.save(); ctx.beginPath(); ctx.rect(laid.left, 0, laid.right - laid.left, height); ctx.clip();
   tabs.forEach((tab, i) => {
-    const box = laid.boxes[i], middle = box.y + box.height / 2;
-    if (tab.front) field(ctx, box, url, t, 26, tabs.length === 1 ? box.height / 2 : CORNER);
-    else {
-      ctx.beginPath(); ctx.roundRect(box.x, box.y, box.width, box.height, CORNER);
-      ctx.fillStyle = t.tab; ctx.fill();
-      ctx.font = '12px system-ui, -apple-system, sans-serif'; ctx.textBaseline = 'middle'; ctx.fillStyle = t.lock;
-      ctx.fillText(fitted(ctx, tab.title, box.width - 44), box.x + 34, middle + 0.5);
-    }
-    icon(ctx, tab.favicon, box.x + 10, middle, t);
+    const box = laid.boxes[i];
+    if (tab.front) lit(ctx, box, t, tabs.length === 1 ? box.height / 2 : CORNER);
+    else { ctx.beginPath(); ctx.roundRect(box.x, box.y, box.width, box.height, CORNER); ctx.fillStyle = t.tab; ctx.fill(); }
+    label(ctx, box, tab.favicon, tab.title, t, tab.front);
   });
   ctx.restore();
   return visible(laid);
@@ -117,6 +125,6 @@ export function draw(ctx, { width, url, tabs, params }) {
   ctx.fillStyle = t.line; ctx.fillRect(0, height - 1, width, 1);
   lights(ctx);
   // Where each tab is, so CueTake presses the one a switch brings in front.
-  if (tabs) return row(ctx, width, url, tabs, t);
+  if (tabs) return row(ctx, width, tabs, t);
   field(ctx, lone(width), url, t);
 }
