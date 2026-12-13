@@ -319,8 +319,8 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAU
     finally { forwarded.push({ t: state.forwarding.t, end: time(), rate, ...(badge !== undefined && { badge }) }); state.forwarding = null; }
   }
   const at = seconds => wait(seconds * 1000 - (Date.now() - startedAt));
-  /** Runs `waiting`, a wait the Scenario chose (`d.wait`, `d.at`), noting it as a Hold, which is never Dead time. */
-  const hold = async waiting => { const t = time(); await waiting; held.push({ t, end: time() }); };
+  /** Waits on `until`, a wait the Scenario chose (`d.wait`, `d.at`), noting it as a Hold, which is never Dead time. */
+  const hold = async until => { const t = time(); await until; held.push({ t, end: time() }); };
   /**
    * Starts a Line. With a Narration it holds for the Line's audio, so the picture follows the voice.
    * The promise's `word(text)` resolves when the voice reaches `text`, each looked for after the last.
@@ -406,7 +406,7 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAU
     if (late > 0) await wait(late * 1000 * (state.forwarding?.rate ?? 1));
   }
   return {
-    state, opening, wait, time, at, finalSoFar,
+    state, opening, wait, time, finalSoFar,
     /** `d.wait` and `d.at`: the Holds the Scenario chose. */
     holdFor: ms => hold(wait(ms)), holdUntil: seconds => hold(at(seconds)),
     cameraFree, focus, fastForward, say, hideCursor, showCursor, assertCursorShown, cursorHidden: () => !!hiding(), unmute, mute, actionEnded,

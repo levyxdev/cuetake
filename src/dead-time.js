@@ -1,7 +1,7 @@
 /**
  * Dead time (GLOSSARY.md): the spans of the Final where nothing happens that the Scenario chose, the
- * Take waiting on the page or App, found so the agent can suggest them to the user as Fast-forwards. CueTake never applies
- * them. Read from the Timeline and the Edit only, never from pixels.
+ * Take waiting on the page or App, found so the agent can suggest them to the user as Fast-forwards.
+ * CueTake never applies them. Read from the Timeline and the Edit only, never from pixels.
  */
 import { finalCamera } from './final-camera.js';
 import { hides, maskTrack } from './masks.js';
