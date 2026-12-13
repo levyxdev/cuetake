@@ -4,7 +4,9 @@
 // screen), blur and cover Masks that follow the page across a reload and one row of a list whose rows look
 // alike as it scrolls, a fast-forward with its badge, a page scroll and a scroll inside a list, a
 // same-document route change, a drag, a context menu, a full page load, a new Tab that fades in, its tab and
-// the first with Orbit's favicon, and a popup window that scales in and closes itself. It needs no network.
+// the first with Orbit's favicon, a switch back that presses the first tab in the bar after the camera goes
+// wide, and a popup window that scales in and closes itself. It ends on the page that shows its last outcome,
+// GitHub connected in Settings. It needs no network.
 //
 // The Start and End cards come from the Edit, not the Scenario: after `record`, copy showcase-logo.svg into
 // the Take as styles/logo.svg, add these to its edit.json and `render` again:
@@ -422,22 +424,8 @@ export async function run(d) {
   await d.focus(toast, { for: 2.5 });
   await d.wait(2500);
 
-  // Beat 13: a popup window scales in over Settings, authorizes, and closes itself.
+  // Beat 13: the docs open in a new Tab, which fades in; scroll to the shortcuts and copy them.
   const settingsPage = page;
-  const popupOpened = settingsPage.waitForEvent('popup');
-  await d.click(settingsPage.getByRole('button', { name: 'Connect GitHub' }));
-  const popup = await popupOpened;
-  await popup.getByRole('button', { name: 'Authorize' }).waitFor();
-  await d.wait(700);
-  const closed = popup.waitForEvent('close');
-  await d.click(popup.getByRole('button', { name: 'Authorize' }));
-  await closed; // the shot belongs to Settings, once it is in front again
-  const gh = settingsPage.locator('#gh');
-  await gh.waitFor();
-  await d.focus(gh, { for: 2 });
-  await d.wait(2000);
-
-  // Beat 14: the docs open in a new Tab, which fades in; scroll to the shortcuts, copy, and fade back.
   const docsOpened = settingsPage.waitForEvent('popup');
   await d.click(settingsPage.getByRole('link', { name: 'Read the docs' }));
   const docsTab = await docsOpened;
@@ -448,7 +436,24 @@ export async function run(d) {
   await d.click(docsTab.getByRole('button', { name: 'Copy cheat sheet' }));
   await docsTab.locator('#copied').waitFor();
   await d.wait(1500);
+
+  // Beat 14: the story goes on in Settings, so pressing its tab in the bar brings it back; a popup window
+  // scales in over it, authorizes, and closes itself; the ending holds on the connection, wide.
   await d.switchTo(settingsPage);
+  await d.wait(500);
+  const popupOpened = settingsPage.waitForEvent('popup');
+  await d.click(settingsPage.getByRole('button', { name: 'Connect GitHub' }));
+  const popup = await popupOpened;
+  await popup.getByRole('button', { name: 'Authorize' }).waitFor();
+  await d.wait(700);
+  const closed = popup.waitForEvent('close');
+  await d.click(popup.getByRole('button', { name: 'Authorize' }));
+  await closed; // the shot belongs to Settings, once it is in front again
+  const gh = settingsPage.locator('#gh');
+  await gh.waitFor();
+  if (!(await gh.textContent()).includes('Connected as ada')) throw new Error(`GitHub shows "${await gh.textContent()}"`);
+  await d.focus(gh, { for: 2 });
+  await d.wait(2000);
 
   await d.wait(2000); // the ending, wide
   return {
