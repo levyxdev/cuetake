@@ -2166,9 +2166,10 @@ test('Render draws the Title from the Edit\'s words outside the camera, rising i
     expect(wide.filter(Boolean).length).toBeGreaterThan(10);
     expect(rising).not.toEqual(wide);
     expect(zoomed).toEqual(wide);
-    // The camera did zoom: the red square it framed moved to the middle of the Final.
-    const [middleWide] = await pixelsAt(browser, await extractFrame(outputPath, 0.05), [[270, 480]]);
-    const [middleZoomed] = await pixelsAt(browser, await extractFrame(outputPath, 1.2), [[270, 480]]);
+    // The camera did zoom: the red square it framed, too near the page's right edge to be centered, moved to
+    // just right of the Final's middle, 286 to 350 across, with the window's right edge on the Final's.
+    const [middleWide] = await pixelsAt(browser, await extractFrame(outputPath, 0.05), [[318, 480]]);
+    const [middleZoomed] = await pixelsAt(browser, await extractFrame(outputPath, 1.2), [[318, 480]]);
     expect(middleWide[0]).toBeLessThan(60); expect(middleZoomed[0]).toBeGreaterThan(120);
     // Other words in the Edit render other pixels.
     await renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline, ...forRender(titled({ css: 'title', html: 'Ship', sweep: 0 }), dir) });
