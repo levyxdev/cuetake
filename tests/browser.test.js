@@ -1545,7 +1545,8 @@ test('the Director masks a passage inside each element a locator matches: one bo
         </ul>
         <p id="late" style="position:absolute;left:10px;top:200px;width:40ch"></p>
       </div>`);
-    const ch = await page.evaluate(() => { const probe = document.createElement('span'); probe.style.cssText = 'font: 16px monospace; width: 1ch; display: inline-block'; document.body.append(probe); const width = probe.getBoundingClientRect().width; probe.remove(); return width; });
+    // One character's advance, from a run of 100: a box 1ch wide is rounded to Chromium's 1/64 px.
+    const ch = await page.evaluate(() => { const probe = document.createElement('span'); probe.style.font = '16px monospace'; probe.textContent = '0'.repeat(100); document.body.append(probe); const width = probe.getBoundingClientRect().width / 100; probe.remove(); return width; });
     const startedAtMs = Date.now();
     await installProbe(page);
     const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [] }, ran = new AbortController();
@@ -1582,27 +1583,29 @@ test('the Director masks a passage inside each element a locator matches: one bo
       const line = Math.floor((y - top) / 20);
       expect(height).toBeGreaterThan(14);
       expect(y - top - line * 20 + height).toBeLessThanOrEqual(20.5);
-      return [Math.round(x), line, Math.round(width)];
+      return [x, line, width];
     };
+    // A length to within half a pixel: Chromium places text in 1/64 px, so n characters can end a hair off n × ch.
+    const px = length => expect.closeTo(length, 0);
     // The wrapped passage: "144 FPS on" on the first line after "Up to ", "every display" from the start of the second.
     const [first] = samples(0), [[line1, line2]] = first.slice(1);
     expect(first.slice(1)).toHaveLength(1);
     expect(first[1]).toHaveLength(2);
     const [x1, top1, width1] = onLine(line1, 10);
-    expect([x1, top1]).toEqual([Math.round(10 + 6 * ch), 0]);
+    expect([x1, top1]).toEqual([px(10 + 6 * ch), 0]);
     // The space where the line wraps may count.
     expect(width1).toBeGreaterThanOrEqual(Math.floor(10 * ch));
     expect(width1).toBeLessThanOrEqual(Math.ceil(11 * ch));
-    expect(onLine(line2, 10)).toEqual([10, 1, Math.round(13 * ch)]);
+    expect(onLine(line2, 10)).toEqual([10, 1, px(13 * ch)]);
     // Scrolled 100 px up, then found again in the new paragraph at 400 px: 300 px down from where it was.
     expect(samples(0).some(([, [[, y]]]) => near(y, line1[1] - 100))).toBe(true);
     const [, [last1, last2]] = samples(0).at(-1);
-    expect([onLine(last1, 300), onLine(last2, 300)].map(([x, line]) => [x, line])).toEqual([[Math.round(10 + 6 * ch), 0], [10, 1]]);
+    expect([onLine(last1, 300), onLine(last2, 300)].map(([x, line]) => [x, line])).toEqual([[px(10 + 6 * ch), 0], [10, 1]]);
     // Every match in every element, in order: two in the first item, one in the second, none in the third.
     const emails = samples(1)[0].slice(1);
     expect(emails.map(match => match.length)).toEqual([1, 1, 1]);
     expect(emails.map(([box]) => onLine(box, 10))).toEqual([
-      [300, 0, Math.round(15 * ch)], [Math.round(300 + 20 * ch), 0, Math.round(15 * ch)], [Math.round(300 + 13 * ch), 1, Math.round(14 * ch)],
+      [300, 0, px(15 * ch)], [px(300 + 20 * ch), 0, px(15 * ch)], [px(300 + 13 * ch), 1, px(14 * ch)],
     ]);
     // Never in another case.
     expect(samples(2).every(sample => sample.length === 1)).toBe(true);
@@ -1610,7 +1613,7 @@ test('the Director masks a passage inside each element a locator matches: one bo
     const late = samples(3);
     expect(late[0]).toHaveLength(1);
     expect(late.at(-1).slice(1)).toHaveLength(1);
-    expect(onLine(late.at(-1)[1][0], 100)).toEqual([10, 0, Math.round(9 * ch)]);
+    expect(onLine(late.at(-1)[1][0], 100)).toEqual([10, 0, px(9 * ch)]);
     expect(maskWarnings(notes.masks.map(({ t, end, element, effect }) => ({ effect, element, start: t, ...(end != null && { end }) })), watched.map(w => ({ ...notes.elements[w.id], boxes: w.boxes })))).toEqual([
       "Mask 2 (cover from 0.00 s) found no 'fps' in locator('#fps') on the page during its span, so it drew nothing; check the passage and the locator, or when the passage shows",
     ]);
