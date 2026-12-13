@@ -1,4 +1,4 @@
-import { ease, landing, pauseMs, random, reach, reachMs, restSpot, scrollMs, typingDelays } from './motion.js';
+import { ease, landing, pauseMs, random, reach, reachMs, restSpot, scrollMs, typicalPauseMs, typingDelays } from './motion.js';
 import { boxOnPage, onPage, placeOf } from './frames.js';
 import { textField } from './probe.js';
 import { carried, isPopup, seenBy, windowMaps } from './tabs.js';
@@ -6,7 +6,7 @@ import { height as barHeight, tabBoxes } from './styles/browser.js';
 import { EFFECT_NAMES, MASK_EFFECTS, hides, paramProblems, passageToJson, unknownParams } from './masks.js';
 import { wordInLine } from './narration.js';
 import { isAppLocator } from './app-locators.js';
-import { DEFAULT_STYLE, cameraTargets } from './edit.js';
+import { DEFAULT_STYLE, cameraOf } from './edit.js';
 import { settleSeconds } from './camera.js';
 import { PRESS_OUT } from './cursor.js';
 import { cameraStage, layout } from './stage.js';
@@ -418,6 +418,33 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAU
 }
 
 /**
+ * How a Director paces a press the camera follows, shared by pages and Apps (ADRs 0019, 0020), with
+ * the `clock` (clockOf), the camera `edit` holds, the `stage` it needs (stage.js cameraStage), and the
+ * Director's `speed` and `rand`.
+ */
+export function pressPace({ clock, edit, stage, speed, rand }) {
+  const longest = settleSeconds(edit.camera) * 1000, beforePress = typicalPauseMs('beforePress', speed) / 1000;
+  return {
+    /**
+     * How long the Cursor's glide for a click or drag the camera follows takes, in ms: a person's
+     * (`own`), or, when the camera's move for it as Render will move it takes longer (final-camera.js
+     * cameraMoveSeconds), as long as that, so both have come to rest by the press. `sofar` is the
+     * Timeline so far, `focus` and `wide` what the Director noted, and `aim` the click or drag as the
+     * Timeline will hold it, without its times: its press is taken a typical pause after the glide. No
+     * move of the camera outlasts its largest (settleSeconds).
+     */
+    glideMs(own, sofar, focus, wide, aim) {
+      if (own >= longest) return own;
+      const setOff = clock.time(), press = setOff + own / 1000 + beforePress;
+      const target = { ...aim, t: press, end: press, setOff }, timeline = { ...sofar, events: [...sofar.events, target] };
+      return Math.max(own, cameraMoveSeconds(timeline, { ...edit, camera: cameraOf(edit.camera, timeline, focus, wide) }, clock.finalSoFar(), stage, target) * 1000);
+    },
+    /** After a release: a person's pause, and at least until the Cursor has sprung back, so nothing follows before the press is seen whole (ADR 0019). */
+    seenWhole: () => clock.wait(Math.max(pauseMs('afterRelease', speed, rand), PRESS_OUT * 1000)),
+  };
+}
+
+/**
  * What the pipeline calls on a Director once the Scenario's run returns, before Capture stops: it holds
  * the Take until its last action is seen and the camera has headed back wide (clockOf ending). A Symbol,
  * so it is no call of the Scenario API.
@@ -432,8 +459,8 @@ export const FINISH = Symbol('finish');
  * given a name (`named`, { t, end, tab, name }), each switch
  * to a tab of the strip (`switches`, { t, press, end, tab, to, x, y }: the glide from `t` to where it aimed
  * in Tab `tab`'s CSS pixels, the press from `press` to `end`, bringing in Tab `to`),
- * when the Cursor set off for each click and drag (`setOffs`, { t, press, tab }: the glide's start and
- * the press it ended in), where each Line starts (`said`),
+ * each click, drag and typing as the Director made it (`aims`, in the Timeline's shape, by its clock:
+ * a click or drag with `setOff`, when the Cursor set off for it), where each Line starts (`said`),
  * each fast-forwarded wait (`forwarded`) and the pointer path no Tab could see (`pointer`, as
  * [epoch ms, x, y, tab]), and each element masked (`elements`, { id, tab, name }) with its mask
  * (`masks`). `voiced` maps the Narration's Line ids to their Lines ({ id, text, duration, words? }), or is null
@@ -441,21 +468,19 @@ export const FINISH = Symbol('finish');
  * equally human ways to move. `signal` aborts once the Scenario has run, when masks stop following.
  * `edit` holds the camera, Tabs, frame and output settings the first Edit will have, which pace the
  * actions after a page change (clockOf, cameraFree) and the Cursor's glide to what the camera moves for
- * (paced).
+ * (pressPace).
  */
 export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1, seed = 1, signal, edit = DEFAULT_STYLE }, notes) {
-  const { wide: wideWindows, pointer, elements = [], masks = [], scrolls = [], replaced = [], named = [], switches = [], setOffs = [] } = notes;
-  Object.assign(notes, { elements, masks, scrolls, replaced, named, switches, setOffs });
+  const { wide: wideWindows, pointer, elements = [], masks = [], scrolls = [], replaced = [], named = [], switches = [], aims = [] } = notes;
+  Object.assign(notes, { elements, masks, scrolls, replaced, named, switches, aims });
   const rand = random(seed), first = tabs.front;
   // Its own stream, so where the hand rests leaves every move, pause and keystroke a seed picks as it was.
   let cursor = { ...restSpot(first.viewport, random(seed)), tab: first.id };
-  // What the camera takes so far as the Director made it, in the Timeline's shape (clicks, drags and
-  // typing in their Tab's CSS pixels): it tells before an action whether the camera moves for it, and
-  // holds back what a press brought until the press is seen whole (cursor.js afterPress).
-  const aims = [];
+  // The `aims` so far, in their Tab's CSS pixels, tell before an action whether the camera moves for
+  // it, and hold back what a press brought until the press is seen whole (cursor.js afterPress).
   /**
-   * The Timeline so far, as far as the camera needs it after a page change: the Tabs, which is in front
-   * from when, each navigation of a Tab still open, one still loading ending at Infinity, and the aims.
+   * The Timeline so far, as far as the camera needs it: the Tabs, which is in front from when, each
+   * navigation of a Tab still open, one still loading ending at Infinity, the switches, scrolls and aims.
    */
   const timelineSoFar = () => {
     const list = tabs.list();
@@ -464,6 +489,7 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
       events: [
         ...list.filter(tab => !tab.closedMs).flatMap(tab => navigationsSince(tab.page, startedAt).map(navigation => ({ type: 'navigate', ...navigation, tab: tab.id }))),
         ...tabs.fronts.filter(front => front.ms > startedAt).map(front => ({ type: 'front', t: (front.ms - startedAt) / 1000, tab: front.tab })),
+        ...switches.map(glide => ({ type: 'switch', ...glide })), ...scrolls.map(({ t, end }) => ({ type: 'scroll', t, end })),
         ...aims,
       ],
     };
@@ -562,29 +588,14 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
       if (follow === false) wideWindows.push({ start, end: time() });
     }
   }
-  // What the camera needs of the stage, as Render will lay out the Final (stage.js cameraStage), the
-  // built-in chrome's height taken for any chrome the Edit draws.
-  const stage = cameraStage(layout(edit, first.viewport, edit.frame?.chrome ? barHeight : 0));
-  /** How long a person pauses on a target before pressing, without its jitter, to place the press when asking how the camera moves for it. */
-  const PRESS_AFTER_S = pauseMs('beforePress', speed, () => 0.5) / 1000;
-  /**
-   * How long the Cursor's glide from where it is to `to` takes, in ms, for an action the camera follows
-   * on `box` in Tab `tab` (whose text is `fontSize` CSS px, when known): a person's (motion.js), or, when
-   * the camera's move for the action as Render will move it takes longer (final-camera.js
-   * cameraMoveSeconds), as long as that, so both have come to rest by the press (ADRs 0019, 0020). The
-   * camera sets off with the Cursor (`setOffs`), and no move of it outlasts its largest (settleSeconds).
-   */
-  function paced(to, size, box, tab, fontSize) {
-    const own = reachMs(Math.hypot(to.x - cursor.x, to.y - cursor.y), size, { speed }), longest = settleSeconds(edit.camera) * 1000;
-    if (!following || own >= longest) return own;
-    const setOff = time(), sofar = timelineSoFar();
-    const target = { type: 'click', t: setOff + own / 1000 + PRESS_AFTER_S, end: setOff + own / 1000 + PRESS_AFTER_S, setOff, box, tab, ...(fontSize > 0 && { fontSize }) };
-    const timeline = { ...sofar, events: [...sofar.events, ...switches.map(glide => ({ type: 'switch', ...glide })), target] };
-    const camera = { ...edit.camera, targets: cameraTargets(timeline, notes.focus, wideWindows), scrolls: scrolls.map(({ t, end }) => ({ start: t, end })) };
-    return Math.max(own, cameraMoveSeconds(timeline, { ...edit, camera }, clock.finalSoFar(), stage, target) * 1000);
+  // The camera as Render will lay out the Final (stage.js cameraStage), the built-in chrome's height
+  // taken for any chrome the Edit draws.
+  const { glideMs, seenWhole } = pressPace({ clock, edit, stage: cameraStage(layout(edit, first.viewport, edit.frame?.chrome ? barHeight : 0)), speed, rand });
+  /** How long the Cursor's glide from where it is to `to` takes, in ms, for `aim` (pressPace glideMs) when the camera follows it. */
+  function paced(to, size, aim) {
+    const own = reachMs(Math.hypot(to.x - cursor.x, to.y - cursor.y), size, { speed });
+    return following ? glideMs(own, timelineSoFar(), notes.focus, wideWindows, aim) : own;
   }
-  /** After a release: a person's pause, and at least until the Cursor has sprung back, so nothing follows before the press is seen whole (ADR 0019). */
-  const seenWhole = () => wait(Math.max(pauseMs('afterRelease', speed, rand), PRESS_OUT * 1000));
   /** The located target, refused unless it is in the Tab in front: a person can't click a tab they can't see. */
   async function located(locator, action) {
     return inTab(locator, await inFront(), `${action} target`);
@@ -618,11 +629,11 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
       target.evaluate(e => { const style = getComputedStyle(e); return { left: parseInt(style.borderLeftWidth, 10) || 0, top: parseInt(style.borderTopWidth, 10) || 0, fontSize: parseFloat(style.fontSize) }; }),
     ]);
     if (!box || !seen) throw new Error(`${action} target has no visible bounding box`);
-    const point = landing(box, rand), size = Math.min(box.width, box.height), border = style, tab = tabs.front.id;
-    const setOff = time(), { fontSize } = style;
-    await glide(point, { size, duration: duration ?? paced(point, size, box, tab, fontSize) });
+    const point = landing(box, rand), size = Math.min(box.width, box.height), tab = tabs.front.id, aim = { type: 'click', box, tab, ...(style.fontSize > 0 && { fontSize: style.fontSize }) };
+    const setOff = time();
+    await glide(point, { size, duration: duration ?? paced(point, size, aim) });
     const placed = ['x', 'y', 'width', 'height'].every(key => Math.abs(seen[key] - box[key]) < 0.5);
-    return { target, box, tab, fontSize, setOff, position: { x: point.x - seen.x - border.left, y: point.y - seen.y - border.top }, share: !placed && { x: (point.x - box.x) / box.width, y: (point.y - box.y) / box.height } };
+    return { target, aim, setOff, position: { x: point.x - seen.x - style.left, y: point.y - seen.y - style.top }, share: !placed && { x: (point.x - box.x) / box.width, y: (point.y - box.y) / box.height } };
   }
   /** Waits until the target is enabled and is what a press at `share` of its box hits, as Playwright's click waits. */
   async function unblocked(target, share, action) {
@@ -641,7 +652,7 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
   function click(locator, opts) {
     const { duration, button = 'left', ...rest } = options(opts, 'duration');
     return act(rest, async () => {
-      const { target, box, tab, fontSize, setOff, position, share } = await approach(locator, duration, 'Click');
+      const { target, aim, setOff, position, share } = await approach(locator, duration, 'Click');
       // A person's pause on the target, during which the Director checks what the press will hit, as
       // Playwright's click does, so the Cursor rests only the pause unless the check takes longer.
       await Promise.all([pause('beforePress'), share ? unblocked(target, share, 'Click') : target.click({ position, button, trial: true })]);
@@ -653,8 +664,7 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
       await page.mouse.down({ button });
       await wait(pauseMs('press', speed, rand));
       await page.mouse.up({ button }).catch(error => { if (!page.isClosed()) throw error; });
-      setOffs.push({ t: setOff, press, tab });
-      aims.push({ type: 'click', t: press, end: time(), setOff, box, tab, ...(fontSize > 0 && { fontSize }) });
+      aims.push({ ...aim, t: press, end: time(), setOff });
       await seenWhole();
     }, { ahead: 0 });
   }
@@ -714,9 +724,9 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
   function drag(from, to, opts) {
     const { duration, ...rest } = options(opts, 'duration');
     return act(rest, async () => {
-      const { id: tab } = await inFront(), box = { x: Math.min(from.x, to.x), y: Math.min(from.y, to.y), width: Math.abs(to.x - from.x), height: Math.abs(to.y - from.y) };
+      const { id: tab } = await inFront(), aim = { type: 'drag', from: { x: from.x, y: from.y }, to: { x: to.x, y: to.y }, tab };
       const setOff = time();
-      await glide(from, { duration: paced(from, undefined, box, tab) });
+      await glide(from, { duration: paced(from, undefined, aim) });
       const { page } = await inFront();
       await pause('beforePress');
       const press = time();
@@ -726,8 +736,7 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
         await glide(to, { duration, drag: true });
         await pause('beforeDrop');
       } finally { await page.mouse.up(); }
-      setOffs.push({ t: setOff, press, tab });
-      aims.push({ type: 'drag', t: press, end: time(), setOff, from: { x: from.x, y: from.y }, to: { x: to.x, y: to.y }, tab });
+      aims.push({ ...aim, t: press, end: time(), setOff });
       await seenWhole();
     }, { ahead: 0 });
   }

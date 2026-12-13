@@ -212,7 +212,7 @@ export function timelineOf(take, stopped, observed, notes, startedAtMs) {
     tabs: stopped.tabs.map(({ id, opener, opened, closed, viewport, url, start }) => ({ id, opener, opened, closed, viewport, url, start })),
     pointer: pointer.sort((a, b) => a[0] - b[0]), shapes, ...(favicons.length && { favicons }), ...((frameInput.turned.length || frameInput.unplaced.length) && { frameInput }), ...(elements.length && { elements }),
     events: [
-      ...setOff([...observed].flatMap(([tab, seen]) => inTab(seen.events, tab)).filter(event => !selectedAll(event)).map(named), notes.setOffs ?? []),
+      ...setOff([...observed].flatMap(([tab, seen]) => inTab(seen.events, tab)).filter(event => !selectedAll(event)).map(named), notes.aims ?? []),
       ...notes.focus.map(f => ({ type: 'focus', ...f })), ...notes.said.map(line => ({ type: 'say', ...line })), ...notes.forwarded.map(span => ({ type: 'fastForward', ...span })), ...(notes.masks ?? []).map(mask => ({ type: 'mask', ...mask })),
       ...(notes.scrolls ?? []).map(span => ({ type: 'scroll', ...span })), ...(notes.hidden ?? []).map(span => ({ type: 'cursorHidden', ...span })),
       ...(notes.heard ?? []).map(span => ({ type: 'soundHeard', ...span })), ...(notes.held ?? []).map(span => ({ type: 'hold', ...span })),
@@ -223,20 +223,20 @@ export function timelineOf(take, stopped, observed, notes, startedAtMs) {
   };
 }
 
-/** How far apart the Director's clock and a page's may place one press, in seconds, for a set-off to find its click or drag. */
+/** How far apart the Director's clock and a page's may place one press, in seconds, for the Director's click or drag to find the page's. */
 const PRESS_MATCH_S = 0.5;
 
 /**
  * The probe's `events` with `setOff` on each click and drag the Director glided to: when the Cursor set
- * off for it (`setOffs`, { t, press, tab }, the press by the Director's clock), on the click or drag in
- * that Tab whose press the page timed nearest to it.
+ * off for it, as the Director noted it (`aims`, with its press at `t` by the Director's clock), on the
+ * click or drag in that Tab whose press the page timed nearest to it.
  */
-function setOff(events, setOffs) {
+function setOff(events, aims) {
   const pressed = events.filter(event => event.type === 'click' || event.type === 'drag'), found = new Map();
-  for (const note of setOffs) {
-    const match = pressed.filter(event => event.tab === note.tab && !found.has(event) && Math.abs(event.t - note.press) <= PRESS_MATCH_S)
-      .toSorted((a, b) => Math.abs(a.t - note.press) - Math.abs(b.t - note.press))[0];
-    if (match) found.set(match, note.t);
+  for (const aim of aims.filter(aim => aim.setOff !== undefined)) {
+    const match = pressed.filter(event => event.tab === aim.tab && !found.has(event) && Math.abs(event.t - aim.t) <= PRESS_MATCH_S)
+      .toSorted((a, b) => Math.abs(a.t - aim.t) - Math.abs(b.t - aim.t))[0];
+    if (match) found.set(match, aim.setOff);
   }
   return events.map(event => found.has(event) ? { ...event, setOff: found.get(event) } : event);
 }

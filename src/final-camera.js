@@ -4,7 +4,7 @@
  * the window's CSS pixels (tabs.js) and into Final time (time-map.js), and what camera.js makes of them.
  */
 import { aimOf, cameraTrack, intents, moveSeconds, wideFor, zoomSegments } from './camera.js';
-import { pointerAt } from './cursor.js';
+import { PRESS_OUT, heldSpans, pointerAt } from './cursor.js';
 import { inWindow, tabTrack, windowMaps } from './tabs.js';
 import { retimed } from './time-map.js';
 
@@ -16,7 +16,8 @@ import { retimed } from './time-map.js';
  * output frame. It follows the pointer at each moment's Source
  * time, holds what it framed through a tab's transition and leaves once the window shows the new tab
  * whole, steps back where a page it shows navigates, leaves what it framed on a Tab as the Tab stops
- * showing, and is wide for each switch's glide to the strip (tabTrack). An action zooms only until
+ * showing, is wide for each switch's glide to the strip (tabTrack), and lets nothing take it from a
+ * click or drag until the press is seen whole. An action zooms only until
  * its text shows at the camera's `textSize`, from `textScale`, 1080p pixels a window CSS pixel at zoom 1
  * (stage.js textScale); in a Take of Apps (`windows`), an action whose element gave no font size is
  * taken to hold `appTextSize` points of text. What it shows is a crop of the stage's `zoomBox`, in window CSS
@@ -28,7 +29,9 @@ export function finalCamera({ viewport, tabs, pointer, events, windows }, edit, 
   const maps = windowMaps(tabs, viewport, edit.tabs.placement), placed = inWindow({ pointer, events }, sized, maps);
   const targets = retimed(placed.targets, map, ['t', 'until', 'setOff']), scrolls = retimed(camera.scrolls ?? [], map, ['start', 'end']);
   // The camera is wide for a switch's glide to the strip as for a scroll: from `response` before it.
-  const shownTabs = tabTrack({ tabs, events, viewport }, edit.tabs, map), around = { switched: shownTabs.switched, navigations: shownTabs.navigations, hidden: shownTabs.hidden, scrolls: [...scrolls, ...shownTabs.glides], textScale };
+  // Nothing takes it from a click or drag until the Cursor has sprung back from its press (cursor.js afterPress).
+  const pressed = heldSpans(events).map(span => ({ start: map.outputAt(span.t), end: map.outputAt(span.end + PRESS_OUT) }));
+  const shownTabs = tabTrack({ tabs, events, viewport }, edit.tabs, map), around = { switched: shownTabs.switched, navigations: shownTabs.navigations, hidden: shownTabs.hidden, scrolls: [...scrolls, ...shownTabs.glides], pressed, textScale };
   return {
     maps, placed, targets, shownTabs,
     segments: zoomSegments(targets, viewport, camera, map.duration, around),
