@@ -318,7 +318,7 @@ async function capturePage(scenario, config, dir, { authState, headed, voiced })
  * the viewport asked for, if any: the Scenario's own, or with `fit` the Look's, which the Desktop fits.
  * `prepare(page, { app })` gets the first App's first window, and every App by `app(name)`, before
  * Capture starts, to wait for what the demo needs and arrange the windows with `setFrame`.
- * Returns the Timeline, the Director's notes, the evidence, the Apps the helper could not quit, and whether it recorded their Sound.
+ * Returns the Timeline, the Director's notes, the evidence, the Apps the user runs that it recorded, and whether it recorded their Sound.
  */
 async function captureApp(scenario, config, dir, { voiced, useRunning, fit }) {
   const { fps } = config.capture, given = appsOf(config);
@@ -348,8 +348,8 @@ async function captureApp(scenario, config, dir, { voiced, useRunning, fit }) {
       frames: stopped.frames.map(([t, scale]) => ({ timeMs: Math.round(t * 1e6) / 1000, scale })),
     }] });
     const timeline = desktopTimelineOf({ apps, viewport, scale: desktop.ready.scale }, stopped, notes);
-    return { timeline, notes, evidence, unquit: stopped.unquit ?? [], running: desktop.ready.apps.filter(app => app.running).map(app => app.name), sound: soundOf(desktop.ready, stopped) };
-  } finally { desktop.kill(); }
+    return { timeline, notes, evidence, running: desktop.ready.apps.filter(app => app.running).map(app => app.name), sound: soundOf(desktop.ready, stopped) };
+  } finally { await desktop.kill(); }
 }
 
 /**
@@ -365,22 +365,21 @@ function soundOf(ready, stopped) {
 }
 
 /**
- * What `record` reports of the Apps after a Take, or null when there is nothing to report: those it
- * started that did not quit (`unquit`), those the user runs that it recorded as they were (`running`),
- * when the helper recorded no Sound of the Apps, why (`sound`: soundOf), and each d.scroll that searched
- * for its element, with its span in Source seconds (`searched`, from the Director's `notes`).
+ * What `record` reports of the Apps after a Take, or null when there is nothing to report: those the
+ * user runs that it recorded as they were (`running`), when the helper recorded no Sound of the Apps,
+ * why (`sound`: soundOf), and each d.scroll that searched for its element, with its span in Source
+ * seconds (`searched`, from the Director's `notes`).
  */
-export function appReport({ unquit, running, sound, notes: noted }) {
+export function appReport({ running, sound, notes: noted }) {
   const notes = [], silent = sound?.recorded === false;
   const searched = (noted?.searches ?? []).map(({ call, t, end }) => ({ call, start: t, end }));
-  if (unquit.length) notes.push(`${unquit.join(', ')} did not quit after the Take; ${unquit.length > 1 ? 'they' : 'it'} may be asking to save. Quit ${unquit.length > 1 ? 'them' : 'it'} before the next Take.`);
   if (running.length) notes.push(`${running.join(', ')} ${running.length > 1 ? 'were' : 'was'} recorded as the user runs ${running.length > 1 ? 'them' : 'it'}: CueTake left ${running.length > 1 ? 'them' : 'it'} running and put ${running.length > 1 ? 'their' : 'its'} windows back.`);
   if (silent) notes.push(`The Take recorded no Sound of the Apps, since ${sound.why}. ${sound.track
     ? 'Its Source holds silence instead, so a span in sound.heard plays nothing and verify warns that it is nearly silent; record again to try once more.'
     : 'The Final can hear none of it, and Render refuses a span in sound.heard.'}`);
   for (const { call, start, end } of searched) notes.push(`d.scroll(${call}) searched for its element from ${start.toFixed(2)} s to ${end.toFixed(2)} s of the Source, since the App had not exposed it; to scroll straight to it, add a d.scroll to an element near it first.`);
   if (!notes.length) return null;
-  return { ...(unquit.length && { quit: false, unquit }), ...(running.length && { running }), ...(silent && { sound: false }), ...(searched.length && { searched }), note: notes.join(' ') };
+  return { ...(running.length && { running }), ...(silent && { sound: false }), ...(searched.length && { searched }), note: notes.join(' ') };
 }
 
 const realPath = path => { try { return realpathSync(path); } catch { return path; } };

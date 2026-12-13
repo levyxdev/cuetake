@@ -61,16 +61,19 @@ export async function appChecks() {
  * the Desktop on the screen, in whole global points, the first window in Desktop points, whether this
  * macOS lets the helper record the Apps' Sound, `sound`, and the `macOS` version) and:
  * - `start()`, which records and resolves with the wall-clock ms of the first frame;
- * - `stop()`, which ends the Source, quits the Apps and resolves with the sidecar: `duration`, `frames`
+ * - `stop()`, which ends the Source, quits the Apps the Take started and resolves with the sidecar: `duration`, `frames`
  *   ([t, scale] per frame), `windows` (the Apps' windows over time), `shapes` (the system cursor's, as
  *   [t, keyword]), `focused` (each element the App focused, { t, box, role, fontSize? }, in points), `watched` (the boxes of
  *   each masked element, { id, boxes }), `otherInput` (input the Director did not make, as [t, kind]),
- *   the format of the Sound the Source holds (`audio`, null when it holds none, with `audioError` saying
- *   why when the helper could not record it) and the names of the Apps that did not quit (`unquit`);
+ *   and the format of the Sound the Source holds (`audio`, null when it holds none, with `audioError`
+ *   saying why when the helper could not record it);
  * - `request(message)`, which asks the helper to read the Apps' Accessibility trees, arrange their
  *   windows or post input for the Director (app-locators.js, app-director.js), in Desktop points, and
  *   resolves with its reply;
- * - `kill()`, which ends it all, for a failure; the helper then quits the Apps.
+ * - `kill()`, which ends it all, for a failure, and resolves once the helper has quit the Apps the Take
+ *   started and exited, so the next Take finds none of them running.
+ * The helper forces an App it started that has not quit within 5 s, such as one asking to save what
+ * the Scenario changed.
  * An App the user already runs is refused unless `useRunning`, the user's consent to record it as it
  * is: then it is used as it runs (`running` in `ready`), never quit, and its windows are put back.
  * The helper's refusals (a running App, a missing grant) reject with its message.
@@ -131,7 +134,7 @@ export async function startDesktop({ apps, viewport, fit = false, fps, source, p
         throw new Error(error.message, { cause: error });
       }
     },
-    kill() { if (child.exitCode === null) child.stdin.end(); },
+    async kill() { if (child.exitCode === null) child.stdin.end(); await closed; },
   };
 }
 

@@ -5441,23 +5441,21 @@ test('the Timeline of several Apps lists each, and a warning names the App whose
   ]);
 });
 
-test('record reports the Apps it left running, and refuses --use-running for a page', async () => {
-  // An App the Take started that asked to save stays open; one the user started is left running on purpose.
-  expect(appReport({ unquit: ['TextEdit'], running: [] })).toEqual({ quit: false, unquit: ['TextEdit'], note: 'TextEdit did not quit after the Take; it may be asking to save. Quit it before the next Take.' });
-  expect(appReport({ unquit: [], running: ['Claude'] })).toEqual({ running: ['Claude'], note: 'Claude was recorded as the user runs it: CueTake left it running and put its windows back.' });
-  expect(appReport({ unquit: ['TextEdit'], running: ['Claude'] }).note).toBe('TextEdit did not quit after the Take; it may be asking to save. Quit it before the next Take. Claude was recorded as the user runs it: CueTake left it running and put its windows back.');
-  expect(appReport({ unquit: [], running: [] })).toBeNull();
+test('record reports the Apps the user runs, which it left running, and refuses --use-running for a page', async () => {
+  // One the user started is left running on purpose; the Apps the Take started always quit, so they go unreported.
+  expect(appReport({ running: ['Claude'] })).toEqual({ running: ['Claude'], note: 'Claude was recorded as the user runs it: CueTake left it running and put its windows back.' });
+  expect(appReport({ running: [] })).toBeNull();
   // A Take of Apps that recorded no Sound says so and why: the Final can hear none of it.
-  expect(appReport({ unquit: [], running: [], sound: { recorded: false, why: 'this Mac runs macOS 14.1, and recording the Sound of Apps needs macOS 14.2 or later' } })).toEqual({
+  expect(appReport({ running: [], sound: { recorded: false, why: 'this Mac runs macOS 14.1, and recording the Sound of Apps needs macOS 14.2 or later' } })).toEqual({
     sound: false, note: 'The Take recorded no Sound of the Apps, since this Mac runs macOS 14.1, and recording the Sound of Apps needs macOS 14.2 or later. The Final can hear none of it, and Render refuses a span in sound.heard.',
   });
   // One whose helper hit an error still has a track, silent where it could not record.
-  expect(appReport({ unquit: [], running: [], sound: { recorded: false, track: true, why: 'the helper could not record it: Core Audio refused a tap of the App\'s processes (-1)' } }).note).toBe(
+  expect(appReport({ running: [], sound: { recorded: false, track: true, why: 'the helper could not record it: Core Audio refused a tap of the App\'s processes (-1)' } }).note).toBe(
     'The Take recorded no Sound of the Apps, since the helper could not record it: Core Audio refused a tap of the App\'s processes (-1). Its Source holds silence instead, so a span in sound.heard plays nothing and verify warns that it is nearly silent; record again to try once more.');
-  expect(appReport({ unquit: [], running: [], sound: { recorded: true } })).toBeNull();
+  expect(appReport({ running: [], sound: { recorded: true } })).toBeNull();
   // A d.scroll that searched for its element is reported with its span in Source seconds, for a step that scrolls near it first.
   const call = "d.page.getByRole('row', { name: 'Privacy' })";
-  expect(appReport({ unquit: [], running: [], notes: { searches: [{ call, t: 2.25, end: 7.5 }] } })).toEqual({
+  expect(appReport({ running: [], notes: { searches: [{ call, t: 2.25, end: 7.5 }] } })).toEqual({
     searched: [{ call, start: 2.25, end: 7.5 }],
     note: `d.scroll(${call}) searched for its element from 2.25 s to 7.50 s of the Source, since the App had not exposed it; to scroll straight to it, add a d.scroll to an element near it first.`,
   });

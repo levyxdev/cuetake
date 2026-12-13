@@ -97,14 +97,12 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     guard CGPreflightScreenCaptureAccess() else { fail("screen-recording", "The app CueTake runs in has no Screen Recording grant; run cuetake doctor, which names it") }
     guard AXIsProcessTrusted() else { fail("accessibility", "The app CueTake runs in has no Accessibility grant; run cuetake doctor, which names it") }
     guard CGPreflightListenEventAccess() else { fail("input-monitoring", "The app CueTake runs in has no Input Monitoring grant, which tells the Director's input from a person's; run cuetake doctor, which names it") }
-    var ready = false
     do {
       emit(["launched": try await launch()])
       guard let line = await lines.next(), let placement = try? JSONDecoder().decode(Placement.self, from: Data(line.utf8)) else {
         throw Refusal("desktop", "No Desktop was placed after the Apps started")
       }
       emit(["ready": try await lay(placement.desktop)])
-      ready = true
       while let line = await lines.next() {
         guard let message = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] else { continue }
         if let id = message["id"] as? Int {
@@ -118,8 +116,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
       exit(0)
     } catch {
       let refusal = error as? Refusal
-      // Before ready the Scenario has not touched the App, so one stuck on a dialog may be forced to quit.
-      await quitApp(force: !ready)
+      await quitApp()
       fail(refusal?.code ?? "capture", failure ?? refusal?.message ?? "\(error)")
     }
   }
@@ -384,35 +381,32 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
       try? context.writePNGRepresentation(of: CIImage(cvPixelBuffer: latest), to: URL(fileURLWithPath: request.poster), format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
     }
     let windows = tracker?.track() ?? []
-    let unquit = await quitApp()
+    await quitApp()
     return ["duration": (CMTimeGetSeconds(CMTimeSubtract(end, first)) * 1000).rounded() / 1000, "frames": times, "dropped": dropped,
-            "size": ["width": Int(desktop.width * scale), "height": Int(desktop.height * scale)], "windows": windows, "unquit": unquit,
+            "size": ["width": Int(desktop.width * scale), "height": Int(desktop.height * scale)], "windows": windows,
             "audio": audio, "audioError": audioError].merging(observed) { a, _ in a }
   }
 
   /**
    * Quits the Apps this Take started, closing any open menu first, and puts back the windows of those
-   * the user started; returns the names of those that did not quit. With `force`, an App that does not
-   * quit within 5 s, as one holding a dialog open, is forced to.
+   * the user started. An App that has not quit within 5 s, as one asking to save the document the
+   * Scenario changed or holding a dialog open, is forced to: `record` refuses an App already running,
+   * so all it would save is what this Take changed.
    */
-  @discardableResult @MainActor private func quitApp(force: Bool = false) async -> [String] {
-    let started = running.enumerated().filter { !users.contains($0.offset) }
-    let live = started.map(\.element).filter { !$0.isTerminated }
+  @MainActor private func quitApp() async {
+    let live = running.enumerated().filter { !users.contains($0.offset) && !$0.element.isTerminated }.map(\.element)
     defer { for (window, frame) in putBack { AX.setFrame(window, frame) }; putBack = [] }
-    guard !running.filter({ !$0.isTerminated }).isEmpty else { return [] }
+    guard !running.filter({ !$0.isTerminated }).isEmpty else { return }
     if tracker?.menuOpen() ?? WindowTracker(pids: running.map(\.processIdentifier), desktop: desktop).menuOpen() {
       let source = CGEventSource(stateID: .combinedSessionState)
       for down in [true, false] { CGEvent(keyboardEventSource: source, virtualKey: 53, keyDown: down)?.post(tap: .cgSessionEventTap) }
       try? await Task.sleep(nanoseconds: 300_000_000)
     }
-    guard !live.isEmpty else { return [] }
+    guard !live.isEmpty else { return }
     live.forEach { $0.terminate() }
     for _ in 0..<50 where live.contains(where: { !$0.isTerminated }) { try? await Task.sleep(nanoseconds: 100_000_000) }
-    if force && live.contains(where: { !$0.isTerminated }) {
-      live.filter { !$0.isTerminated }.forEach { $0.forceTerminate() }
-      for _ in 0..<20 where live.contains(where: { !$0.isTerminated }) { try? await Task.sleep(nanoseconds: 100_000_000) }
-    }
-    return started.filter { !$0.element.isTerminated }.map { names[$0.offset] }
+    live.filter { !$0.isTerminated }.forEach { $0.forceTerminate() }
+    for _ in 0..<20 where live.contains(where: { !$0.isTerminated }) { try? await Task.sleep(nanoseconds: 100_000_000) }
   }
 }
 
