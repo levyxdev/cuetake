@@ -3057,21 +3057,32 @@ test('a mask on an element covers exactly the boxes it is given at each moment, 
  */
 function grayPage(width, height, blocks) {
   const data = new Uint8Array(width * height).fill(245);
-  for (const { x, y, w, h, seed, tail, split: share = 0.7, clip: [top, bottom] = [0, height] } of blocks) {
-    const head = random(seed), rest = random(tail ?? seed), split = tail === undefined ? w : Math.round(w * share);
-    for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) {
-      const ink = (c < split ? head : rest)() < 0.35, X = Math.round(x) + c, Y = Math.round(y) + r;
-      if (X >= 0 && Y >= Math.max(0, top) && X < width && Y < Math.min(height, bottom)) data[Y * width + X] = ink ? 40 : 245;
-    }
+  for (const { x, y, w, h, seed, tail, split = 0.7, clip: [top, bottom] = [0, height] } of blocks) {
+    inkBlock(data, width, Math.round(x), Math.round(y), w, h, random(seed), random(tail ?? seed), tail === undefined ? w : Math.round(w * split), Math.max(0, top), Math.min(height, bottom));
   }
-  // Blurred by a 3×3 box, as Render reads a Source frame.
-  const blurred = new Uint8Array(data);
+  return { data: blurred(data, width, height), width, height, stride: width };
+}
+
+// The pixel loops take numbers and arrays only: blocks of the many shapes the tests give would leave
+// JavaScriptCore unable to optimize them, so a test late in the run that draws many frames would take several times as long.
+
+/** Draws a block of noise, `w` × `h` at (x, y), into `data`, a frame `width` wide, between rows `top` and `bottom`. */
+function inkBlock(data, width, x, y, w, h, head, rest, split, top, bottom) {
+  for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) {
+    const ink = (c < split ? head : rest)() < 0.35, X = x + c, Y = y + r;
+    if (X >= 0 && Y >= top && X < width && Y < bottom) data[Y * width + X] = ink ? 40 : 245;
+  }
+}
+
+/** `data` blurred by a 3×3 box, as Render reads a Source frame. */
+function blurred(data, width, height) {
+  const out = new Uint8Array(data);
   for (let y = 1; y < height - 1; y++) for (let x = 1; x < width - 1; x++) {
     let sum = 0;
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) sum += data[(y + dy) * width + x + dx];
-    blurred[y * width + x] = Math.round(sum / 9);
+    out[y * width + x] = Math.round(sum / 9);
   }
-  return { data: blurred, width, height, stride: width };
+  return out;
 }
 
 /**
