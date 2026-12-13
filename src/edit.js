@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { isPopup, pageChanges } from './tabs.js';
-import { SETTLE } from './cursor.js';
+import { SETTLE, afterPress } from './cursor.js';
 
 /**
  * An Edit holds every choice Render makes; a Scenario's config only seeds the first one. Styling is
@@ -32,18 +32,20 @@ export const DEFAULT_STYLE = {
   // See camera.js. Each target is framed with `padding` CSS px around it, zooming at most `maxZoom`;
   // a click, typing or drag zooms no further than shows its text at `textSize`, in 1080p pixels (the
   // frame's short side counted as 1080), an App's element whose font size Accessibility does not give
-  // taken to hold `appTextSize` points of text. Zooms below `minZoom` stay wide. The camera arrives
-  // `lead` before an action or a focus; after the last click, typing or drag within `chainGap` of each
+  // taken to hold `appTextSize` points of text. Zooms below `minZoom` stay wide. The camera sets off for
+  // a click or drag as the Cursor sets off for it, and for any other action or a focus `lead` before it,
+  // and does not leave a click or drag until the Cursor has sprung back from it (ADR 0019); after the
+  // last click, typing or drag within `chainGap` of each
   // other it holds `hold`, while a focus holds no longer than it lasts. Within a segment it stays still
   // while each later target has `margin` CSS px to the view's edge, and follows the cursor once the cursor
-  // comes within `margin` of the target. It settles in about `response`, and returns wide `endWide` before the Take ends, before any End card.
+  // comes within `margin` of the target. Its largest move, a zoom in from wide, settles in about 1.5 × `response`, a smaller one sooner (camera.js moveSeconds), and it returns wide `endWide` before the Take ends, before any End card.
   // After a page change it rests wide `rest` once it is wide and the page has loaded.
   // With `inWindow` the camera zooms inside the window's box at zoom 1 instead of across the Final (stage.js).
   camera: { maxZoom: 3, minZoom: 1.2, textSize: 40, appTextSize: 13, padding: 36, margin: 48, lead: 0.6, hold: 1.5, chainGap: 2, response: 0.6, rest: 0.3, follow: true, endWide: 1.5, inWindow: false },
   // Shortcuts show as keycaps over the Final, outside the camera, for `duration` seconds after each
-  // press; presses of the same keys meanwhile count up. A key pressed without Control, Alt, Shift or
-  // Meta shows only with `singleKeys`. `false` shows none.
-  keycaps: { draw: 'keycaps', duration: 1.5, singleKeys: false },
+  // press; presses of the same keys meanwhile count up. `singleKeys: false` hides a key pressed without
+  // Control, Alt, Shift or Meta; a Shortcut's own `show` overrides it. `false` shows none.
+  keycaps: { draw: 'keycaps', duration: 1.5, singleKeys: true },
   // Drawn over the Final, outside the camera, while a Line is spoken; `burn: false` keeps them to the
   // subtitle files. A cue over the window that would cover a target the camera frames, or the point a click
   // lands on, moves to the top; one outside the window, such as one placed `below` it, stays put. Rows hold up to `maxChars`, by default what fits 90% of the Final's width at `fontSize`
@@ -120,8 +122,9 @@ const FOCUS_AFTER_CLICK = 1;
 
 /**
  * Camera targets: observed clicks, typing and drags, and each element an App focused, each in the CSS
- * pixels of its Tab with the font size of its text (`fontSize`, CSS px) where Capture read one, and
- * each popup window's whole page as it first comes in front, except those
+ * pixels of its Tab with the font size of its text (`fontSize`, CSS px) where Capture read one, a click
+ * or drag with `setOff`, when the Cursor set off for it, where the Timeline has one, and each popup
+ * window's whole page as it first comes in front, taken as it shows (cursor.js afterPress), except those
  * inside a `wide` window ({ start, end } seconds) from an action with `focus: false`, and focus a click
  * gave to what holds its target. Each target the Scenario focused (`d.focus`) is `still`, with its
  * `until` when it has an end: Render replaces the automatic targets inside it and keeps the camera
@@ -133,19 +136,22 @@ export function cameraTargets(timeline, focus, wide = []) {
   // Focus a click gave to what holds its target, such as the text area around a link, adds only a larger box.
   const holds = (outer, inner) => outer.x <= inner.x && outer.y <= inner.y && outer.x + outer.width >= inner.x + inner.width && outer.y + outer.height >= inner.y + inner.height;
   const byClick = focused => timeline.events.some(event => event.type === 'click' && event.box && event.tab === focused.tab && event.t <= focused.t && focused.t - event.t <= FOCUS_AFTER_CLICK && holds(focused.box, event.box));
+  const shown = afterPress(timeline.events);
   const automatic = timeline.events.filter(event => !inside(event.t, wide)).flatMap(event => {
     const tab = event.tab === undefined ? {} : { tab: event.tab }, text = event.fontSize === undefined ? {} : { fontSize: event.fontSize };
+    const setOff = event.setOff === undefined ? {} : { setOff: event.setOff };
     if (event.type === 'focused' && byClick(event)) return [];
-    if ((event.type === 'click' || event.type === 'focused') && event.box) return [{ t: event.t, box: event.box, ...text, ...tab }];
+    if ((event.type === 'click' || event.type === 'focused') && event.box) return [{ t: event.t, box: event.box, ...text, ...tab, ...setOff }];
     if (event.type === 'type' && event.box) return [{ t: event.t, box: event.box, until: event.end, ...text, ...tab }];
     if (event.type === 'drag') {
       const x = Math.min(event.from.x, event.to.x), y = Math.min(event.from.y, event.to.y);
-      return [{ t: event.t, box: { x, y, width: Math.abs(event.to.x - event.from.x), height: Math.abs(event.to.y - event.from.y) }, until: event.end, ...text, ...tab }];
+      return [{ t: event.t, box: { x, y, width: Math.abs(event.to.x - event.from.x), height: Math.abs(event.to.y - event.from.y) }, until: event.end, ...text, ...tab, ...setOff }];
     }
     const opened = tabs.get(event.tab);
     if (event.type === 'front' && opened && isPopup(opened, timeline.viewport) && !framed.has(event.tab)) {
       framed.add(event.tab);
-      return [{ t: event.t, box: { x: 0, y: 0, ...opened.viewport }, tab: event.tab }];
+      const t = shown(event.t);
+      return [{ t, setOff: t, box: { x: 0, y: 0, ...opened.viewport }, tab: event.tab }];
     }
     return [];
   });
@@ -181,8 +187,8 @@ export function addressBar(config, timeline) {
 /**
  * The first Edit of a Take. Each Line starts where the Scenario said it (`d.say`); its text, audio and
  * word timings stay in the Take's Narration, since they change only with new audio. The Shortcuts the
- * Timeline recorded are the ones shown, so one can be relabeled or removed without recording again, and
- * so are the waits the Scenario fast-forwarded (`d.fastForward`), so one can be retimed (time-map.js),
+ * Timeline recorded are the ones shown, so one can be relabeled, named, hidden or shown (`show`)
+ * without recording again, and so are the waits the Scenario fast-forwarded (`d.fastForward`), so one can be retimed (time-map.js),
  * the elements it masked (`d.mask`), so a mask can be retimed, restyled or removed (masks.js), and
  * where it hid the Cursor (`d.hideCursor`), so a span can be retimed or removed (cursor.js), and where
  * the viewer hears the Sound (`d.unmute`), so a span can be retimed, removed or added (sound.js). The
@@ -195,7 +201,7 @@ export function createEdit(config, timeline, focus, wide = []) {
     // of Apps shows the App's own windows, without chrome, unless the config names one (ADR 0009).
     frame: config.app ? { chrome: false, ...config.frame } : { ...config.frame, ...addressBar(config, timeline) },
     camera: { ...config.camera, targets: cameraTargets(timeline, focus, wide), scrolls: timeline.events.filter(event => event.type === 'scroll').map(({ t, end }) => ({ start: t, end })) }, tabs: config.tabs,
-    shortcuts: timeline.events.filter(event => event.type === 'shortcut').map(({ t, keys }) => ({ t, keys })),
+    shortcuts: timeline.events.filter(event => event.type === 'shortcut').map(({ t, keys, name }) => ({ t, keys, ...(name && { name }) })),
     fastForward: timeline.events.filter(event => event.type === 'fastForward').map(({ t, end, rate, badge }) => ({ start: t, end, rate, ...(badge !== undefined && { badge }) })),
     cursorHidden: spansOf(timeline, 'cursorHidden'),
     sound: { heard: spansOf(timeline, 'soundHeard') },

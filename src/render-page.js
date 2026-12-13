@@ -22,9 +22,10 @@
  * keep their pace in Final time.
  */
 import * as MB from '/mediabunny.js';
+import { headsAt } from '/camera.js';
 import { finalCamera } from '/final-camera.js';
 import { cursorHiddenAt, cursorHiddenSpans, cursorTrack, drawnShape, presses, sparksAt } from '/cursor.js';
-import { layout, windowBox, pageBox, unitOf, textScale, outputSize, cameraView, onScreen as screenAt, cueOnTop, previewSheet, brandColor, accentColor } from '/stage.js';
+import { layout, windowBox, pageBox, unitOf, outputSize, cameraStage, zoomArea, cameraView, onScreen as screenAt, cueOnTop, previewSheet, brandColor, accentColor } from '/stage.js';
 import { burnsIn } from '/narration.js';
 import { keycapTrack } from '/shortcuts.js';
 import { badgeAt, retimed } from '/time-map.js';
@@ -557,6 +558,14 @@ function createCompositor(stage, brand) {
       if (screen) { sprites({ x: width / 2, y: height / 2, zoom: 1 }); screen(place); }
       if (effects.length) checkGpu('A window effect');
     },
+    /** How light the frame just drawn is, 0 to 1: the mean luma of about 96 samples across it. */
+    lightness() {
+      const all = new Uint8Array(width * height * 4), step = Math.max(1, Math.floor(width / 96));
+      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, all);
+      let sum = 0, n = 0;
+      for (let y = 0; y < height; y += step) for (let x = 0; x < width; x += step, n++) { const i = (y * width + x) * 4; sum += 0.2126 * all[i] + 0.7152 * all[i + 1] + 0.0722 * all[i + 2]; }
+      return sum / n / 255;
+    },
     /** A sample of the Background's pixels, RGBA, about 96 across, for its accent. */
     backgroundSample() {
       gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
@@ -1016,7 +1025,7 @@ function frameReader(track, decoderConfig) {
  */
 async function createScene(edit, viewport, { pointer, shapes, events, tabs, elements = [], windows = null, favicons = [] }, sizes, firstFrame, cues, timing, loop = null) {
   const { map } = timing;
-  const { cursor, clickEffect, keycaps, shortcuts, frame, subtitles, fastForwardBadge } = edit, { lead, hold, endWide, maxZoom } = edit.camera;
+  const { cursor, clickEffect, keycaps, shortcuts, frame, subtitles, fastForwardBadge } = edit, { hold, endWide, maxZoom } = edit.camera;
   // A mask Render cannot draw would show what it hides, so it stops the Render.
   const maskIssues = maskProblems(edit.masks, elements, tabs.map(tab => tab.id));
   if (maskIssues.length) throw new Error(`The masks cannot be drawn: ${maskIssues.join('; ')}`);
@@ -1038,19 +1047,19 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
   await compositor.drawBackground(frame.background ?? [], pages.get(tabs[0].id));
   await compositor.loadEffects(frame.effects ?? []);
   const accent = accentColor(compositor.backgroundSample(), brand);
-  const camera = finalCamera({ viewport, tabs, pointer, events, windows }, edit, map, textScale(stage)), { maps, placed, shownTabs } = camera, byId = new Map(tabs.map(tab => [tab.id, tab]));
+  const camera = finalCamera({ viewport, tabs, pointer, events, windows }, edit, map, cameraStage(stage)), { maps, placed, shownTabs } = camera, byId = new Map(tabs.map(tab => [tab.id, tab]));
   // Where a frame shows one sharp instant: where the window starts showing another tab, and a Loop's first frame, as the Final's first.
   const cuts = loop ? [...shownTabs.cuts, loop.start] : shownTabs.cuts;
   // What a cue must leave in view (cueOnTop): each shot while it holds the camera, and each action from
-  // `lead` before it to `hold` after it, whether the camera zooms on it or stays wide: every automatic
-  // target, and the point each click lands on, since a click's box is what holds its target and can be
-  // larger than the view.
-  const clickPoints = retimed(placed.events.filter(event => event.type === 'click').map(event => ({ t: event.t, until: event.end, box: { x: event.x, y: event.y, width: 0, height: 0 } })), map, ['t', 'until']);
+  // when the camera heads for it to `hold` after it, whether the camera zooms on it or stays wide: every
+  // automatic target, and the point each click lands on, since a click's box is what holds its target
+  // and can be larger than the view.
+  const clickPoints = retimed(placed.events.filter(event => event.type === 'click').map(event => ({ t: event.t, until: event.end, setOff: event.setOff, box: { x: event.x, y: event.y, width: 0, height: 0 } })), map, ['t', 'until', 'setOff']);
   const inView = [
     ...camera.segments.flatMap(segment => segment.targets).filter(target => target.still),
-    ...[...camera.targets.filter(target => !target.still), ...clickPoints].map(({ t, until, box }) => ({ box, start: t - lead, end: (until ?? t) + hold })),
+    ...[...camera.targets.filter(target => !target.still), ...clickPoints].map(target => ({ box: target.box, start: headsAt(target, edit.camera), end: (target.until ?? target.t) + hold })),
   ];
-  const framing = { stage, viewport, fps: edit.output.fps };
+  const framing = { stage, fps: edit.output.fps };
   // Window CSS pixels → stage pixels; sprites are rasterized for the closest zoom and mipmapped below it.
   const at = (x, y) => [stage.page.x + x * stage.scale, stage.page.y + y * stage.scale];
   const sharpest = stage.scale * maxZoom * 2;
@@ -1181,14 +1190,14 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
     return [left, top, Math.max(0, Math.min(stage.width, Math.max(...points.map(p => p[0]))) - left), Math.max(0, Math.min(stage.height, Math.max(...points.map(p => p[1]))) - top)];
   };
   const effectTextures = [];
-  let subtitleTexture = null, shown = -1, shownOnCard = null, top = false, raise = 0, keycapTexture = null, keycapsShown = null, badgeTexture = null, badgeShown = null;
+  let subtitleTexture = null, shown = -1, shownOnCard = null, top = false, raise = 0, keycapTexture = null, keycapsShown = null, keycapMiddle = null, keycapBackdrop = { index: -1 }, badgeTexture = null, badgeShown = null;
   /**
    * Draws the Take at Final time `t` into the compositor's frame, with its Subtitles unless `held`: the frame
    * a card holds, `first` for the Start card, without the Title, which comes in with the Take, or `last` for
    * the End card. A card shows its own Subtitles.
    */
   const drawTake = (t, cropAt, held = null) => {
-    const viewAt = time => cameraView(cropAt(time), stage, viewport), view = viewAt(t), source = map.sourceAt(t);
+    const viewAt = time => cameraView(cropAt(time), stage), view = viewAt(t), source = map.sourceAt(t);
     const span = compositor.blurs ? exposure(t, edit.output.fps, edit.output.shutter, cuts) : null, startView = span && viewAt(span.start);
     const views = moments(t, span, span ? cameraMoved(startView, view) : 0, spacing).map(time => time === t ? view : viewAt(time));
     // The window's effects are drawn once, under the tab it shows first. Each window carries the masks on its Tab.
@@ -1212,10 +1221,6 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
       raise = top ? stage.height - 2 * area[1] - area[3] : 0;
     }
     shown = cue;
-    // Each show is drawn once, and again when its count goes up; CueTake fades it and lifts it into place.
-    const keycap = keycapDrawing && keys.at(t), drawnAs = keycap && `${keycap.index}×${keycap.count}`;
-    if (keycap && drawnAs !== keycapsShown) keycapTexture = compositor.sprite(keycapDrawing.canvas({ keys: keycap.keys, count: keycap.count }), keycapTexture, false);
-    keycapsShown = drawnAs ?? keycapsShown;
     // A badge is drawn once per rate; CueTake fades it in and out with its span.
     const badge = badgeDrawing && badgeAt(map, t, fastForwardBadge.minSeconds);
     if (badge && badge.rate !== badgeShown) badgeTexture = compositor.sprite(badgeDrawing.canvas({ rate: badge.rate }), badgeTexture, false);
@@ -1228,12 +1233,27 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
       effectTextures[i] = compositor.sprite(ctx.canvas, effectTextures[i], false);
       return [effectTextures[i], [...at(press.x - effect.reach, press.y - effect.reach), 2 * effect.reach * stage.scale, 2 * effect.reach * stage.scale]];
     });
-    compositor.frame(views, shownNow, draw => { for (const [texture, rect] of sparks) draw(texture, rect); }, cursors, cursors.length > 1 ? areaOf(cursors) : null, cue >= 0 || keycap || badge ? draw => {
-      if (keycap) draw(keycapTexture, [0, keycap.rise * unit, stage.width, stage.height], keycap.opacity);
+    // Each show is drawn once, and again when its count goes up; CueTake fades it in and grows it into
+    // place about the middle of what it drew (keycapMiddle), so it pops up where the viewer will read it.
+    // A show is drawn for how light the Final is (backdrop) on its first frame, measured on that frame drawn without anything over it.
+    const keycap = keycapDrawing && keys.at(t), drawnAs = keycap && `${keycap.index}×${keycap.count}`;
+    const frame = screen => compositor.frame(views, shownNow, draw => { for (const [texture, rect] of sparks) draw(texture, rect); }, cursors, cursors.length > 1 ? areaOf(cursors) : null, screen, title && held !== 'first' && { sheet: title, time: t - timing.take.start, duration: timing.take.end - timing.take.start });
+    if (keycap && keycap.index !== keycapBackdrop.index) { frame(null); keycapBackdrop = { index: keycap.index, lightness: compositor.lightness() }; }
+    if (keycap && drawnAs !== keycapsShown) {
+      const canvas = keycapDrawing.canvas({ keys: keycap.keys, ...(keycap.name && { name: keycap.name }), count: keycap.count, backdrop: keycapBackdrop.lightness }), area = drawnArea(canvas);
+      keycapTexture = compositor.sprite(canvas, keycapTexture, false);
+      keycapMiddle = area ? [area[0] + area[2] / 2, area[1] + area[3] / 2] : [stage.width / 2, stage.height / 2];
+    }
+    keycapsShown = drawnAs ?? keycapsShown;
+    frame(cue >= 0 || keycap || badge ? draw => {
+      if (keycap) {
+        const [mx, my] = keycapMiddle, k = keycap.scale;
+        draw(keycapTexture, [mx * (1 - k), my * (1 - k), stage.width * k, stage.height * k], keycap.opacity);
+      }
       if (badge) draw(badgeTexture, [0, 0, stage.width, stage.height], badge.opacity);
       if (cue >= 0) draw(subtitleTexture, [0, raise, stage.width, stage.height]);
-    } : null, title && held !== 'first' && { sheet: title, time: t - timing.take.start, duration: timing.take.end - timing.take.start });
-    return { cue, top: cue >= 0 && top, keycap, badge, masks: [...new Set(shownNow.flatMap(w => w.masks ?? []))], averaged: { camera: views.length, cursor: cursors.length }, card: null };
+    } : null);
+    return { cue, top: cue >= 0 && top, keycap: keycap && { ...keycap, backdrop: keycapBackdrop.lightness }, badge, masks: [...new Set(shownNow.flatMap(w => w.masks ?? []))], averaged: { camera: views.length, cursor: cursors.length }, card: null };
   };
   return {
     stage, compositor, keycapShows: keys.shows,
@@ -1506,7 +1526,7 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
   };
   await writer.start();
 
-  const cues = voice?.cues ?? [], shownFrames = cues.map(() => null), raised = cues.map(() => false), keycapFrames = [], badgeFrames = [], maskFrames = [];
+  const cues = voice?.cues ?? [], shownFrames = cues.map(() => null), raised = cues.map(() => false), keycapFrames = [], keycapBackdrops = [], badgeFrames = [], maskFrames = [];
   const cardFrames = {};
   const sizes = new Map([...sources].map(([tab, source]) => [tab, source.size]));
   const recorded = tabs.filter(tab => sources.has(tab.id)), uploaded = new Map();
@@ -1526,7 +1546,7 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
       if (averaged.camera > 1) blurred.camera++;
       if (averaged.cursor > 1) blurred.cursor++;
       if (cue >= 0) { shownFrames[cue] = [shownFrames[cue]?.[0] ?? i, i]; raised[cue] = top; }
-      if (keycap) keycapFrames[keycap.index] = [keycapFrames[keycap.index]?.[0] ?? i, i];
+      if (keycap) { keycapFrames[keycap.index] = [keycapFrames[keycap.index]?.[0] ?? i, i]; keycapBackdrops[keycap.index] = keycap.backdrop; }
       if (badge) badgeFrames[badge.index] = [badgeFrames[badge.index]?.[0] ?? i, i];
       await writer.add(compositor.canvas, i);
     }
@@ -1539,12 +1559,11 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
   return {
     width, height, frames: frameCount, sourceFrames: [...sources.values()].reduce((sum, source) => sum + source.reader.stats().decoded, 0), codec: writer.codec,
     rateControl: writer.rateControl, gpu: compositor.gpu,
-    // 1080p pixels a window CSS pixel covers at zoom 1, for verify to find the camera Render drew (dead-time.js).
-    textScale: textScale(scene.stage),
+    // What the camera knew of the stage, for verify to find the camera Render drew (dead-time.js).
+    stage: cameraStage(scene.stage),
     // How many frames blurred the camera's and the Cursor's motion; a GPU without float render targets blurs none.
     motionBlur: { shutter: compositor.blurs ? shutterOf(edit.output.shutter) : 0, ...(!compositor.blurs && shutterOf(edit.output.shutter) > 0 && { note: 'This GPU cannot render to float textures, so the Final has no motion blur' }), frames: blurred },
     seconds: +((performance.now() - started) / 1000).toFixed(2),
-    // Each keycap show with the first and last output frame it was drawn on.
     // Each fast-forward in Final seconds, with the first and last frame its badge was drawn on (null without a badge).
     ...(map.spans.length && { fastForwards: map.spans.map((span, i) => ({ ...span, frames: badgeFrames[i] ?? null })) }),
     // Each mask with its span in Final seconds, the first and last frame it was drawn on (null when its element never showed), and whether its element already showed as it began.
@@ -1554,7 +1573,8 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
     })) }),
     // How long finding each masked element in its Source's frames took (follow.js).
     ...(followed.seconds !== null && { following: { seconds: followed.seconds } }),
-    ...(scene.keycapShows.length && { keycaps: scene.keycapShows.map((show, i) => ({ t: show.t, keys: show.keys, presses: show.presses.length, frames: keycapFrames[i] ?? null })) }),
+    // Each keycap show with the first and last output frame it was drawn on, and how light the Final was as it showed (0 to 1).
+    ...(scene.keycapShows.length && { keycaps: scene.keycapShows.map((show, i) => ({ t: show.t, keys: show.keys, ...(show.name && { name: show.name }), presses: show.presses.length, frames: keycapFrames[i] ?? null, ...(keycapBackdrops[i] !== undefined && { backdrop: +keycapBackdrops[i].toFixed(2) }) })) }),
     // `encoderDelay`: the samples the encoder delays its input by (AAC's priming), which the MP4's edit list skips.
     ...(audio && { audio: { codec: audio.codec, sampleRate: SAMPLE_RATE, channels: 1, bitrate: AUDIO_BITRATE, encoderDelay: audio.delay } }),
     // Where the viewer hears the Sound, in Final seconds.
@@ -1777,7 +1797,7 @@ window.cuetakePreview = async ({ sources: sourceUrls, duration, viewport, pointe
       const { timing, voice } = finals[i], moment = momentIn(timing);
       const scene = await createScene(edit, viewport, { pointer, shapes, events, tabs: recorded, elements: followed.elements, windows, favicons }, sizes, frames.get(recorded[0].id).first, voice?.cues ?? [], timing);
       // At `at` the camera moves as in the Final, blurred the same way; otherwise it is wide and still.
-      const wide = { x: 0, y: 0, w: viewport.width, h: viewport.height }, path = at === null ? [] : scene.crops();
+      const { x, y, width: w, height: h } = zoomArea(scene.stage), wide = { x, y, w, h }, path = at === null ? [] : scene.crops();
       for (const { tab } of scene.shown(moment)) scene.upload(tab, frames.get(tab).now);
       scene.draw(moment, path.length ? time => cropAt(path, edit.output.fps, time) : () => wide);
       // Copy before yielding: the WebGL canvas does not keep its drawing buffer.

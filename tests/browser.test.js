@@ -102,7 +102,7 @@ test('probe records right clicks, and Shortcuts but not typing', async () => {
   const browser = testBrowser();
   try {
     const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
-    await page.setContent('<div id="board" tabindex="0" style="position:fixed;left:20px;top:20px;width:200px;height:200px"></div><input style="position:fixed;left:300px;top:100px;width:200px;height:30px">');
+    await page.setContent('<div id="board" tabindex="0" style="position:fixed;left:20px;top:20px;width:200px;height:200px"></div><input style="position:fixed;left:300px;top:100px;width:200px;height:30px"><textarea style="position:fixed;left:300px;top:200px;width:200px;height:90px"></textarea>');
     const startedAtMs = Date.now();
     await installProbe(page);
     await page.mouse.click(100, 100, { button: 'right', delay: 50 });
@@ -111,15 +111,29 @@ test('probe records right clicks, and Shortcuts but not typing', async () => {
     await page.mouse.click(400, 115);
     await page.keyboard.type('Hi there', { delay: 20 });
     await page.keyboard.press('Control+a');
+    await page.keyboard.press('Tab');
+    await page.mouse.click(400, 115);
     await page.keyboard.press('Enter');
+    // In a field of many lines Enter is typing; Escape acts in any field.
+    await page.mouse.click(400, 245);
+    await page.keyboard.type('One\nTwo', { delay: 20 });
+    await page.keyboard.press('Escape');
     const timeline = await collectTimeline(page, startedAtMs);
     const [rightClick] = timeline.events;
     expect(rightClick).toMatchObject({ type: 'click', button: 'right', x: 100, y: 100 });
     expect(rightClick.end - rightClick.t).toBeGreaterThanOrEqual(0.04);
     expect(timeline.events.filter(e => e.type === 'click').map(e => e.button)).toEqual(['right', undefined]);
     const shortcuts = timeline.events.filter(e => e.type === 'shortcut');
-    expect(shortcuts.map(e => e.keys)).toEqual([['Meta', 'K'], ['R'], ['Control', 'A']]);
+    expect(shortcuts.map(e => e.keys)).toEqual([['Meta', 'K'], ['R'], ['Control', 'A'], ['Enter'], ['Escape']]);
     expect(shortcuts.every((e, i) => e.t >= 0 && (i === 0 || e.t >= shortcuts[i - 1].t))).toBe(true);
+    // Only keys typed into a field form typing bursts, which the camera follows: no Shortcut, and no key outside a field.
+    const typing = timeline.events.filter(e => e.type === 'type');
+    expect(typing.map(e => e.box.y)).toEqual([100, 200]);
+    // Tab moving on from the field is typing too; Control+A and Enter in it are not.
+    expect(typing[0].t).toBeGreaterThan(shortcuts[1].t);
+    expect(typing[0].end).toBeGreaterThan(shortcuts[2].t);
+    expect(typing[0].end).toBeLessThan(shortcuts[3].t);
+    expect(typing[1].end).toBeLessThan(shortcuts[4].t);
     // Typed text never reaches the Timeline.
     expect(JSON.stringify(timeline)).not.toContain('there');
   } finally { await browser.close(); }
@@ -308,11 +322,13 @@ test('probe scales input inside a scaled iframe, and notes one that is rotated',
     expect(scaled.y).toBeCloseTo(small.y + 5, 0);
     for (const key of ['x', 'y', 'width', 'height']) expect(scaled.box[key]).toBeCloseTo(small[key], 0);
     // Placed as if only scaled, so near but not exactly where it landed, and noted with both keys of Meta+K
-    // (Meta starts the typing, K is the Shortcut). The two often share a millisecond, which is noted once.
+    // (Meta, then K, the Shortcut). The two often share a millisecond, which is noted once.
     expect(Math.hypot(rotated.x - (tilted.x + tilted.width / 2), rotated.y - (tilted.y + tilted.height / 2))).toBeLessThan(15);
-    const keys = timeline.events.filter(e => e.type === 'type' || e.type === 'shortcut').map(e => e.t);
-    expect(keys).toHaveLength(2);
-    expect(timeline.turned).toEqual([...new Set([rotated.t, ...keys])]);
+    const [shortcut] = timeline.events.filter(e => e.type === 'shortcut');
+    expect(timeline.events.filter(e => e.type === 'type')).toEqual([]);
+    expect(timeline.turned[0]).toBe(rotated.t);
+    expect(timeline.turned.at(-1)).toBe(shortcut.t);
+    expect(timeline.turned.length).toBeLessThanOrEqual(3);
     expect(timeline.unplaced).toEqual([]);
   } finally { await browser.close(); server.close(); }
 }, 30_000);
@@ -834,8 +850,9 @@ export async function run(d) {
     const [first, firstIcon, opening, , page] = await pixelsAt(browser, await extractFrame(final, 0.05), points);
     expect(fill(first)).toBe('front'); expect(green(firstIcon)).toBe(true); expect(blue(opening)).toBe(false);
     expect(page[0]).toBeGreaterThan(180);
-    // The new tab appears as it opens, in front.
-    const [behind, behindIcon, secondIcon, second, docs] = await pixelsAt(browser, await extractFrame(final, opened + 0.3), points);
+    // The new tab appears once the click that opened it is seen whole, the Cursor sprung back, in front.
+    const clicked = timeline.events.find(event => event.type === 'click'), seen = Math.max(opened, clicked.end + 0.3);
+    const [behind, behindIcon, secondIcon, second, docs] = await pixelsAt(browser, await extractFrame(final, seen + 0.3), points);
     expect(fill(behind)).toBe('behind'); expect(green(behindIcon)).toBe(true); expect(blue(secondIcon)).toBe(true);
     expect(fill(second)).toBe('front'); expect(docs[2]).toBeGreaterThan(180);
     // The Cursor presses the first tab, centered on 215, 22, while the window still shows the second, which
@@ -899,7 +916,7 @@ test('d.focus on a locator of a Tab behind fails naming the fix, and a shot on a
     const stopped = await stopRecording(sessionId);
     expect(notes.focus.map(target => target.tab)).toEqual([1, 0]);
     const timeline = { viewport: { width: 640, height: 400 }, tabs: stopped.tabs, pointer: [], events: stopped.fronts.filter(front => front.t > 0).map(front => ({ type: 'front', ...front })) };
-    const shots = finalCamera(timeline, withDefaults({ camera: { targets: notes.focus.map(target => ({ ...target, still: true })) } }), timeMap([], stopped.durationSeconds), 1)
+    const shots = finalCamera(timeline, withDefaults({ camera: { targets: notes.focus.map(target => ({ ...target, still: true })) } }), timeMap([], stopped.durationSeconds), { textScale: 1 })
       .segments.filter(segment => segment.still);
     // The shot on the popup ends as the popup closes, and the camera is wide until the next shot heads in.
     expect(shots).toHaveLength(2);
@@ -1236,6 +1253,27 @@ test('the Director types over what a field holds, never emptying it, and its Sel
     const timeline = timelineOf({ url: 'about:blank', viewport: { width: 640, height: 480 }, scale: 1 }, stopped, new Map([[0, await collectTimeline(page, startedAtMs)]]), notes, startedAtMs);
     const meta = process.platform === 'darwin' ? 'Meta' : 'Control';
     expect(timeline.events.filter(e => e.type === 'shortcut').map(e => e.keys)).toEqual([[meta, 'A']]);
+  } finally { await browser.close(); }
+}, 30_000);
+
+test('d.press notes the name it is given with its Shortcut, and typing a new line submits a field of one line', async () => {
+  const browser = testBrowser();
+  try {
+    const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
+    await page.setContent(`<input id="q" style="position:fixed;left:100px;top:100px;width:200px;height:30px">
+      <textarea id="notes" style="position:fixed;left:100px;top:200px;width:200px;height:90px"></textarea>`);
+    const startedAtMs = Date.now(), notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [] };
+    await installProbe(page);
+    const d = createDirector(followTabs(page), { startedAt: startedAtMs, fps: 60, speed: 4 }, notes);
+    await d.press('Meta+K', { name: 'Search' });
+    await d.type('#q', 'board\n');
+    await d.press('Escape');
+    await d.type('#notes', 'One\nTwo');
+    const stopped = { durationSeconds: 10, fronts: [], tabs: [{ id: 0, opener: null, opened: 0, closed: null, viewport: { width: 640, height: 480 }, url: 'about:blank', start: 0, navigations: [] }] };
+    const timeline = timelineOf({ url: 'about:blank', viewport: { width: 640, height: 480 }, scale: 1 }, stopped, new Map([[0, await collectTimeline(page, startedAtMs)]]), notes, startedAtMs);
+    expect(timeline.events.filter(e => e.type === 'shortcut').map(({ keys, name }) => ({ keys, name }))).toEqual([
+      { keys: ['Meta', 'K'], name: 'Search' }, { keys: ['Enter'], name: undefined }, { keys: ['Escape'], name: undefined },
+    ]);
   } finally { await browser.close(); }
 }, 30_000);
 
@@ -1931,15 +1969,17 @@ test('Render shows keycaps for each Shortcut outside the camera, fading in and o
     await fs.writeFile(sourcePath, await syntheticSource(browser, 0.6));
     // An opaque red cap shows where the built-in draws; zoomed in, it must stay put.
     const edit = bare({
-      keycaps: { cap: '#ff0000', edge: '#ff0000' }, shortcuts: [{ t: 0.5, keys: ['Meta', 'K'] }],
+      keycaps: { cap: '#ff0000' }, shortcuts: [{ t: 0.5, keys: ['Meta', 'K'] }],
       camera: { maxZoom: 2, padding: 0, lead: 0.1, response: 0.1, hold: 2, endWide: 0, follow: false, targets: [{ t: 0.2, box: { x: 240, y: 100, width: 20, height: 20 } }] },
     });
     const render = await renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline: { viewport: { width: 320, height: 240 }, duration: 2.4 }, ...forRender(edit, dir) });
-    expect(render.keycaps).toEqual([{ t: 0.5, keys: ['Meta', 'K'], presses: 1, frames: [15, 59] }]);
-    // On a 320×240 Final a 1080p pixel is 2/9 of an output pixel: the row ends 80 from the right and 40 from
-    // the bottom, so the ⌘ cap spans about 271 to 286 px across and 217 to 231 px down; this point is inside
-    // it, left of the symbol.
-    const cap = [273, 224];
+    // The Source is black but for a small square, so the Final behind the keycaps is dark.
+    expect(render.keycaps).toEqual([{ t: 0.5, keys: ['Meta', 'K'], presses: 1, frames: [15, 59], backdrop: expect.any(Number) }]);
+    expect(render.keycaps[0].backdrop).toBeLessThan(0.05);
+    // On a 320×240 Final a 1080p pixel is 2/9 of an output pixel, so the Final is 1440 wide in them: the row ends
+    // 56 from its right edge and starts 56 down, so the K cap spans about 293 to 308 px across and 12 to 26 px
+    // down; this point is inside its face, left of the letter.
+    const cap = [295, 18];
     const red = rgb => rgb[0] > 180 && rgb[1] < 80;
     expect(red((await pixelsAt(browser, await extractFrame(outputPath, 0.4), [cap]))[0])).toBe(false);
     expect(red((await pixelsAt(browser, await extractFrame(outputPath, 1), [cap]))[0])).toBe(true);
