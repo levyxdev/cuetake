@@ -1968,15 +1968,17 @@ test('Render shows keycaps for each Shortcut outside the camera, fading in and o
     await fs.writeFile(sourcePath, await syntheticSource(browser, 0.6));
     // An opaque red cap shows where the built-in draws; zoomed in, it must stay put.
     const edit = bare({
-      keycaps: { cap: '#ff0000', edge: '#ff0000' }, shortcuts: [{ t: 0.5, keys: ['Meta', 'K'] }],
+      keycaps: { cap: '#ff0000' }, shortcuts: [{ t: 0.5, keys: ['Meta', 'K'] }],
       camera: { maxZoom: 2, padding: 0, lead: 0.1, response: 0.1, hold: 2, endWide: 0, follow: false, targets: [{ t: 0.2, box: { x: 240, y: 100, width: 20, height: 20 } }] },
     });
     const render = await renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline: { viewport: { width: 320, height: 240 }, duration: 2.4 }, ...forRender(edit, dir) });
-    expect(render.keycaps).toEqual([{ t: 0.5, keys: ['Meta', 'K'], presses: 1, frames: [15, 59] }]);
-    // On a 320×240 Final a 1080p pixel is 2/9 of an output pixel: the row is centered, its bottom 160 above
-    // the Final's, so the ⌘ cap spans about 144 to 159 px across and 190 to 204 px down; this point is inside
-    // it, left of the symbol.
-    const cap = [146, 197];
+    // The Source is black but for a small square, so the Final behind the keycaps is dark.
+    expect(render.keycaps).toEqual([{ t: 0.5, keys: ['Meta', 'K'], presses: 1, frames: [15, 59], backdrop: expect.any(Number) }]);
+    expect(render.keycaps[0].backdrop).toBeLessThan(0.05);
+    // On a 320×240 Final a 1080p pixel is 2/9 of an output pixel, so the Final is 1440 wide in them: the row ends
+    // 56 from its right edge and starts 56 down, so the K cap spans about 293 to 308 px across and 12 to 26 px
+    // down; this point is inside its face, left of the letter.
+    const cap = [295, 18];
     const red = rgb => rgb[0] > 180 && rgb[1] < 80;
     expect(red((await pixelsAt(browser, await extractFrame(outputPath, 0.4), [cap]))[0])).toBe(false);
     expect(red((await pixelsAt(browser, await extractFrame(outputPath, 1), [cap]))[0])).toBe(true);

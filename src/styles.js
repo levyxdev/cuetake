@@ -20,7 +20,7 @@ export const BUILTINS = {
   'arrow-thin': { file: 'arrow.js', params: { thin: true } },
   dot: { file: 'dot.js', params: {} },
   spark: { file: 'spark.js', params: { radius: 32, length: 16, count: 8 } },
-  keycaps: { file: 'keycaps.js', params: { symbols: true, fontSize: 34, color: '#ffffff', cap: '#1f1f23e6', edge: '#ffffff40', right: 80, bottom: 160, below: null, align: 'center' } },
+  keycaps: { file: 'keycaps.js', params: { symbols: true, fontSize: 34, theme: 'auto', color: null, cap: null, right: 56, top: 56, below: null, align: 'right' } },
   subtitles: { file: 'subtitles.js', params: { fontSize: 56, weight: 600, color: '#ffffff', stroke: '#000000', strokeWidth: 4, shadow: '#00000066', shadowBlur: 8, shadowOffset: 2, band: '', padding: 14, bottom: 40, below: null } },
   'fast-forward': { file: 'fast-forward.js', params: { fontSize: 30, color: '#ffffff', background: ['#7c5cff', '#ff5c9a'], inset: 24 } },
   title: { file: 'title.css', params: { fontSize: 56, weight: 700, color: '#ffffff', shadow: '0 4px 16px #00000099', top: 240 } },

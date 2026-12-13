@@ -1723,12 +1723,12 @@ test('a Shortcut\'s name shows with its keycaps, and presses count up only under
   const shows = keycapShows([{ t: 1, keys: k, name: 'Search' }, { t: 1.5, keys: k, name: 'Search' }, { t: 2, keys: k }], 1.5);
   expect(shows.map(({ t, name, presses }) => ({ t, name, presses }))).toEqual([{ t: 1, name: 'Search', presses: [1, 1.5] }, { t: 2, name: undefined, presses: [2] }]);
   expect(keycapTrack([{ t: 1, keys: k, name: 'Search' }], DEFAULT_STYLE.keycaps).at(1.2)).toMatchObject({ keys: k, name: 'Search' });
-  // The built-in draws it on a cap of its own after the keys, the whole row still centered.
+  // The built-in draws it on a cap of its own after the keys, the whole row still at the right.
   const frame = { width: 1920, height: 1080, window: { x: 0, y: 0, width: 1920, height: 1000 }, count: 1, params: {} };
   const plain = drawnBoxes(drawKeycaps, { ...frame, keys: k }), named = drawnBoxes(drawKeycaps, { ...frame, keys: k, name: 'Search' });
   expect(named).toHaveLength(3);
   expect(named[2].x).toBeGreaterThan(named[1].x + named[1].w);
-  expect((named[0].x + named[2].x + named[2].w) / 2).toBeCloseTo(960, 6);
+  expect(named[2].x + named[2].w).toBeCloseTo(1920 - 56, 6);
   expect(named[0].x).toBeLessThan(plain[0].x);
 });
 
@@ -1928,7 +1928,7 @@ test('a cue moves to the top when a target the camera frames while it shows land
 /** The rounded boxes built-in screen drawing code draws (a Subtitle band, each keycap), in 1080p pixels. */
 function drawnBoxes(draw, what) {
   const boxes = [], noop = () => {};
-  draw({ measureText: text => ({ width: 20 * text.length }), beginPath: noop, fill: noop, stroke: noop, fillText: noop, strokeText: noop, roundRect: (x, y, w, h) => boxes.push({ x, y, w, h }) }, { files: {}, ...what });
+  draw({ measureText: text => ({ width: 20 * text.length }), createLinearGradient: () => ({ addColorStop: noop }), beginPath: noop, fill: noop, stroke: noop, fillText: noop, strokeText: noop, roundRect: (x, y, w, h) => boxes.push({ x, y, w, h }) }, { files: {}, ...what });
   return boxes;
 }
 
@@ -1952,20 +1952,41 @@ test.each(feedLooks)('under the $name Look the Subtitles sit 40 below the window
   }
 });
 
-test('under the default styling the Subtitles sit 40 above the Final\'s bottom and keycaps centered just above a row of them', () => {
+test('under the default styling the keycaps sit at the top right of the Final, clear of the Subtitles at its bottom', () => {
   const { edit } = forRender(withDefaults({}), tmpdir()), frame = { width: 1920, height: 1080 };
   const window = windowBox(layout(edit, pageViewport, 44));
   const [band] = drawnBoxes(drawSubtitles, { ...frame, window, rows: ['Open the editor.'], params: { ...edit.subtitles, band: '#000000' } });
   expect(band.y + band.h).toBeCloseTo(1080 - 40, 6);
   const caps = drawnBoxes(drawKeycaps, { ...frame, window, keys: ['Meta', 'K'], count: 1, params: edit.keycaps });
-  const left = Math.min(...caps.map(c => c.x)), right = Math.max(...caps.map(c => c.x + c.w)), bottom = Math.max(...caps.map(c => c.y + c.h));
-  expect((left + right) / 2).toBeCloseTo(960, 6);
-  expect(bottom).toBeCloseTo(1080 - 160, 6);
-  // Clear of a row of Subtitles, popping up past their size included.
-  expect(bottom + 0.01 * caps[0].h).toBeLessThan(band.y);
-  // `align: 'right'` puts them `right` from the Final's right edge.
-  const righted = drawnBoxes(drawKeycaps, { ...frame, window, keys: ['Meta', 'K'], count: 1, params: { ...edit.keycaps, align: 'right' } });
-  expect(Math.max(...righted.map(c => c.x + c.w))).toBeCloseTo(1920 - 80, 6);
+  expect(Math.min(...caps.map(c => c.y))).toBeCloseTo(56, 6);
+  expect(Math.max(...caps.map(c => c.x + c.w))).toBeCloseTo(1920 - 56, 6);
+  expect(Math.max(...caps.map(c => c.y + c.h))).toBeLessThan(band.y);
+  // `align: 'center'` centers them across the Final.
+  const centered = drawnBoxes(drawKeycaps, { ...frame, window, keys: ['Meta', 'K'], count: 1, params: { ...edit.keycaps, align: 'center' } });
+  expect((Math.min(...centered.map(c => c.x)) + Math.max(...centered.map(c => c.x + c.w))) / 2).toBeCloseTo(960, 6);
+});
+
+test('the built-in keycaps are white with dark type over a light Final and dark with white type over a dark one', () => {
+  /** The colors each cap's face is filled with and its type drawn in. */
+  const colors = what => {
+    const faces = [], types = [], noop = () => {};
+    const ctx = {
+      measureText: text => ({ width: 20 * text.length }), beginPath: noop, roundRect: noop, stroke: noop, strokeText: noop,
+      createLinearGradient: () => { const stops = []; return { stops, addColorStop: (at, color) => stops.push(color) }; },
+      fill() { faces.push(this.fillStyle.stops?.[0] ?? this.fillStyle); }, fillText() { types.push(this.fillStyle); },
+    };
+    drawKeycaps(ctx, { width: 1920, height: 1080, window: { x: 0, y: 0, width: 1920, height: 1000 }, keys: ['Meta', 'K'], count: 1, files: {}, ...what });
+    return { faces, types };
+  };
+  const light = colors({ backdrop: 0.8, params: {} }), dark = colors({ backdrop: 0.2, params: {} });
+  const luma = hex => [1, 3, 5].reduce((sum, i, j) => sum + [0.2126, 0.7152, 0.0722][j] * parseInt(hex.slice(i, i + 2), 16), 0) / 255;
+  for (const face of light.faces) expect(luma(face)).toBeGreaterThan(0.9);
+  for (const type of light.types) expect(luma(type)).toBeLessThan(0.2);
+  for (const face of dark.faces) expect(luma(face)).toBeLessThan(0.2);
+  for (const type of dark.types) expect(luma(type)).toBeGreaterThan(0.9);
+  // A theme fixes one whatever the backdrop; `cap` and `color` replace its face and type.
+  expect(colors({ backdrop: 0.8, params: { theme: 'dark' } })).toEqual(dark);
+  expect(colors({ backdrop: 0.2, params: { theme: 'auto', cap: '#ff0000', color: '#00ff00' } })).toEqual({ faces: ['#ff0000', '#ff0000'], types: ['#00ff00', '#00ff00'] });
 });
 
 test('a cue placed outside the window covers no target, so it stays put while the camera zooms', async () => {

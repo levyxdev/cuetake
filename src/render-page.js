@@ -557,6 +557,14 @@ function createCompositor(stage, brand) {
       if (screen) { sprites({ x: width / 2, y: height / 2, zoom: 1 }); screen(place); }
       if (effects.length) checkGpu('A window effect');
     },
+    /** How light the frame just drawn is, 0 to 1: the mean luma of about 96 samples across it. */
+    lightness() {
+      const all = new Uint8Array(width * height * 4), step = Math.max(1, Math.floor(width / 96));
+      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, all);
+      let sum = 0, n = 0;
+      for (let y = 0; y < height; y += step) for (let x = 0; x < width; x += step, n++) { const i = (y * width + x) * 4; sum += 0.2126 * all[i] + 0.7152 * all[i + 1] + 0.0722 * all[i + 2]; }
+      return sum / n / 255;
+    },
     /** A sample of the Background's pixels, RGBA, about 96 across, for its accent. */
     backgroundSample() {
       gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
@@ -1181,7 +1189,7 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
     return [left, top, Math.max(0, Math.min(stage.width, Math.max(...points.map(p => p[0]))) - left), Math.max(0, Math.min(stage.height, Math.max(...points.map(p => p[1]))) - top)];
   };
   const effectTextures = [];
-  let subtitleTexture = null, shown = -1, shownOnCard = null, top = false, raise = 0, keycapTexture = null, keycapsShown = null, keycapMiddle = null, badgeTexture = null, badgeShown = null;
+  let subtitleTexture = null, shown = -1, shownOnCard = null, top = false, raise = 0, keycapTexture = null, keycapsShown = null, keycapMiddle = null, keycapBackdrop = { index: -1 }, badgeTexture = null, badgeShown = null;
   /**
    * Draws the Take at Final time `t` into the compositor's frame, with its Subtitles unless `held`: the frame
    * a card holds, `first` for the Start card, without the Title, which comes in with the Take, or `last` for
@@ -1212,15 +1220,6 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
       raise = top ? stage.height - 2 * area[1] - area[3] : 0;
     }
     shown = cue;
-    // Each show is drawn once, and again when its count goes up; CueTake fades it in and grows it into
-    // place about the middle of what it drew (keycapMiddle), so it pops up where the viewer will read it.
-    const keycap = keycapDrawing && keys.at(t), drawnAs = keycap && `${keycap.index}×${keycap.count}`;
-    if (keycap && drawnAs !== keycapsShown) {
-      const canvas = keycapDrawing.canvas({ keys: keycap.keys, ...(keycap.name && { name: keycap.name }), count: keycap.count }), area = drawnArea(canvas);
-      keycapTexture = compositor.sprite(canvas, keycapTexture, false);
-      keycapMiddle = area ? [area[0] + area[2] / 2, area[1] + area[3] / 2] : [stage.width / 2, stage.height / 2];
-    }
-    keycapsShown = drawnAs ?? keycapsShown;
     // A badge is drawn once per rate; CueTake fades it in and out with its span.
     const badge = badgeDrawing && badgeAt(map, t, fastForwardBadge.minSeconds);
     if (badge && badge.rate !== badgeShown) badgeTexture = compositor.sprite(badgeDrawing.canvas({ rate: badge.rate }), badgeTexture, false);
@@ -1233,15 +1232,27 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
       effectTextures[i] = compositor.sprite(ctx.canvas, effectTextures[i], false);
       return [effectTextures[i], [...at(press.x - effect.reach, press.y - effect.reach), 2 * effect.reach * stage.scale, 2 * effect.reach * stage.scale]];
     });
-    compositor.frame(views, shownNow, draw => { for (const [texture, rect] of sparks) draw(texture, rect); }, cursors, cursors.length > 1 ? areaOf(cursors) : null, cue >= 0 || keycap || badge ? draw => {
+    // Each show is drawn once, and again when its count goes up; CueTake fades it in and grows it into
+    // place about the middle of what it drew (keycapMiddle), so it pops up where the viewer will read it.
+    // A show is drawn for how light the Final is (backdrop) on its first frame, measured on that frame drawn without anything over it.
+    const keycap = keycapDrawing && keys.at(t), drawnAs = keycap && `${keycap.index}×${keycap.count}`;
+    const frame = screen => compositor.frame(views, shownNow, draw => { for (const [texture, rect] of sparks) draw(texture, rect); }, cursors, cursors.length > 1 ? areaOf(cursors) : null, screen, title && held !== 'first' && { sheet: title, time: t - timing.take.start, duration: timing.take.end - timing.take.start });
+    if (keycap && keycap.index !== keycapBackdrop.index) { frame(null); keycapBackdrop = { index: keycap.index, lightness: compositor.lightness() }; }
+    if (keycap && drawnAs !== keycapsShown) {
+      const canvas = keycapDrawing.canvas({ keys: keycap.keys, ...(keycap.name && { name: keycap.name }), count: keycap.count, backdrop: keycapBackdrop.lightness }), area = drawnArea(canvas);
+      keycapTexture = compositor.sprite(canvas, keycapTexture, false);
+      keycapMiddle = area ? [area[0] + area[2] / 2, area[1] + area[3] / 2] : [stage.width / 2, stage.height / 2];
+    }
+    keycapsShown = drawnAs ?? keycapsShown;
+    frame(cue >= 0 || keycap || badge ? draw => {
       if (keycap) {
         const [mx, my] = keycapMiddle, k = keycap.scale;
         draw(keycapTexture, [mx * (1 - k), my * (1 - k), stage.width * k, stage.height * k], keycap.opacity);
       }
       if (badge) draw(badgeTexture, [0, 0, stage.width, stage.height], badge.opacity);
       if (cue >= 0) draw(subtitleTexture, [0, raise, stage.width, stage.height]);
-    } : null, title && held !== 'first' && { sheet: title, time: t - timing.take.start, duration: timing.take.end - timing.take.start });
-    return { cue, top: cue >= 0 && top, keycap, badge, masks: [...new Set(shownNow.flatMap(w => w.masks ?? []))], averaged: { camera: views.length, cursor: cursors.length }, card: null };
+    } : null);
+    return { cue, top: cue >= 0 && top, keycap: keycap && { ...keycap, backdrop: keycapBackdrop.lightness }, badge, masks: [...new Set(shownNow.flatMap(w => w.masks ?? []))], averaged: { camera: views.length, cursor: cursors.length }, card: null };
   };
   return {
     stage, compositor, keycapShows: keys.shows,
@@ -1514,7 +1525,7 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
   };
   await writer.start();
 
-  const cues = voice?.cues ?? [], shownFrames = cues.map(() => null), raised = cues.map(() => false), keycapFrames = [], badgeFrames = [], maskFrames = [];
+  const cues = voice?.cues ?? [], shownFrames = cues.map(() => null), raised = cues.map(() => false), keycapFrames = [], keycapBackdrops = [], badgeFrames = [], maskFrames = [];
   const cardFrames = {};
   const sizes = new Map([...sources].map(([tab, source]) => [tab, source.size]));
   const recorded = tabs.filter(tab => sources.has(tab.id)), uploaded = new Map();
@@ -1534,7 +1545,7 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
       if (averaged.camera > 1) blurred.camera++;
       if (averaged.cursor > 1) blurred.cursor++;
       if (cue >= 0) { shownFrames[cue] = [shownFrames[cue]?.[0] ?? i, i]; raised[cue] = top; }
-      if (keycap) keycapFrames[keycap.index] = [keycapFrames[keycap.index]?.[0] ?? i, i];
+      if (keycap) { keycapFrames[keycap.index] = [keycapFrames[keycap.index]?.[0] ?? i, i]; keycapBackdrops[keycap.index] = keycap.backdrop; }
       if (badge) badgeFrames[badge.index] = [badgeFrames[badge.index]?.[0] ?? i, i];
       await writer.add(compositor.canvas, i);
     }
@@ -1552,7 +1563,6 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
     // How many frames blurred the camera's and the Cursor's motion; a GPU without float render targets blurs none.
     motionBlur: { shutter: compositor.blurs ? shutterOf(edit.output.shutter) : 0, ...(!compositor.blurs && shutterOf(edit.output.shutter) > 0 && { note: 'This GPU cannot render to float textures, so the Final has no motion blur' }), frames: blurred },
     seconds: +((performance.now() - started) / 1000).toFixed(2),
-    // Each keycap show with the first and last output frame it was drawn on.
     // Each fast-forward in Final seconds, with the first and last frame its badge was drawn on (null without a badge).
     ...(map.spans.length && { fastForwards: map.spans.map((span, i) => ({ ...span, frames: badgeFrames[i] ?? null })) }),
     // Each mask with its span in Final seconds, the first and last frame it was drawn on (null when its element never showed), and whether its element already showed as it began.
@@ -1562,7 +1572,8 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
     })) }),
     // How long finding each masked element in its Source's frames took (follow.js).
     ...(followed.seconds !== null && { following: { seconds: followed.seconds } }),
-    ...(scene.keycapShows.length && { keycaps: scene.keycapShows.map((show, i) => ({ t: show.t, keys: show.keys, ...(show.name && { name: show.name }), presses: show.presses.length, frames: keycapFrames[i] ?? null })) }),
+    // Each keycap show with the first and last output frame it was drawn on, and how light the Final was as it showed (0 to 1).
+    ...(scene.keycapShows.length && { keycaps: scene.keycapShows.map((show, i) => ({ t: show.t, keys: show.keys, ...(show.name && { name: show.name }), presses: show.presses.length, frames: keycapFrames[i] ?? null, ...(keycapBackdrops[i] !== undefined && { backdrop: +keycapBackdrops[i].toFixed(2) }) })) }),
     // `encoderDelay`: the samples the encoder delays its input by (AAC's priming), which the MP4's edit list skips.
     ...(audio && { audio: { codec: audio.codec, sampleRate: SAMPLE_RATE, channels: 1, bitrate: AUDIO_BITRATE, encoderDelay: audio.delay } }),
     // Where the viewer hears the Sound, in Final seconds.
