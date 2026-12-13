@@ -1,13 +1,10 @@
-import { ALIGNS, APPS, CORRECTION_PX, FINISH, clockOf, followMask, maskOptions, options } from './director.js';
+import { ALIGNS, APPS, CORRECTION_PX, FINISH, clockOf, followMask, maskOptions, options, pressPace } from './director.js';
 import { hides } from './masks.js';
 import { appLocators, containersOf, elementRef, isAppLocator, isPassage, isAppWindow, resolveAll, resolveNow, resolveOne, resolveWindow, windowOf } from './app-locators.js';
 import { SEARCH_STEP, atEnd, passagePlace, placeOf, restSpots, rowsAway, scrollSteps, scrollsAlong, shownIn } from './app-scroll.js';
 import { titleBarSpot } from './desktop.js';
 import { ease, landing, pauseMs, random, reach, reachMs, scrollMs, typingDelays } from './motion.js';
-import { settleSeconds } from './camera.js';
-import { PRESS_OUT } from './cursor.js';
-import { DEFAULT_STYLE, cameraTargets } from './edit.js';
-import { cameraMoveSeconds } from './final-camera.js';
+import { DEFAULT_STYLE } from './edit.js';
 import { cameraStage, layout } from './stage.js';
 import { macKeys } from './mac-keys.js';
 import { shortcutKeys } from './shortcuts.js';
@@ -130,27 +127,18 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
       if (follow === false) notes.wide.push({ start, end: time() });
     }
   }
-  // What the camera needs of the stage, as Render will lay out the Final (stage.js cameraStage), with no chrome.
-  const stage = viewport && cameraStage(layout(edit, viewport, 0));
-  /** How long a person pauses on a target before pressing, without its jitter, to place the press when asking how the camera moves for it. */
-  const PRESS_AFTER_S = pauseMs('beforePress', speed, () => 0.5) / 1000;
+  // The camera as Render will lay out the Final (stage.js cameraStage), with no chrome.
+  const { glideMs, seenWhole } = pressPace({ clock, edit, stage: viewport && cameraStage(layout(edit, viewport, 0)), speed, rand });
   /**
-   * How long the Cursor's glide from where it is to `to` takes, in ms, for an action the camera follows
-   * on `box` (whose text is `fontSize` points, when known): a person's (motion.js), or, when the camera's
-   * move for it as Render will move it takes longer (final-camera.js cameraMoveSeconds), as long as that,
-   * so both have come to rest by the press (ADRs 0019, 0020).
+   * How long the Cursor's glide from where it is to `to` takes, in ms, for `aim` (pressPace glideMs)
+   * when the camera follows it, over the Timeline so far of the Desktop of `viewport` points.
    */
-  function paced(to, size, box, fontSize) {
-    const own = reachMs(Math.hypot(to.x - cursor.x, to.y - cursor.y), size, { speed }), longest = settleSeconds(edit.camera) * 1000;
-    if (!following || !viewport || own >= longest) return own;
-    const setOff = time(), press = setOff + own / 1000 + PRESS_AFTER_S;
-    const target = { type: 'click', t: press, end: press, setOff, box, tab: 0, ...(fontSize > 0 && { fontSize }) };
-    const timeline = { viewport, tabs: [{ id: 0, opener: null, viewport }], windows: true, events: [...notes.events.map(event => ({ ...event, tab: 0 })), target] };
-    const camera = { ...edit.camera, targets: cameraTargets(timeline, notes.focus, notes.wide), scrolls: (notes.scrolls ?? []).map(({ t, end }) => ({ start: t, end })) };
-    return Math.max(own, cameraMoveSeconds(timeline, { ...edit, camera }, clock.finalSoFar(), stage, target) * 1000);
+  function paced(to, size, aim) {
+    const own = reachMs(Math.hypot(to.x - cursor.x, to.y - cursor.y), size, { speed });
+    if (!following || !viewport) return own;
+    const sofar = { viewport, tabs: [{ id: 0, opener: null, viewport }], windows: true, events: [...notes.events, ...scrolls.map(({ t, end }) => ({ type: 'scroll', t, end }))].map(event => ({ ...event, tab: 0 })) };
+    return glideMs(own, sofar, notes.focus, notes.wide, { ...aim, tab: 0 });
   }
-  /** After a release: a person's pause, and at least until the Cursor has sprung back, so nothing follows before the press is seen whole (ADR 0019). */
-  const seenWhole = () => wait(Math.max(pauseMs('afterRelease', speed, rand), PRESS_OUT * 1000));
   /**
    * Where a target lies, `{ box, text }`: an App locator's element, waited for, with the size of its
    * text where Accessibility gives one (`text`, { fontSize } or empty), or a point or box in Desktop points.
@@ -170,7 +158,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     const { box, text } = await boxOf(target, action);
     const land = box.width && box.height ? landing(box, rand) : box, at = { x: round(land.x), y: round(land.y) };
     const size = Math.min(box.width, box.height) || undefined, setOff = now();
-    await glide(at, { size, duration: duration ?? paced(at, size, box, text.fontSize) });
+    await glide(at, { size, duration: duration ?? paced(at, size, { type: 'click', box, ...text }) });
     return { box, text, at, setOff };
   }
   /** Presses at `at`, refused when another app's window, or nothing, lies there: the App would never get the press. */
@@ -215,7 +203,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
       const spot = titleBarSpot(await helper.request({ titleBar: { ref: window.ref } }));
       if (!spot) throw new Error(`${named} finds no empty part of the window's title bar showing on the Desktop; arrange the windows in prepare with setFrame so that it shows, or press 'Meta+Tab'`);
       const at = { x: round(spot.x), y: round(spot.y) }, size = Math.min(spot.width, TITLE_BAR_AIM), setOff = now();
-      await glide(at, { size, duration: paced(at, size, window.frame) });
+      await glide(at, { size, duration: paced(at, size, { type: 'click', box: window.frame }) });
       await clickAt(at, window.frame, 'left', 'switchTo', String(target), {}, setOff);
       for (const deadline = Date.now() + switchTimeout; !(await resolveWindow(target)).focused;) {
         if (Date.now() >= deadline) throw new Error(`${named} clicked the window's title bar at ${Math.round(at.x)}, ${Math.round(at.y)}, but the window did not come in front within ${switchTimeout} ms`);
@@ -300,8 +288,8 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     const point = p => !isAppLocator(p) && typeof p?.x === 'number' && typeof p?.y === 'number';
     if (!point(from) || !point(to)) return Promise.reject(new Error('d.drag goes from one point { x, y } to another, in Desktop points'));
     return act(rest, async () => {
-      const box = { x: Math.min(from.x, to.x), y: Math.min(from.y, to.y), width: Math.abs(to.x - from.x), height: Math.abs(to.y - from.y) }, setOff = now();
-      await glide(from, { duration: paced(from, undefined, box) });
+      const setOff = now();
+      await glide(from, { duration: paced(from, undefined, { type: 'drag', from, to }) });
       await pause('beforePress');
       await down(from, 'left', 'drag');
       const t = now();

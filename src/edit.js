@@ -158,6 +158,14 @@ export function cameraTargets(timeline, focus, wide = []) {
   return [...automatic, ...focus.map(target => ({ ...target, still: true }))].sort((a, b) => a.t - b.t);
 }
 
+/**
+ * The Edit's `camera`: its settings with the camera targets of the Timeline (cameraTargets) and its
+ * scrolls, which Render keeps wide.
+ */
+export function cameraOf(camera, timeline, focus, wide = []) {
+  return { ...camera, targets: cameraTargets(timeline, focus, wide), scrolls: timeline.events.filter(event => event.type === 'scroll').map(({ t, end }) => ({ start: t, end })) };
+}
+
 /** What the address bar shows for a page address: its host, or the whole address when it has none. */
 export function addressOf(url) {
   try { const parsed = new URL(url); return /^https?:$/.test(parsed.protocol) ? parsed.host : url; } catch { return url; }
@@ -200,7 +208,7 @@ export function createEdit(config, timeline, focus, wide = []) {
     // The browser chrome shows the host the page is on, unless the config names something else. A Take
     // of Apps shows the App's own windows, without chrome, unless the config names one (ADR 0009).
     frame: config.app ? { chrome: false, ...config.frame } : { ...config.frame, ...addressBar(config, timeline) },
-    camera: { ...config.camera, targets: cameraTargets(timeline, focus, wide), scrolls: timeline.events.filter(event => event.type === 'scroll').map(({ t, end }) => ({ start: t, end })) }, tabs: config.tabs,
+    camera: cameraOf(config.camera, timeline, focus, wide), tabs: config.tabs,
     shortcuts: timeline.events.filter(event => event.type === 'shortcut').map(({ t, keys, name }) => ({ t, keys, ...(name && { name }) })),
     fastForward: timeline.events.filter(event => event.type === 'fastForward').map(({ t, end, rate, badge }) => ({ start: t, end, rate, ...(badge !== undefined && { badge }) })),
     cursorHidden: spansOf(timeline, 'cursorHidden'),

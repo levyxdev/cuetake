@@ -385,6 +385,22 @@ test('Render shows a Tab, a page change and a closing popup a click brings once 
   expect(track.hidden.filter(h => h.tab === 2).map(h => +h.t.toFixed(3))).toEqual([6.35, 6.35]);
 });
 
+test('nothing takes the camera from a click until the press is seen whole, even something the App focused just after it', () => {
+  const click = { t: 3, box: small(100, 100), setOff: 2 }, focused = { t: 3.15, box: small(240, 180) };
+  const pressed = [{ start: 3, end: 3.4 }];
+  const headsFor = segments => { const aim = intents(segments, viewport, camera, null); return u => aim(u).heading?.box; };
+  // Without the press, the camera would head for what was focused `lead` before it, while the Cursor is still on its way.
+  expect(headsFor(zoomSegments([click, focused], viewport, camera, 10))(2.6)).toEqual(focused.box);
+  const held = headsFor(zoomSegments([click, focused], viewport, camera, 10, { pressed }));
+  expect([2, 2.6, 3.39].map(held)).toEqual([click.box, click.box, click.box]);
+  expect(held(3.4)).toEqual(focused.box);
+  // In a Take of Apps, the press is the Timeline's own click, held until the Cursor has sprung back.
+  const events = [{ type: 'click', t: 3, end: 3.1, x: 110, y: 110, box: small(100, 100), setOff: 2, tab: 0 }, { type: 'focused', t: 3.15, box: small(240, 180), tab: 0 }];
+  const timeline = { viewport, tabs: [{ id: 0, opener: null, viewport }], pointer: [], events, windows: true };
+  const { segments } = finalCamera(timeline, withDefaults({ camera: { ...camera, targets: cameraTargets(timeline, []) } }), timeMap([], 10), { textScale: 0 });
+  expect([3.39, 3.4].map(headsFor(segments))).toEqual([events[0].box, events[1].box]);
+});
+
 test('the camera sets off for a click as the Cursor sets off for it, and for anything else lead before it', () => {
   const click = { t: 3, box: small(100, 100), setOff: 2 }, typing = { t: 6, box: small(100, 100), until: 7 };
   const [segment] = zoomSegments([click], viewport, camera, 10);
@@ -463,7 +479,7 @@ test('the Timeline notes when the Cursor set off for each click and drag the Dir
   const observed = new Map([[0, { pointer: [], shapes: [], turned: [], unplaced: [], events: [
     { type: 'click', t: 1.02, end: 1.1, x: 1, y: 2 }, { type: 'drag', t: 3.01, end: 3.6, from: { x: 1, y: 2 }, to: { x: 30, y: 40 } }, { type: 'click', t: 4.5, end: 4.6, x: 1, y: 2 },
   ] }]]);
-  const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], setOffs: [{ t: 0.4, press: 1, tab: 0 }, { t: 2.2, press: 3, tab: 0 }] };
+  const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], aims: [{ type: 'click', t: 1, setOff: 0.4, tab: 0 }, { type: 'drag', t: 3, setOff: 2.2, tab: 0 }, { type: 'type', t: 3.5, end: 4, tab: 0 }] };
   const timeline = timelineOf({ url: 'https://app.test/', viewport: main, scale: 2 }, stopped, observed, notes, 50_000);
   expect(timeline.events.map(event => [event.type, event.setOff])).toEqual([['click', 0.4], ['drag', 2.2], ['click', undefined]]);
 });
@@ -3729,6 +3745,22 @@ test('in a Take of Apps, a new line typed into a field of one line submits it, a
   const [typed] = notes.events.filter(e => e.type === 'shortcut'), typing = notes.events.find(e => e.type === 'type');
   expect(typed.t).toBeGreaterThanOrEqual(typing.t);
   expect(typed.t).toBeLessThanOrEqual(typing.end);
+});
+
+test('in a Take of Apps, the Cursor glides to a click as long as the camera takes to come to rest on it, and no longer for a nudge', async () => {
+  const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] };
+  const d = createAppDirector({ startedAt: Date.now(), fps: 120, speed: 8, helper: fakeHelper(textEdit()), edit: DEFAULT_STYLE, viewport: desktopViewport }, notes);
+  await d.click({ x: 600, y: 400 });
+  await d.click({ x: 610, y: 404 });
+  const [far, near] = notes.events.filter(event => event.type === 'click'), longest = settleSeconds(DEFAULT_STYLE.camera);
+  // From wide, the camera zooms in: the Cursor, quick at speed 8, still takes the camera's time to press.
+  expect(far.t - far.setOff).toBeGreaterThan(0.8 * longest);
+  // A click beside it, in the zoom already framing it, moves the camera not at all: a person's time.
+  expect(near.t - near.setOff).toBeLessThan(0.3);
+  // A click the camera does not follow is never paced.
+  await d.click({ x: 100, y: 100 }, { focus: false });
+  const loose = notes.events.at(-1);
+  expect(loose.t - loose.setOff).toBeLessThan(0.3);
 });
 
 test('the Director of a Take of Apps keeps time, says Lines, fast-forwards and focuses', async () => {

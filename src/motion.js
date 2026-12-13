@@ -72,8 +72,11 @@ export function landing(box, rand) {
   return { x: box.x + box.width / 2 + off(box.width), y: box.y + box.height / 2 + off(box.height) };
 }
 
+/** A named pause as it lasts on average. */
+export const typicalPauseMs = (name, speed) => PAUSES[name] / speed;
+
 /** A named pause, a little uneven. */
-export const pauseMs = (name, speed, rand) => PAUSES[name] * (1 + (rand() * 2 - 1) * PAUSE_JITTER) / speed;
+export const pauseMs = (name, speed, rand) => typicalPauseMs(name, speed) * (1 + (rand() * 2 - 1) * PAUSE_JITTER);
 
 /** The delay after each typed character: uneven, longer after a word, averaging `msPerChar`. */
 export function typingDelays(text, msPerChar, rand) {
