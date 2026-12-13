@@ -159,7 +159,7 @@ export function zoomSegments(targets, viewport, camera, duration, { switched = [
   return segments;
 }
 
-/** When the camera heads for a target: as the Cursor set off for it (`setOff`), or `lead` before it. */
+/** The soonest the camera heads for a target: as the Cursor set off for it (`setOff`), or `lead` before it; a press before it or a break can hold it later (zoomSegments `start`). */
 export const headsAt = (target, camera) => target.setOff ?? target.t - camera.lead;
 
 /** Spring steps a second, whatever the frame rate, so the camera moves the same at every one. */
@@ -169,7 +169,7 @@ const WIDE_WITHIN = 0.001;
 
 /**
  * Two critically damped springs in series on center and log-zoom (`z`), from `start`: `aim` follows
- * the target and `view`, the camera, follows `aim`, so each move eases in and out, and never overshoot.
+ * the target and `view`, the camera, follows `aim`, so each move eases in and out and never overshoots.
  * Each move's pace is its `within`, `response` unless given: the springs come to rest about 1.5 times
  * `within` after they set off (settleSeconds), and a smaller `within` rests as much sooner.
  */
@@ -306,7 +306,8 @@ export function intents(segments, viewport, camera, pointerAt) {
  * pixels. The camera's springs follow the center and zoom of what it would show resting on each intent,
  * so it never jumps and nothing moves it after them: it eases each move in and out, after each of the
  * `switched` (times) and for the `navigations` and `scrolls` like anything else, the segments made of
- * what zoomSegments takes beside the targets (`around`: those, `hidden`, `pressed`, `textScale`). Each
+ * the targets and what else zoomSegments takes (`around`: `switched`, `navigations`, `scrolls`,
+ * `hidden`, `pressed`, `textScale`). Each
  * move, as it heads for something new, a target or the wide shot, settles as quickly as its size asks
  * (moveSeconds), measured from where the camera is then; following the cursor on the way keeps that pace.
  * What it shows stays inside `zoomBox` all the way, since the springs' view is a weighted mean of where

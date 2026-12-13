@@ -249,9 +249,10 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAU
     return timeMap([...forwarded, ...running].map(({ t, end, rate }) => ({ start: t, end, rate })), now + RUNNING_S);
   }
   /**
-   * Waits until the camera may head for a target `ahead` seconds from now: after a page change, the
-   * camera heads for nothing sooner in the Final than it is eased out to wide, the page loaded and
-   * rested (final-camera.js cameraFreeAt, the code Render's camera follows). A click or drag sets off
+   * Waits until the camera may head for a target `ahead` seconds from now: after a press, the camera
+   * heads for nothing sooner in the Final than the press is seen whole, and after a page change, than it
+   * is eased out to wide, the page loaded and rested (final-camera.js cameraFreeAt, the code Render's
+   * camera follows). A click or drag sets off
    * then (`ahead` 0); any other target comes `lead` later, the time the camera heads in before it.
    * Capture knows the camera as the first Edit will hold it (`edit`), and places the Timeline so far in
    * the Final by the fast-forwards noted, so a load inside `d.fastForward` waits only for what the Final
@@ -414,23 +415,26 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAU
 
 /**
  * How a Director paces a press the camera follows, shared by pages and Apps (ADRs 0019, 0020), with
- * the `clock` (clockOf), the camera `edit` holds, the `stage` it needs (stage.js cameraStage), and the
- * Director's `speed` and `rand`.
+ * the `clock` (clockOf), the camera `edit` holds, the `stage` it needs (stage.js cameraStage), the
+ * Director's `speed` and `rand`, the camera's `focus` targets and `wide` windows it notes, the Timeline
+ * so far (`timelineSoFar()`, its click and drag events in the Timeline's shape) and whether the camera
+ * follows the action under way (`following()`).
  */
-export function pressPace({ clock, edit, stage, speed, rand }) {
+export function pressPace({ clock, edit, stage, speed, rand, focus, wide, timelineSoFar, following }) {
   const longest = settleSeconds(edit.camera) * 1000, beforePress = typicalPauseMs('beforePress', speed) / 1000;
   return {
     /**
-     * How long the Cursor's glide for a click or drag the camera follows takes, in ms: a person's
-     * (`own`), or, when the camera's move for it as Render will move it takes longer (final-camera.js
-     * cameraMoveSeconds), as long as that, so both have come to rest by the press. `sofar` is the
-     * Timeline so far, `focus` and `wide` what the Director noted, and `aim` the click or drag as the
-     * Timeline will hold it, without its times: its press is taken a typical pause after the glide. No
-     * move of the camera outlasts its largest (settleSeconds).
+     * How long the Cursor's glide from `from` to `to`, onto a target `size` across, takes, in ms: a
+     * person's (motion.js reachMs), or, for a click or drag the camera follows whose move as Render
+     * will move it takes longer (final-camera.js cameraMoveSeconds), as long as that, so both have
+     * come to rest by the press. `aim` is the click or drag as the Timeline will hold it, without its
+     * times: its press is taken a typical pause after the glide. No move of the camera outlasts its
+     * largest (settleSeconds).
      */
-    glideMs(own, sofar, focus, wide, aim) {
-      if (own >= longest) return own;
-      const setOff = clock.time(), press = setOff + own / 1000 + beforePress;
+    glideMs(from, to, size, aim) {
+      const own = reachMs(Math.hypot(to.x - from.x, to.y - from.y), size, { speed });
+      if (own >= longest || !following()) return own;
+      const setOff = clock.time(), press = setOff + own / 1000 + beforePress, sofar = timelineSoFar();
       const target = { ...aim, t: press, end: press, setOff }, timeline = { ...sofar, events: [...sofar.events, target] };
       return Math.max(own, cameraMoveSeconds(timeline, { ...edit, camera: cameraOf(edit.camera, timeline, focus, wide) }, clock.finalSoFar(), stage, target) * 1000);
     },
@@ -585,12 +589,12 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
   }
   // The camera as Render will lay out the Final (stage.js cameraStage), the built-in chrome's height
   // taken for any chrome the Edit draws.
-  const { glideMs, seenWhole } = pressPace({ clock, edit, stage: cameraStage(layout(edit, first.viewport, edit.frame?.chrome ? barHeight : 0)), speed, rand });
-  /** How long the Cursor's glide from where it is to `to` takes, in ms, for `aim` (pressPace glideMs) when the camera follows it. */
-  function paced(to, size, aim) {
-    const own = reachMs(Math.hypot(to.x - cursor.x, to.y - cursor.y), size, { speed });
-    return following ? glideMs(own, timelineSoFar(), notes.focus, wideWindows, aim) : own;
-  }
+  const { glideMs, seenWhole } = pressPace({
+    clock, edit, stage: cameraStage(layout(edit, first.viewport, edit.frame?.chrome ? barHeight : 0)), speed, rand,
+    focus: notes.focus, wide: wideWindows, timelineSoFar, following: () => following,
+  });
+  /** How long the Cursor's glide from where it is to `to` takes, in ms, for `aim` (pressPace glideMs). */
+  const paced = (to, size, aim) => glideMs(cursor, to, size, aim);
   /** The located target, refused unless it is in the Tab in front: a person can't click a tab they can't see. */
   async function located(locator, action) {
     return inTab(locator, await inFront(), `${action} target`);

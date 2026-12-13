@@ -8,6 +8,9 @@ import { PRESS_OUT, heldSpans, pointerAt } from './cursor.js';
 import { inWindow, tabTrack, windowMaps } from './tabs.js';
 import { retimed } from './time-map.js';
 
+/** Each click and drag in `events`, in Final time from its press until the Cursor has sprung back from it (cursor.js afterPress): nothing takes the camera from it then. */
+const pressedOf = (events, map) => heldSpans(events).map(span => ({ start: map.outputAt(span.t), end: map.outputAt(span.end + PRESS_OUT) }));
+
 /**
  * The camera of a Take from its Timeline's `viewport`, `tabs`, `pointer` and `events`, its Edit and its
  * time map, and the stage's `textScale` and `zoomBox` (stage.js cameraStage): where each Tab sits in the
@@ -29,8 +32,7 @@ export function finalCamera({ viewport, tabs, pointer, events, windows }, edit, 
   const maps = windowMaps(tabs, viewport, edit.tabs.placement), placed = inWindow({ pointer, events }, sized, maps);
   const targets = retimed(placed.targets, map, ['t', 'until', 'setOff']), scrolls = retimed(camera.scrolls ?? [], map, ['start', 'end']);
   // The camera is wide for a switch's glide to the strip as for a scroll: from `response` before it.
-  // Nothing takes it from a click or drag until the Cursor has sprung back from its press (cursor.js afterPress).
-  const pressed = heldSpans(events).map(span => ({ start: map.outputAt(span.t), end: map.outputAt(span.end + PRESS_OUT) }));
+  const pressed = pressedOf(events, map);
   const shownTabs = tabTrack({ tabs, events, viewport }, edit.tabs, map), around = { switched: shownTabs.switched, navigations: shownTabs.navigations, hidden: shownTabs.hidden, scrolls: [...scrolls, ...shownTabs.glides], pressed, textScale };
   return {
     maps, placed, targets, shownTabs,
@@ -40,17 +42,18 @@ export function finalCamera({ viewport, tabs, pointer, events, windows }, edit, 
 }
 
 /**
- * The Final time from which the camera may head for a target after the page changes a Take's Timeline
- * holds (`viewport`, `tabs` and `events`), so it never cuts short the rest after a navigation: each
- * navigation of a page drawn as it starts (tabTrack), placed in the Final by the time map, keeps the
- * camera wide until it has eased out, the page has loaded and it has rested (camera.js wideFor).
- * -Infinity when no navigation holds the camera. Capture asks this before each action that takes the
- * camera, so Render, which reads the same code, finds the camera free there: a click or drag sets off
- * from then, any other target comes `lead` after it.
+ * The Final time from which the camera may head for a target after what a Take's Timeline holds
+ * (`viewport`, `tabs` and `events`), so it never cuts short a press or the rest after a navigation:
+ * each click or drag holds it until the Cursor has sprung back from the press (camera.js zoomSegments
+ * `pressed`), and each navigation of a page drawn as it starts (tabTrack), placed in the Final by the
+ * time map, keeps the camera wide until it has eased out, the page has loaded and it has rested
+ * (camera.js wideFor). -Infinity when nothing holds the camera. Capture asks this before each action
+ * that takes the camera, so Render, which reads the same code, finds the camera free there: a click or
+ * drag sets off from then, any other target comes `lead` after it.
  */
 export function cameraFreeAt({ viewport, tabs, events }, edit, map) {
   const { navigations } = tabTrack({ tabs, events, viewport }, edit.tabs, map);
-  return Math.max(-Infinity, ...navigations.map(navigation => wideFor(navigation, edit.camera).end));
+  return Math.max(-Infinity, ...pressedOf(events, map).map(span => span.end), ...navigations.map(navigation => wideFor(navigation, edit.camera).end));
 }
 
 /** Seconds between the moments cameraMoveSeconds follows the camera's aim at. */
