@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { isPopup, pageChanges } from './tabs.js';
-import { SETTLE } from './cursor.js';
+import { SETTLE, afterPress } from './cursor.js';
 
 /**
  * An Edit holds every choice Render makes; a Scenario's config only seeds the first one. Styling is
@@ -32,11 +32,13 @@ export const DEFAULT_STYLE = {
   // See camera.js. Each target is framed with `padding` CSS px around it, zooming at most `maxZoom`;
   // a click, typing or drag zooms no further than shows its text at `textSize`, in 1080p pixels (the
   // frame's short side counted as 1080), an App's element whose font size Accessibility does not give
-  // taken to hold `appTextSize` points of text. Zooms below `minZoom` stay wide. The camera arrives
-  // `lead` before an action or a focus; after the last click, typing or drag within `chainGap` of each
+  // taken to hold `appTextSize` points of text. Zooms below `minZoom` stay wide. The camera sets off for
+  // a click or drag as the Cursor sets off for it, and for any other action or a focus `lead` before it,
+  // and does not leave a click or drag until the Cursor has sprung back from it (ADR 0019); after the
+  // last click, typing or drag within `chainGap` of each
   // other it holds `hold`, while a focus holds no longer than it lasts. Within a segment it stays still
   // while each later target has `margin` CSS px to the view's edge, and follows the cursor once the cursor
-  // comes within `margin` of the target. It settles in about `response`, and returns wide `endWide` before the Take ends, before any End card.
+  // comes within `margin` of the target. Its largest move, a zoom in from wide, settles in about 1.5 × `response`, a smaller one sooner (camera.js moveSeconds), and it returns wide `endWide` before the Take ends, before any End card.
   // After a page change it rests wide `rest` once it is wide and the page has loaded.
   // With `inWindow` the camera zooms inside the window's box at zoom 1 instead of across the Final (stage.js).
   camera: { maxZoom: 3, minZoom: 1.2, textSize: 40, appTextSize: 13, padding: 36, margin: 48, lead: 0.6, hold: 1.5, chainGap: 2, response: 0.6, rest: 0.3, follow: true, endWide: 1.5, inWindow: false },
@@ -120,8 +122,9 @@ const FOCUS_AFTER_CLICK = 1;
 
 /**
  * Camera targets: observed clicks, typing and drags, and each element an App focused, each in the CSS
- * pixels of its Tab with the font size of its text (`fontSize`, CSS px) where Capture read one, and
- * each popup window's whole page as it first comes in front, except those
+ * pixels of its Tab with the font size of its text (`fontSize`, CSS px) where Capture read one, a click
+ * or drag with `setOff`, when the Cursor set off for it, where the Timeline has one, and each popup
+ * window's whole page as it first comes in front, taken as it shows (cursor.js afterPress), except those
  * inside a `wide` window ({ start, end } seconds) from an action with `focus: false`, and focus a click
  * gave to what holds its target. Each target the Scenario focused (`d.focus`) is `still`, with its
  * `until` when it has an end: Render replaces the automatic targets inside it and keeps the camera
@@ -133,19 +136,22 @@ export function cameraTargets(timeline, focus, wide = []) {
   // Focus a click gave to what holds its target, such as the text area around a link, adds only a larger box.
   const holds = (outer, inner) => outer.x <= inner.x && outer.y <= inner.y && outer.x + outer.width >= inner.x + inner.width && outer.y + outer.height >= inner.y + inner.height;
   const byClick = focused => timeline.events.some(event => event.type === 'click' && event.box && event.tab === focused.tab && event.t <= focused.t && focused.t - event.t <= FOCUS_AFTER_CLICK && holds(focused.box, event.box));
+  const shown = afterPress(timeline.events);
   const automatic = timeline.events.filter(event => !inside(event.t, wide)).flatMap(event => {
     const tab = event.tab === undefined ? {} : { tab: event.tab }, text = event.fontSize === undefined ? {} : { fontSize: event.fontSize };
+    const setOff = event.setOff === undefined ? {} : { setOff: event.setOff };
     if (event.type === 'focused' && byClick(event)) return [];
-    if ((event.type === 'click' || event.type === 'focused') && event.box) return [{ t: event.t, box: event.box, ...text, ...tab }];
+    if ((event.type === 'click' || event.type === 'focused') && event.box) return [{ t: event.t, box: event.box, ...text, ...tab, ...setOff }];
     if (event.type === 'type' && event.box) return [{ t: event.t, box: event.box, until: event.end, ...text, ...tab }];
     if (event.type === 'drag') {
       const x = Math.min(event.from.x, event.to.x), y = Math.min(event.from.y, event.to.y);
-      return [{ t: event.t, box: { x, y, width: Math.abs(event.to.x - event.from.x), height: Math.abs(event.to.y - event.from.y) }, until: event.end, ...text, ...tab }];
+      return [{ t: event.t, box: { x, y, width: Math.abs(event.to.x - event.from.x), height: Math.abs(event.to.y - event.from.y) }, until: event.end, ...text, ...tab, ...setOff }];
     }
     const opened = tabs.get(event.tab);
     if (event.type === 'front' && opened && isPopup(opened, timeline.viewport) && !framed.has(event.tab)) {
       framed.add(event.tab);
-      return [{ t: event.t, box: { x: 0, y: 0, ...opened.viewport }, tab: event.tab }];
+      const t = shown(event.t);
+      return [{ t, setOff: t, box: { x: 0, y: 0, ...opened.viewport }, tab: event.tab }];
     }
     return [];
   });

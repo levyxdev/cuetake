@@ -22,6 +22,7 @@
  * keep their pace in Final time.
  */
 import * as MB from '/mediabunny.js';
+import { headsAt } from '/camera.js';
 import { finalCamera } from '/final-camera.js';
 import { cursorHiddenAt, cursorHiddenSpans, cursorTrack, drawnShape, presses, sparksAt } from '/cursor.js';
 import { layout, windowBox, pageBox, unitOf, outputSize, cameraStage, zoomArea, cameraView, onScreen as screenAt, cueOnTop, previewSheet, brandColor, accentColor } from '/stage.js';
@@ -1024,7 +1025,7 @@ function frameReader(track, decoderConfig) {
  */
 async function createScene(edit, viewport, { pointer, shapes, events, tabs, elements = [], windows = null, favicons = [] }, sizes, firstFrame, cues, timing, loop = null) {
   const { map } = timing;
-  const { cursor, clickEffect, keycaps, shortcuts, frame, subtitles, fastForwardBadge } = edit, { lead, hold, endWide, maxZoom } = edit.camera;
+  const { cursor, clickEffect, keycaps, shortcuts, frame, subtitles, fastForwardBadge } = edit, { hold, endWide, maxZoom } = edit.camera;
   // A mask Render cannot draw would show what it hides, so it stops the Render.
   const maskIssues = maskProblems(edit.masks, elements, tabs.map(tab => tab.id));
   if (maskIssues.length) throw new Error(`The masks cannot be drawn: ${maskIssues.join('; ')}`);
@@ -1050,13 +1051,13 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
   // Where a frame shows one sharp instant: where the window starts showing another tab, and a Loop's first frame, as the Final's first.
   const cuts = loop ? [...shownTabs.cuts, loop.start] : shownTabs.cuts;
   // What a cue must leave in view (cueOnTop): each shot while it holds the camera, and each action from
-  // `lead` before it to `hold` after it, whether the camera zooms on it or stays wide: every automatic
-  // target, and the point each click lands on, since a click's box is what holds its target and can be
-  // larger than the view.
-  const clickPoints = retimed(placed.events.filter(event => event.type === 'click').map(event => ({ t: event.t, until: event.end, box: { x: event.x, y: event.y, width: 0, height: 0 } })), map, ['t', 'until']);
+  // when the camera heads for it to `hold` after it, whether the camera zooms on it or stays wide: every
+  // automatic target, and the point each click lands on, since a click's box is what holds its target
+  // and can be larger than the view.
+  const clickPoints = retimed(placed.events.filter(event => event.type === 'click').map(event => ({ t: event.t, until: event.end, setOff: event.setOff, box: { x: event.x, y: event.y, width: 0, height: 0 } })), map, ['t', 'until', 'setOff']);
   const inView = [
     ...camera.segments.flatMap(segment => segment.targets).filter(target => target.still),
-    ...[...camera.targets.filter(target => !target.still), ...clickPoints].map(({ t, until, box }) => ({ box, start: t - lead, end: (until ?? t) + hold })),
+    ...[...camera.targets.filter(target => !target.still), ...clickPoints].map(target => ({ box: target.box, start: headsAt(target, edit.camera), end: (target.until ?? target.t) + hold })),
   ];
   const framing = { stage, fps: edit.output.fps };
   // Window CSS pixels → stage pixels; sprites are rasterized for the closest zoom and mipmapped below it.

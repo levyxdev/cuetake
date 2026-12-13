@@ -3,7 +3,9 @@
  * Pure functions shared by Node and the render page; CSS pixels and seconds throughout.
  */
 
-const PRESS_IN = 0.08, PRESS_OUT = 0.3; // seconds to shrink when a button goes down and to spring back after it is released
+const PRESS_IN = 0.08; // seconds to shrink when a button goes down
+/** Seconds the Cursor takes to spring back after a button is released: a press is seen whole once it has. */
+export const PRESS_OUT = 0.3;
 
 /** The index of the last entry of `list` (sorted by `time(entry)`) at or before `t`, or -1. */
 function lastAt(list, t, time) {
@@ -55,6 +57,16 @@ export function sparksAt(pressList, clickEffect, t) {
 
 /** When a button is held: each click and drag from press to release. */
 export const heldSpans = events => events.filter(event => event.type === 'click' || event.type === 'drag').map(event => ({ t: event.t, end: event.end ?? event.t }));
+
+/**
+ * When what the page did at Source time `t` shows, given the Timeline's `events`: a moment from a
+ * press until the Cursor has sprung back from it (PRESS_OUT after the release) shows once it has, so
+ * a Tab, a popup or a page a click brings shows only once the click is seen whole; any other, as it is.
+ */
+export function afterPress(events) {
+  const spans = heldSpans(events);
+  return t => Math.max(t, ...spans.filter(span => t >= span.t && t < span.end + PRESS_OUT).map(span => span.end + PRESS_OUT));
+}
 
 const easeOut = u => 1 - (1 - u) ** 3;
 const springBack = u => { const c = 1.70158; return 1 + (c + 1) * (u - 1) ** 3 + c * (u - 1) ** 2; };

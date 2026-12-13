@@ -850,8 +850,9 @@ export async function run(d) {
     const [first, firstIcon, opening, , page] = await pixelsAt(browser, await extractFrame(final, 0.05), points);
     expect(fill(first)).toBe('front'); expect(green(firstIcon)).toBe(true); expect(blue(opening)).toBe(false);
     expect(page[0]).toBeGreaterThan(180);
-    // The new tab appears as it opens, in front.
-    const [behind, behindIcon, secondIcon, second, docs] = await pixelsAt(browser, await extractFrame(final, opened + 0.3), points);
+    // The new tab appears once the click that opened it is seen whole, the Cursor sprung back, in front.
+    const clicked = timeline.events.find(event => event.type === 'click'), seen = Math.max(opened, clicked.end + 0.3);
+    const [behind, behindIcon, secondIcon, second, docs] = await pixelsAt(browser, await extractFrame(final, seen + 0.3), points);
     expect(fill(behind)).toBe('behind'); expect(green(behindIcon)).toBe(true); expect(blue(secondIcon)).toBe(true);
     expect(fill(second)).toBe('front'); expect(docs[2]).toBeGreaterThan(180);
     // The Cursor presses the first tab, centered on 215, 22, while the window still shows the second, which
