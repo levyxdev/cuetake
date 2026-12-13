@@ -10,7 +10,7 @@ import { DEFAULT_STYLE, cameraTargets } from './edit.js';
 import { settleSeconds } from './camera.js';
 import { PRESS_OUT } from './cursor.js';
 import { cameraStage, layout } from './stage.js';
-import { cameraFreeAt, cameraMoves } from './final-camera.js';
+import { cameraFreeAt, cameraMoveSeconds } from './final-camera.js';
 import { navigationsSince } from './tab-capture.js';
 import { timeMap } from './time-map.js';
 
@@ -565,18 +565,18 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
   /**
    * How long the Cursor's glide from where it is to `to` takes, in ms, for an action the camera follows
    * on `box` in Tab `tab` (whose text is `fontSize` CSS px, when known): a person's (motion.js), or, when
-   * the camera moves for the action as Render will move it (final-camera.js cameraMoves), as long as the
-   * camera takes to come to rest (camera.js settleSeconds), so the two come to rest together before the
-   * press (ADR 0019). The camera sets off with the Cursor (`setOffs`).
+   * the camera's move for the action as Render will move it takes longer (final-camera.js
+   * cameraMoveSeconds), as long as that, so both have come to rest by the press (ADRs 0019, 0020). The
+   * camera sets off with the Cursor (`setOffs`), and no move of it outlasts its largest (settleSeconds).
    */
   function paced(to, size, box, tab, fontSize) {
-    const own = reachMs(Math.hypot(to.x - cursor.x, to.y - cursor.y), size, { speed }), settle = settleSeconds(edit.camera) * 1000;
-    if (!following || own >= settle) return own;
+    const own = reachMs(Math.hypot(to.x - cursor.x, to.y - cursor.y), size, { speed }), longest = settleSeconds(edit.camera) * 1000;
+    if (!following || own >= longest) return own;
     const setOff = time(), sofar = timelineSoFar();
     const target = { type: 'click', t: setOff + own / 1000 + PRESS_AFTER_S, end: setOff + own / 1000 + PRESS_AFTER_S, setOff, box, tab, ...(fontSize > 0 && { fontSize }) };
     const timeline = { ...sofar, events: [...sofar.events, ...switches.map(glide => ({ type: 'switch', ...glide })), target] };
     const camera = { ...edit.camera, targets: cameraTargets(timeline, notes.focus, wideWindows), scrolls: scrolls.map(({ t, end }) => ({ start: t, end })) };
-    return cameraMoves(timeline, { ...edit, camera }, clock.finalSoFar(), stage, target) ? settle : own;
+    return Math.max(own, cameraMoveSeconds(timeline, { ...edit, camera }, clock.finalSoFar(), stage, target) * 1000);
   }
   /** After a release: a person's pause, and at least until the Cursor has sprung back, so nothing follows before the press is seen whole (ADR 0019). */
   const seenWhole = () => wait(Math.max(pauseMs('afterRelease', speed, rand), PRESS_OUT * 1000));

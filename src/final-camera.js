@@ -3,7 +3,7 @@
  * camera moves sees what Render draws: the Timeline's input and the Edit's camera targets moved into
  * the window's CSS pixels (tabs.js) and into Final time (time-map.js), and what camera.js makes of them.
  */
-import { cameraTrack, cropAround, intents, wideFor, zoomSegments } from './camera.js';
+import { aimOf, cameraTrack, intents, moveSeconds, wideFor, zoomSegments } from './camera.js';
 import { pointerAt } from './cursor.js';
 import { inWindow, tabTrack, windowMaps } from './tabs.js';
 import { retimed } from './time-map.js';
@@ -50,30 +50,30 @@ export function cameraFreeAt({ viewport, tabs, events }, edit, map) {
   return Math.max(-Infinity, ...navigations.map(navigation => wideFor(navigation, edit.camera).end));
 }
 
-/** Seconds between the moments cameraMoves compares the camera's aim at. */
+/** Seconds between the moments cameraMoveSeconds follows the camera's aim at. */
 const AIM_STEP = 1 / 60;
-/** How far the camera's aim may differ, in window CSS px and as a share of its zoom, and still count as unmoved. */
+/** How far the camera's aim may differ, in window CSS px and in log-zoom, and still count as unmoved. */
 const STILL_PX = 1, STILL_ZOOM = 0.01;
 
 /**
- * Whether the camera moves for the action a Director is about to take, as Render will move it: from the
- * Timeline so far (`viewport`, `tabs`, `events`, and `windows` in a Take of Apps), the Edit, whose
- * camera targets hold the action's own, with its `setOff` and its press at `t` (Source seconds), and the
- * stage (stage.js cameraStage). It moves unless what it would show resting on its aim at the press, zoom
- * and center, is what it shows just before the Cursor sets off: the camera already frames an earlier
- * action whose zoom segment this one joins, with this box in view.
- * Camera targets that come later, which Capture cannot know yet, may still move it in the Final.
+ * How long the camera takes to come to rest on the action a Director is about to take, as Render will
+ * move it (camera.js moveSeconds), or 0 when it does not move: from the Timeline so far (`viewport`,
+ * `tabs`, `events`, and `windows` in a Take of Apps), the Edit, whose camera targets hold the action's
+ * own, with its `setOff` and its press at `t` (Source seconds), and the stage (stage.js cameraStage).
+ * The move is from what the camera holds just before the Cursor sets off to where it rests at the press;
+ * it does not move when the camera already frames an earlier action whose zoom segment this one joins,
+ * with this box in view. Camera targets that come later, which Capture cannot know yet, may still move
+ * it in the Final.
  */
-export function cameraMoves(timeline, edit, map, stage, { setOff, t }) {
+export function cameraMoveSeconds(timeline, edit, map, stage, { setOff, t }) {
   const { viewport } = timeline, { segments } = finalCamera({ pointer: [], ...timeline }, edit, map, stage);
-  const aimAt = intents(segments, viewport, edit.camera, null);
-  const shown = ({ x, y, zoom }) => cropAround(x, y, zoom, viewport, stage.zoomBox);
+  const intentAt = intents(segments, viewport, edit.camera, null), aimAt = u => aimOf(intentAt(u), viewport, stage.zoomBox);
   const before = map.outputAt(setOff) - AIM_STEP, press = map.outputAt(t);
   // The aim is followed in time order from the start of the segment the camera is in before the Cursor sets off.
   const first = Math.max(0, segments.find(segment => before >= segment.start && before < segment.end)?.start ?? before);
-  let held = { x: viewport.width / 2, y: viewport.height / 2, zoom: 1 };
-  for (let u = first; u <= before; u += AIM_STEP) held = aimAt(u);
+  let from = aimOf({ x: viewport.width / 2, y: viewport.height / 2, zoom: 1 }, viewport, stage.zoomBox);
+  for (let u = first; u <= before; u += AIM_STEP) from = aimAt(u);
   for (let u = Math.max(first, before + AIM_STEP); u < press; u += AIM_STEP) aimAt(u);
-  const from = shown(held), to = shown(aimAt(press));
-  return Math.abs(Math.log(to.w / from.w)) > STILL_ZOOM || Math.hypot(to.x + to.w / 2 - from.x - from.w / 2, to.y + to.h / 2 - from.y - from.h / 2) > STILL_PX;
+  const to = aimAt(press);
+  return Math.abs(to.z - from.z) > STILL_ZOOM || Math.hypot(to.x - from.x, to.y - from.y) > STILL_PX ? moveSeconds(edit.camera, from, to, viewport) : 0;
 }

@@ -6,7 +6,7 @@ import { scenarioSchema, summarizeFrames, captureWarnings, timelineWarnings, cap
 import { placeRecords } from '../src/probe.js';
 import { captureSeconds } from '../src/tab-capture.js';
 import { drawsWithGpu } from '../src/environment.js';
-import { fitZoom, cropAround, zoomSegments, cameraTrack, headsAt, intents, settleSeconds } from '../src/camera.js';
+import { fitZoom, cropAround, zoomSegments, cameraTrack, headsAt, intents, settleSeconds, moveSeconds } from '../src/camera.js';
 import { cameraTargets, createEdit, DEFAULT_STYLE, withDefaults, addressBar, addressOf, merge } from '../src/edit.js';
 import { pointerAt, presses, sparksAt, heldSpans, pressScale, shapeAt, drawnShape, cursorTrack, cursorHiddenSpans, cursorHiddenAt, afterPress, PRESS_OUT } from '../src/cursor.js';
 import { random, reachMs, reach, landing, pauseMs, typingDelays, scrollMs } from '../src/motion.js';
@@ -32,7 +32,7 @@ import { deadTime } from '../src/dead-time.js';
 import { finalTiming, finalCues, cardProblems, CARD_BEAT } from '../src/cards.js';
 import { loopPlan, loopCrop, loopCursor, loopHidden, loopFileProblems } from '../src/loop.js';
 import { gifWriter } from '../src/gif.js';
-import { finalCamera, cameraFreeAt, cameraMoves } from '../src/final-camera.js';
+import { finalCamera, cameraFreeAt, cameraMoveSeconds } from '../src/final-camera.js';
 import { windowsAt, drawnWindows, desktopWarnings, titleBarSpot, desktopFor } from '../src/desktop.js';
 import { createAppDirector } from '../src/app-director.js';
 import { clockOf } from '../src/director.js';
@@ -403,21 +403,59 @@ test('the camera comes to rest about 0.9 s after it sets off at the default resp
   expect(settleSeconds({ ...DEFAULT_STYLE.camera, response: 1.2 })).toBeCloseTo(2 * settleSeconds(DEFAULT_STYLE.camera), 1);
 });
 
-test('Capture tells whether the camera moves for the next click as Render will move it', () => {
+test('a camera move takes as long as its size asks: a nudge quickly, a zoom in from wide the whole time', () => {
+  const camera = DEFAULT_STYLE.camera, viewport = { width: 1440, height: 900 }, longest = settleSeconds(camera);
+  const at = (x, y, zoom) => ({ x, y, z: Math.log(zoom) });
+  const wideIn = moveSeconds(camera, at(720, 450, 1), at(400, 300, camera.maxZoom), viewport);
+  const across = moveSeconds(camera, at(400, 300, 2.5), at(1000, 300, 2.5), viewport);
+  const nudge = moveSeconds(camera, at(400, 300, 2.5), at(430, 300, 2.5), viewport);
+  expect(wideIn).toBeCloseTo(longest, 5);
+  expect(across).toBeCloseTo(longest, 5);
+  expect(nudge).toBeLessThan(0.6 * longest);
+  expect(nudge).toBeGreaterThan(0.4 * longest);
+  // Zooming halfway, or sliding a quarter of the Final, comes in between.
+  const half = moveSeconds(camera, at(720, 450, 1), at(720, 450, Math.sqrt(camera.maxZoom)), viewport);
+  expect(half).toBeGreaterThan(nudge);
+  expect(half).toBeLessThan(longest);
+});
+
+test('the camera rests on a short pan within a zoom sooner than on a zoom in from wide', () => {
+  const viewport = { width: 1440, height: 900 }, camera = { ...DEFAULT_STYLE.camera, follow: false, chainGap: 5 }, fps = 60;
+  const box = (x, y) => ({ x, y, width: 80, height: 30 });
+  const targets = [{ t: 2, setOff: 1, box: box(400, 300) }, { t: 4, setOff: 3, box: box(400, 520) }];
+  const track = cameraTrack({ targets, viewport, camera, duration: 8, fps, pointerAt: () => null, textScale: 1 });
+  const center = i => ({ x: track[i].x + track[i].w / 2, y: track[i].y + track[i].h / 2, w: track[i].w });
+  // When the camera is within a CSS px of where it ends up, from the frame `from` on.
+  const restsAt = (from, until) => {
+    const end = center(until);
+    let i = until; while (i > from && Math.hypot(center(i).x - end.x, center(i).y - end.y, center(i).w - end.w) < 1) i--;
+    return (i + 1) / fps;
+  };
+  const zoomIn = restsAt(fps, 3 * fps - 1) - 1, pan = restsAt(3 * fps, 5 * fps) - 3;
+  expect(center(3 * fps).y).not.toBeCloseTo(center(5 * fps).y, 0);
+  expect(zoomIn).toBeGreaterThan(0.75);
+  expect(pan).toBeLessThan(zoomIn - 0.2);
+});
+
+test('Capture tells how long the camera takes to rest for the next click as Render will move it', () => {
   const main = { width: 1440, height: 900 }, edit = withDefaults({});
   const sofar = events => ({ viewport: main, tabs: [{ id: 0, opener: null, viewport: main }], events });
-  const moves = (events, next) => {
+  const seconds = (events, next) => {
     const timeline = sofar([...events, next]);
-    return cameraMoves(timeline, { ...edit, camera: { ...edit.camera, targets: cameraTargets(timeline, []) } }, timeMap([], 60), { textScale: 1.08, zoomBox: { x: 0, y: 0, width: main.width, height: main.height } }, next);
+    return cameraMoveSeconds(timeline, { ...edit, camera: { ...edit.camera, targets: cameraTargets(timeline, []) } }, timeMap([], 60), { textScale: 1.08, zoomBox: { x: 0, y: 0, width: main.width, height: main.height } }, next);
   };
   const button = (t, x, y, setOff) => ({ type: 'click', t, end: t + 0.1, x, y, box: { x, y, width: 80, height: 30 }, fontSize: 15, tab: 0, setOff });
-  // From the wide shot it moves.
-  expect(moves([], button(2, 600, 400, 1))).toBe(true);
+  const longest = settleSeconds(edit.camera);
+  // From the wide shot it zooms in, nearly its largest move.
+  expect(seconds([], button(2, 600, 400, 1))).toBeGreaterThan(0.8 * longest);
   // Zoomed on a button, the next one beside it is already in view: it holds still.
-  expect(moves([button(2, 600, 400, 1)], button(3, 690, 400, 2.5))).toBe(false);
-  // One across the page is out of view, and one long after has let the camera go wide.
-  expect(moves([button(2, 600, 400, 1)], button(3, 100, 800, 2.5))).toBe(true);
-  expect(moves([button(2, 600, 400, 1)], button(12, 690, 400, 11.5))).toBe(true);
+  expect(seconds([button(2, 600, 400, 1)], button(3, 690, 400, 2.5))).toBe(0);
+  // One a little below slides the page a little, quickly; one across the page and one long after, once wide, take longer.
+  const near = seconds([button(2, 600, 400, 1)], button(3, 600, 560, 2.5));
+  expect(near).toBeGreaterThan(0);
+  expect(near).toBeLessThan(0.75 * longest);
+  expect(seconds([button(2, 600, 400, 1)], button(3, 100, 800, 2.5))).toBeGreaterThan(near);
+  expect(seconds([button(2, 600, 400, 1)], button(12, 690, 400, 11.5))).toBeGreaterThan(0.8 * longest);
 });
 
 test('the Timeline notes when the Cursor set off for each click and drag the Director glided to', () => {
@@ -1639,7 +1677,7 @@ test('Dead time leaves out what the Scenario pointed at: a d.focus shot while th
     camera: { targets: [{ t: 2, until: 6, box: small(240, 100), still: true, tab: 0 }] },
     masks: [{ effect: 'spotlight', box: small(20, 20), tab: 0, start: 10, end: 12 }, { effect: 'blur', box: small(20, 60), tab: 0, start: 13 }],
   });
-  expect(spans).toEqual([[0, 1.4], [expect.closeTo(7.1, 0), 10], [12, 16]]);
+  expect(spans).toEqual([[0, 1.38], [expect.closeTo(7.1, 0), 10], [12, 16]]);
 });
 
 test('Dead time leaves out where a highlight shows, as it does a spotlight', () => {

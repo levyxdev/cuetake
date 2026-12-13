@@ -5,7 +5,8 @@
  * zoom segment, held at one zoom, that moves between them and follows the cursor only as far as they
  * need to stay in view; a shot the Scenario focused holds the camera from the moment it asked until
  * it ends or something else takes the camera; the camera moves on critically damped springs, so it
- * eases in, never overshoots and settles quickly enough to keep text readable. Because
+ * eases in, never overshoots and settles quickly enough to keep text readable, each move as quickly as
+ * its size asks (moveSeconds), so a short pan is quick and a zoom in from wide is not rushed. Because
  * the whole Timeline is known in advance, the camera sets off for a click or drag as the Cursor sets
  * off for it, so the two come to rest together before the press (ADR 0019), for any other target
  * `lead` seconds before it, and every Final ends on the wide shot. The camera leaves for each
@@ -168,20 +169,20 @@ const WIDE_WITHIN = 0.001;
  * about `response` seconds, as fast as one spring with omega 4 / response, and never overshoot.
  */
 function springs({ response }, start) {
-  const omega = 6.8 / response;
   const spring = () => ({ position: { ...start }, velocity: { x: 0, y: 0, z: 0 } });
   const aim = spring(), view = spring();
-  const follow = ({ position, velocity }, target, key, dt) => {
+  const follow = ({ position, velocity }, target, key, dt, omega) => {
     velocity[key] += (omega * omega * (target[key] - position[key]) - 2 * omega * velocity[key]) * dt;
     position[key] += velocity[key] * dt;
   };
   return {
     view: view.position,
-    /** Moves both springs `seconds` toward `target`. */
-    toward(target, seconds) {
+    /** Moves both springs `seconds` toward `target`, settling in about `within` seconds, `response` unless given. */
+    toward(target, seconds, within = response) {
+      const omega = 6.8 / within;
       for (let i = 0, steps = Math.max(1, Math.round(seconds * SPRING_RATE)); i < steps; i++) for (const key of ['x', 'y', 'z']) {
-        follow(aim, target, key, seconds / steps);
-        follow(view, aim.position, key, seconds / steps);
+        follow(aim, target, key, seconds / steps, omega);
+        follow(view, aim.position, key, seconds / steps, omega);
       }
     },
   };
@@ -202,15 +203,46 @@ export function easeOutSeconds(camera) {
 const SETTLED_WITHIN = 0.01;
 
 /**
- * Seconds the camera takes to come to rest after it sets off on a move, on its springs: until less
- * than SETTLED_WITHIN of the way is left. The Cursor's glide to a target the camera moves for takes as
- * long (director.js), so the two come to rest together.
+ * Seconds the camera takes to come to rest after it sets off on its largest move, on its springs:
+ * until less than SETTLED_WITHIN of the way is left. A smaller move rests sooner (moveSeconds).
  */
 export function settleSeconds(camera) {
   const pair = springs(camera, { x: 0, y: 0, z: 1 }), goal = { x: 0, y: 0, z: 0 };
   let steps = 0;
   for (; pair.view.z > SETTLED_WITHIN; steps++) pair.toward(goal, 1 / SPRING_RATE);
   return steps / SPRING_RATE;
+}
+
+/** The share of `response` the smallest move takes, so even a nudge eases in and out rather than snapping. */
+const LEAST_MOVE = 0.4;
+
+/**
+ * The share of `response` a move of the camera takes, from `from` to `to` (springs' { x, y, z }: center
+ * in CSS px, log-zoom): the larger of how far it zooms, as a share of zooming from wide to `maxZoom`,
+ * and how far the page slides across the Final, as a share of its width, gives its size, 0 to 1; a
+ * move's time grows with the square root of its size, from LEAST_MOVE for a nudge to the whole of
+ * `response` for a zoom in from wide, so a short move is quick and a long one is not rushed.
+ */
+function moveShare(camera, from, to, viewport) {
+  const zoomed = Math.abs(to.z - from.z) / Math.log(camera.maxZoom) || 0;
+  const slid = Math.hypot(to.x - from.x, to.y - from.y) * Math.exp(Math.max(from.z, to.z)) / viewport.width;
+  return LEAST_MOVE + (1 - LEAST_MOVE) * Math.sqrt(clamp(Math.max(zoomed, slid), 0, 1));
+}
+
+/**
+ * Seconds the camera takes to come to rest on a move from `from` to `to` (springs' { x, y, z }), as
+ * cameraTrack moves it: as long as its size asks (moveShare). The Cursor's glide to a target the camera
+ * moves for takes at least as long (director.js), so the camera has come to rest by the press.
+ */
+export const moveSeconds = (camera, from, to, viewport) => settleSeconds(camera) * moveShare(camera, from, to, viewport);
+
+/**
+ * Where the springs head for an intent ({ x, y, zoom }): the center of what the camera shows resting
+ * on it, a crop of `zoomBox` (cropAround), and its log-zoom.
+ */
+export function aimOf({ x, y, zoom }, viewport, zoomBox = whole(viewport)) {
+  const crop = cropAround(x, y, zoom, viewport, zoomBox);
+  return { x: crop.x + crop.w / 2, y: crop.y + crop.h / 2, z: Math.log(zoom) };
 }
 
 /**
@@ -230,13 +262,14 @@ const reach = (center, low, high, half) => high - low > 2 * half ? (low + high) 
  * camera. It follows the cursor only once the cursor has reached the latest target's box, with
  * `margin`, so the camera never lurches toward where the cursor rested before; while a shot (`still`)
  * is the latest target, it never follows, so the view stays on that box
- * wherever the cursor rests. `pointerAt(t)` may be null.
+ * wherever the cursor rests. `heading` names what it heads for: the target, or null for the wide shot.
+ * `pointerAt(t)` may be null.
  */
 export function intents(segments, viewport, camera, pointerAt) {
   let framing = null;
   return t => {
     const segment = segments.find(s => t >= s.start && t < s.end);
-    if (!segment) { framing = null; return { x: viewport.width / 2, y: viewport.height / 2, zoom: 1 }; }
+    if (!segment) { framing = null; return { x: viewport.width / 2, y: viewport.height / 2, zoom: 1, heading: null }; }
     // Head for each target as the Cursor sets off for it, or `lead` before it, so the camera is there for the action.
     const target = segment.targets.findLast(s => headsAt(s, camera) <= t) ?? segment.targets[0];
     const { zoom } = segment, { box } = target, { margin } = camera;
@@ -257,29 +290,29 @@ export function intents(segments, viewport, camera, pointerAt) {
     }
     framing.x = clamp(framing.x, half.x, viewport.width - half.x);
     framing.y = clamp(framing.y, half.y, viewport.height - half.y);
-    return { x: framing.x, y: framing.y, zoom };
+    return { x: framing.x, y: framing.y, zoom, heading: target };
   };
 }
 
 /**
  * What the camera shows for every output frame, a crop of `zoomBox` (cropAround), in the viewport's CSS
  * pixels. The camera's springs follow the center and zoom of what it would show resting on each intent,
- * so it never jumps and nothing moves it after them: it eases each move in and out and settles in about
- * `response` seconds, after each of the `switched` (times) and for the `navigations` and `scrolls` like
- * anything else (zoomSegments). What it shows stays inside `zoomBox` all the way, since the springs' view
- * is a weighted mean of where they were headed, and every center and log-zoom that keeps inside it
- * lies between two that do.
+ * so it never jumps and nothing moves it after them: it eases each move in and out, after each of the
+ * `switched` (times) and for the `navigations` and `scrolls` like anything else (zoomSegments). Each
+ * move, as it heads for something new, a target or the wide shot, settles as quickly as its size asks
+ * (moveSeconds), measured from where the camera is then; following the cursor on the way keeps that pace.
+ * What it shows stays inside `zoomBox` all the way, since the springs' view is a weighted mean of where
+ * they were headed, and every center and log-zoom that keeps inside it lies between two that do.
  */
 export function cameraTrack({ targets, viewport, camera, duration, fps, pointerAt, switched = [], navigations = [], scrolls = [], textScale, zoomBox = whole(viewport) }) {
   const intentAt = intents(zoomSegments(targets, viewport, camera, duration, { switched, navigations, scrolls, textScale }), viewport, camera, pointerAt);
-  const aimAt = t => {
-    const { x, y, zoom } = intentAt(t), crop = cropAround(x, y, zoom, viewport, zoomBox);
-    return { x: crop.x + crop.w / 2, y: crop.y + crop.h / 2, z: Math.log(zoom) };
-  };
-  const pair = springs(camera, aimAt(0)), state = pair.view;
+  const first = intentAt(0), pair = springs(camera, aimOf(first, viewport, zoomBox)), state = pair.view;
+  let heading = first.heading, within = camera.response;
   const track = [];
   for (let i = 0, frames = Math.round(duration * fps); i < frames; i++) {
-    pair.toward(aimAt(i / fps), 1 / fps);
+    const intent = intentAt(i / fps), aim = aimOf(intent, viewport, zoomBox);
+    if (intent.heading !== heading) [heading, within] = [intent.heading, camera.response * moveShare(camera, state, aim, viewport)];
+    pair.toward(aim, 1 / fps, within);
     track.push(inside(state.x, state.y, Math.max(1, Math.exp(state.z)), zoomBox));
   }
   return track;

@@ -20,6 +20,6 @@ So, for each click and drag the camera follows, on pages and in Takes of Apps:
 ## Consequences
 
 - A fast page can replace the old one under the zoom for an instant before the camera eases out.
-- The Cursor's pace is fixed at Capture, but the camera's comes from the Edit. Changing `camera.response` later leaves the two coming to rest at different moments until the Take is recorded again. #140 would time each camera move by the glide the Timeline recorded, quicker for a short one.
+- The Cursor's pace is fixed at Capture, but the camera's comes from the Edit. Changing `camera.response` later leaves the two coming to rest at different moments until the Take is recorded again. ADR 0020 then made each camera move as quick as its size asks, so a short one no longer slows the Cursor.
 - Each click takes about 0.15 s longer, a glide the camera moves for takes about 0.9 s at the default `response`, and the Take waits a little longer after a page change. A Take recorded before keeps its pace until it is recorded again.
 - Capture places the hand's next glide without the camera targets still to come, and with the built-in chrome's height for any chrome. A target added later can still move the camera in the Final, and the Cursor then comes to rest before it.
