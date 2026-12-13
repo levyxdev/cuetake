@@ -636,6 +636,8 @@ test('a page a click brought takes the camera from when the click is seen whole,
   const route = loadedAt({ t: 1.7, end: 1.7, commit: 1.7, sameDocument: true }), map = timeMap([], 10);
   const alone = cameraFreeAt(route, quickCamera, map);
   expect(cameraFreeAt({ ...route, events: [clicked, ...route.events] }, quickCamera, map)).toBeCloseTo(alone + PRESS_OUT, 5);
+  // A click that changes no page holds the camera too, until it is seen whole, so a shot after it still gets its `lead`.
+  expect(cameraFreeAt({ ...route, events: [clicked] }, quickCamera, map)).toBeCloseTo(1.7 + PRESS_OUT, 5);
 });
 
 test('while a page is still loading, a focus waits for it to load, then for the camera to rest and head in', async () => {

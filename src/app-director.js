@@ -3,7 +3,7 @@ import { hides } from './masks.js';
 import { appLocators, containersOf, elementRef, isAppLocator, isPassage, isAppWindow, resolveAll, resolveNow, resolveOne, resolveWindow, windowOf } from './app-locators.js';
 import { SEARCH_STEP, atEnd, passagePlace, placeOf, restSpots, rowsAway, scrollSteps, scrollsAlong, shownIn } from './app-scroll.js';
 import { titleBarSpot } from './desktop.js';
-import { ease, landing, pauseMs, random, reach, reachMs, scrollMs, typingDelays } from './motion.js';
+import { ease, landing, pauseMs, random, reach, scrollMs, typingDelays } from './motion.js';
 import { DEFAULT_STYLE } from './edit.js';
 import { cameraStage, layout } from './stage.js';
 import { macKeys } from './mac-keys.js';
@@ -128,17 +128,14 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     }
   }
   // The camera as Render will lay out the Final (stage.js cameraStage), with no chrome.
-  const { glideMs, seenWhole } = pressPace({ clock, edit, stage: viewport && cameraStage(layout(edit, viewport, 0)), speed, rand });
-  /**
-   * How long the Cursor's glide from where it is to `to` takes, in ms, for `aim` (pressPace glideMs)
-   * when the camera follows it, over the Timeline so far of the Desktop of `viewport` points.
-   */
-  function paced(to, size, aim) {
-    const own = reachMs(Math.hypot(to.x - cursor.x, to.y - cursor.y), size, { speed });
-    if (!following || !viewport) return own;
-    const sofar = { viewport, tabs: [{ id: 0, opener: null, viewport }], windows: true, events: [...notes.events, ...scrolls.map(({ t, end }) => ({ type: 'scroll', t, end }))].map(event => ({ ...event, tab: 0 })) };
-    return glideMs(own, sofar, notes.focus, notes.wide, { ...aim, tab: 0 });
-  }
+  // The Timeline so far is the Desktop's, of `viewport` points, as one Tab; without a viewport the Director paces no glide by the camera.
+  const timelineSoFar = () => ({ viewport, tabs: [{ id: 0, opener: null, viewport }], windows: true, events: [...notes.events, ...scrolls.map(({ t, end }) => ({ type: 'scroll', t, end }))].map(event => ({ ...event, tab: 0 })) });
+  const { glideMs, seenWhole } = pressPace({
+    clock, edit, stage: viewport && cameraStage(layout(edit, viewport, 0)), speed, rand,
+    focus: notes.focus, wide: notes.wide, timelineSoFar, following: () => following && !!viewport,
+  });
+  /** How long the Cursor's glide from where it is to `to` takes, in ms, for `aim` (pressPace glideMs). */
+  const paced = (to, size, aim) => glideMs(cursor, to, size, { ...aim, tab: 0 });
   /**
    * Where a target lies, `{ box, text }`: an App locator's element, waited for, with the size of its
    * text where Accessibility gives one (`text`, { fontSize } or empty), or a point or box in Desktop points.
