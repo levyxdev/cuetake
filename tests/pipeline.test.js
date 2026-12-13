@@ -1703,6 +1703,13 @@ test('Dead time leaves out where a highlight shows, as it does a spotlight', () 
   expect(spans).toEqual([[0, 4], [6, 12]]);
 });
 
+test('Dead time is never a Hold the Scenario chose, even the ending, however still it is', () => {
+  const timeline = stillTake({ events: [{ type: 'hold', t: 2, end: 5 }, { type: 'hold', t: 9, end: 12 }] });
+  expect(deadIn(timeline)).toEqual([[0, 2], [5, 9]]);
+  // A Hold is placed in the Final as the Take is: 4 to 8 s of the Source plays from 4 to 5.225 s of the Final.
+  expect(deadIn(stillTake({ events: [{ type: 'hold', t: 8, end: 10 }] }), { fastForward: [{ start: 4, end: 8, rate: 4 }] })).toEqual([[0, 4], [7.23, 9.23]]);
+});
+
 test('Dead time is never inside a fast-forward, and names each span in Final and Source seconds, to the hundredth', () => {
   const edit = withDefaults({ fastForward: [{ start: 2, end: 6, rate: 4 }] }), map = timeMap(edit.fastForward, 12);
   // The fast-forward plays 2 to 6 s of the Source from 2 to 3.225 s of the Final.
@@ -3747,6 +3754,28 @@ test('in a Take of Apps, a new line typed into a field of one line submits it, a
   const [typed] = notes.events.filter(e => e.type === 'shortcut'), typing = notes.events.find(e => e.type === 'type');
   expect(typed.t).toBeGreaterThanOrEqual(typing.t);
   expect(typed.t).toBeLessThanOrEqual(typing.end);
+});
+
+test('d.wait and d.at are Holds the Timeline keeps, but the Director\'s own pauses and a Line it waits on are not', async () => {
+  const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] };
+  const d = createAppDirector({ startedAt: Date.now(), helper: fakeHelper(textEdit()), voiced: new Map([['build', quickBuild]]) }, notes);
+  await d.say('build');
+  await d.wait(200);
+  await d.type({ x: 100, y: 70 }, 'board', { msPerChar: 5 });
+  const typed = d.time();
+  await d.at(typed + 0.3);
+  const timeline = desktopTimelineOf({ apps: [{ path: 'com.apple.TextEdit', args: [] }], viewport: desktopViewport, scale: 2 }, { duration: 2, windows: sidecarWindows }, notes);
+  const holds = timeline.events.filter(event => event.type === 'hold');
+  expect(holds).toHaveLength(2);
+  // The wait starts as the 0.5 s Line ends; the hold until a time ends at it.
+  expect(holds[0].t).toBeCloseTo(0.5, 1);
+  expect(holds[0].end - holds[0].t).toBeCloseTo(0.2, 1);
+  expect(holds[1].t).toBeCloseTo(typed, 1);
+  expect(holds[1].end).toBeCloseTo(typed + 0.3, 1);
+  // A wait that asks for no time holds nothing, so it never splits a still span in two.
+  await d.wait(0);
+  await d.at(0.1);
+  expect(notes.held).toHaveLength(2);
 });
 
 test('in a Take of Apps, the Cursor glides to a click as long as the camera takes to come to rest on it, and no longer for a nudge', async () => {

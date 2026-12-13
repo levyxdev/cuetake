@@ -1,7 +1,7 @@
 /**
- * Dead time (GLOSSARY.md): the spans of the Final where the viewer neither waits for nor looks at
- * anything, found so the agent can suggest them to the user as Fast-forwards. CueTake never applies
- * them. Read from the Timeline and the Edit only, never from pixels.
+ * Dead time (GLOSSARY.md): the spans of the Final where nothing happens that the Scenario chose, the
+ * Take waiting on the page or App, found so the agent can suggest them to the user as Fast-forwards.
+ * CueTake never applies them. Read from the Timeline and the Edit only, never from pixels.
  */
 import { finalCamera } from './final-camera.js';
 import { hides, maskTrack } from './masks.js';
@@ -40,18 +40,19 @@ const cursorMoves = pointer => pointer.slice(1).flatMap(([t, x, y, tab], i) => {
  * The Dead time of a Take, from its Timeline, its Edit (with defaults), the Final's time map and the Take's
  * Lines placed in the Final (`{ start, duration }`): each span of at least DEAD_TIME_MIN of the Take in the Final with no
  * Line, no Sound heard, the Cursor still (no move, press, typing or Shortcut), the camera still as Render
- * moved it (final-camera.js, with the `stage` Render reported, its `textScale` and `zoomBox`), and no `d.focus` shot the camera frames, spotlight, highlight or Fast-forward. Each span
+ * moved it (final-camera.js, with the `stage` Render reported, its `textScale` and `zoomBox`), no `d.focus` shot the camera frames, spotlight, highlight or Fast-forward,
+ * and no Hold, which the Scenario chose. Each span
  * is `final` and `source` `{ start, end }`, to the hundredth.
  */
 export function deadTime(timeline, edit, map, lines, stage = {}) {
-  const pressed = timeline.events.filter(event => ['click', 'drag', 'type'].includes(event.type)).map(({ t, end }) => ({ start: t, end: end ?? t }));
+  const spansOf = types => timeline.events.filter(event => types.includes(event.type)).map(({ t, end }) => ({ start: t, end: end ?? t }));
   const shortcuts = retimed(edit.shortcuts, map), { fps } = edit.output;
   const camera = finalCamera(timeline, edit, map, stage), zoomBox = stage.zoomBox ?? { width: timeline.viewport.width };
-  // What the viewer listens to, watches or looks at, in Final seconds.
+  // What the viewer listens to, watches or looks at, and what the Scenario held on, in Final seconds.
   const busy = [
     ...lines.map(({ start, duration }) => ({ start, end: start + duration })),
     ...heardInFinal(edit.sound.heard, { map, duration: timeline.duration }),
-    ...retimed([...cursorMoves(timeline.pointer), ...pressed], map, ['start', 'end']),
+    ...retimed([...cursorMoves(timeline.pointer), ...spansOf(['click', 'drag', 'type', 'hold'])], map, ['start', 'end']),
     ...shortcuts.map(({ t }) => ({ start: t, end: t })),
     ...keycapTrack(shortcuts, edit.keycaps).shows.map(({ t, end }) => ({ start: t, end })),
     ...cameraMoves(camera.crops(fps), fps, zoomBox),
