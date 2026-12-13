@@ -801,6 +801,40 @@ test('Capture records each Tab the demo opens; the Director acts only in the one
   } finally { await cleanup(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 60_000);
 
+test('Capture keeps every feature Playwright turns off, and a page paused while its popup is held shows its last frame, not the paused overlay', async () => {
+  const server = await sites({ '/': '<body style="margin:0;background:rgb(220,30,30)"></body>', '/pop': '<body style="background:rgb(30,60,200)"><script>setInterval(() => {}, 20)</script></body>' });
+  const browser = await chromium.launch({ headless: true, channel: 'chromium', args: captureArgs });
+  try {
+    // Chromium reads only the last --disable-features, so Capture's must hold every one Playwright passes before it.
+    const version = await browser.newPage();
+    await version.goto('chrome://version');
+    const commandLine = (await version.locator('#command_line').textContent()).split(/\s+/);
+    await version.close();
+    const lists = commandLine.filter(arg => arg.startsWith('--disable-features=')).map(arg => arg.slice('--disable-features='.length).split(','));
+    expect(lists.length).toBeGreaterThan(1);
+    for (const list of lists) expect(lists.at(-1)).toEqual(expect.arrayContaining(list));
+    expect(lists.at(-1)).toContain('ShowHudDisplayForPausedPages');
+    const page = await (await browser.newContext({ viewport: { width: 320, height: 240 } })).newPage();
+    await page.goto(`http://127.0.0.1:${server.port}/`);
+    const own = await page.context().newCDPSession(page);
+    const shot = async () => (await own.send('Page.captureScreenshot')).data;
+    const before = await shot();
+    const [popup] = await Promise.all([page.waitForEvent('popup'), page.evaluate(() => { window.open('/pop', 'pop', 'popup,width=200,height=160'); })]);
+    await popup.waitForLoadState();
+    // Playwright holds a new popup only for a moment; pausing the popup in the debugger pauses its opener
+    // the same way, sharing its renderer, for as long as it takes to look.
+    const debug = await page.context().newCDPSession(popup);
+    await debug.send('Debugger.enable');
+    const paused = new Promise(resolve => debug.once('Debugger.paused', resolve));
+    await debug.send('Debugger.pause');
+    await paused;
+    await new Promise(done => setTimeout(done, 300));
+    const during = await shot();
+    await debug.send('Debugger.resume');
+    expect(during).toBe(before);
+  } finally { await browser.close(); server.close(); }
+}, 60_000);
+
 test('a Take that opens a new tab draws its tabs in the bar from its first frame, and d.switchTo glides to the tab and presses it before the window changes', async () => {
   const icon = encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#00c000"/></svg>');
   const server = await sites({

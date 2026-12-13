@@ -9,6 +9,8 @@
 // - #122: the click on "Read the docs" seen zoomed, press and release, the docs fading in under that zoom
 //   with no jump to wide, then the camera easing out; and wide before `switchTo` brings Settings back.
 // - #119: the shot on "Connected" once the popup has closed.
+// - As the popup opens, Settings shows as it was in every frame, never Chromium's grey "Debugger paused in
+//   another tab" over it while Playwright holds the popup.
 // - #124: it ends on the page that shows the outcome.
 // Same Orbit fixture and Look as showcase.mjs, which this borrows; it starts on Settings.
 import { config as showcase, prepare as openOrbit } from './showcase.mjs';
