@@ -870,7 +870,7 @@ test('Capture keeps every feature Playwright turns off, and a page paused while 
 test('a Take that opens a new tab draws its tabs in the bar from its first frame, and d.switchTo glides to the tab and presses it before the window changes', async () => {
   const icon = encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#00c000"/></svg>');
   const server = await sites({
-    '/': `<title>Settings</title><link rel="icon" href="data:image/svg+xml,${icon}"><body style="margin:0;background:rgb(220,30,30)"><a href="/docs" target="_blank" style="position:fixed;left:40px;top:40px;width:120px;height:40px">docs</a><button id="pop" onclick="window.open('/docs', 'pop', 'popup,width=300,height=200')" style="position:fixed;left:40px;top:120px;width:120px;height:40px">pop</button></body>`,
+    '/': `<title>Settings</title><link rel="icon" href="data:image/svg+xml,${icon}"><body style="margin:0;background:rgb(220,30,30)"><a href="/docs" target="_blank" style="position:fixed;left:40px;top:40px;width:120px;height:40px">docs</a><button id="pop" onclick="window.open('/docs', 'pop', 'popup,width=300,height=200')" style="position:fixed;left:40px;top:120px;width:120px;height:40px">pop</button><div style="position:fixed;left:0;right:0;bottom:0;height:12px;background:rgb(240,220,0)"></div></body>`,
     '/docs': '<title>Docs</title><body style="margin:0;background:rgb(30,60,200)"></body>',
     // A page naming no favicon shows its origin's, here a blue pixel served untyped, as /favicon.ico often is.
     '/favicon.ico': { type: 'application/octet-stream', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC', 'base64') },
@@ -945,6 +945,13 @@ export async function run(d) {
     const switched = await pixelsAt(browser, await extractFrame(final, back.t + 0.15), points), [front, moved, shown] = switched;
     expect(fill(front)).toBe('front'); beside(switched, blue, 357, 628); expect(fill(moved)).toBe('behind');
     expect(shown[0]).toBeGreaterThan(180); expect(shown[2]).toBeLessThan(80);
+    // Every frame of the first tab's Source shows its whole page, down to the yellow band at its foot, though
+    // Chromium sends a shorter frame as the tab is covered and as it shows again.
+    const { tabs: [captured] } = JSON.parse(await fs.readFile(join(take, 'capture.json'), 'utf8'));
+    for (const { timeMs } of captured.frames) {
+      const [foot] = await pixelsAt(browser, await extractFrame(join(take, 'source-0.mp4'), timeMs / 1000 + 0.001), [[320, 396]]);
+      expect([timeMs, foot[0] > 200 && foot[1] > 180 && foot[2] < 80]).toEqual([timeMs, true]);
+    }
 
     // A Take that opens only a popup window draws no tabs: its bar holds the address field alone, and switching
     // back to the page beneath the popup presses no tab.

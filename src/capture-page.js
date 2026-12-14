@@ -151,6 +151,10 @@ export async function start({ key, width, height, fps }) {
     state.chosen = chosen;
     let lastKeyMs = -Infinity;
     const encode = frame => {
+      // As a Tab is covered or shows again, Chromium may send a frame of only part of it, shorter than the
+      // Source; the encoder would stretch it over the whole. The Source keeps the frame before, since a Tab
+      // paints nothing new while covered, until the next whole one.
+      if (frame.displayWidth !== size.width || frame.displayHeight !== size.height) { frame.close(); return; }
       const ms = (frame.timestamp - firstUs) / 1000;
       if (state.startedAtMs === null) {
         state.lagMs = Math.min(state.lagMs, performance.timeOrigin + performance.now() - frame.timestamp / 1000);
