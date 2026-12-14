@@ -173,7 +173,7 @@ export function zoomSegments(targets, bounds, camera, duration, { switched = [],
     const start = Math.max(0, heads, seenWhole(target.t), wideUntil(target.t), handedOver);
     const end = Math.min(last, nextBreak(target.t), kind.leaves(target), hiddenAt(target));
     if (end <= start) continue;
-    const framed = { t: target.t, box: target.box, zoom, start, end, ...(target.setOff !== undefined && { setOff: target.setOff }), ...(target.until !== undefined && { until: target.until }), ...(target.still && { still: true }) };
+    const framed = { t: target.t, box: target.box, ...(target.path && { path: target.path }), zoom, start, end, ...(target.setOff !== undefined && { setOff: target.setOff }), ...(target.until !== undefined && { until: target.until }), ...(target.still && { still: true }) };
     hiddenAtOf.set(framed, hiddenAt(target));
     // Automatic targets chain, while the Tabs of those before still show; a shot never chains with anything.
     if (!target.still && previous && !previous.still && start - previous.end <= chainGap && period(previous.targets[0].t) === period(target.t)
@@ -321,8 +321,10 @@ export function intents(segments, bounds, camera, pointerAt) {
       framing.y = reach(framing.y, near.top, near.bottom, half.y);
     }
     const pointer = camera.follow && !target.still ? pointerAt?.(t) : null;
-    // The cursor is followed once it reaches the target's box, not while it is still on its way from where it rested.
-    framing.reached ||= !!pointer && pointer.x >= near.left && pointer.x <= near.right && pointer.y >= near.top && pointer.y <= near.bottom;
+    // The cursor is followed once it reaches the target's box, or a drag's path, not while it is still on
+    // its way from where it rested: a drag's box holds much it crosses on the way to the grab.
+    const goal = target.path ?? box, reached = { left: goal.x - margin, top: goal.y - margin, right: goal.x + goal.width + margin, bottom: goal.y + goal.height + margin };
+    framing.reached ||= !!pointer && pointer.x >= reached.left && pointer.x <= reached.right && pointer.y >= reached.top && pointer.y <= reached.bottom;
     if (pointer && framing.reached) {
       framing.x = clamp(framing.x, pointer.x - half.x * SAFE_AREA, pointer.x + half.x * SAFE_AREA);
       framing.y = clamp(framing.y, pointer.y - half.y * SAFE_AREA, pointer.y + half.y * SAFE_AREA);

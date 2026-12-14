@@ -117,12 +117,21 @@ export function withDefaults(edit) {
   return merge({ schemaVersion: EDIT_VERSION, ...DEFAULT_STYLE, output: { ...DEFAULT_STYLE.output, fps: 60 }, camera: { ...DEFAULT_STYLE.camera, targets: [], scrolls: [] }, tabs: { ...DEFAULT_STYLE.tabs, placement: [] }, shortcuts: [], fastForward: [], masks: [], cursorHidden: [], sound: { volume: 1, heard: [] }, narration: { volume: 1, lines: [] }, loop: false }, edit);
 }
 
+/** The part of `box` inside a viewport `view` ({ width, height }), or `box` itself without one. */
+const within = (box, view) => {
+  if (!view) return box;
+  const x = Math.max(0, box.x), y = Math.max(0, box.y);
+  return { x, y, width: Math.min(view.width, box.x + box.width) - x, height: Math.min(view.height, box.y + box.height) - y };
+};
+
 // Seconds after a click within which the App's focus moving to what holds its target counts as the click's.
 const FOCUS_AFTER_CLICK = 1;
 
 /**
  * Camera targets: observed clicks, typing and drags, and each element an App focused, each in the CSS
- * pixels of its Tab with the font size of its text (`fontSize`, CSS px) where Capture read one, a click
+ * pixels of its Tab (a drag's box is the part inside its Tab of the smallest element holding both its
+ * ends, with the pointer's `path`, which the cursor reaches before the camera follows it, or the
+ * pointer's path alone where Capture found none) with the font size of its text (`fontSize`, CSS px) where Capture read one, a click
  * or drag with `setOff`, when the Cursor set off for it, where the Timeline has one, and each popup
  * window's whole page as it first comes in front, taken as it shows (cursor.js afterPress), except those
  * inside a `wide` window ({ start, end } seconds) from an action with `focus: false`, and focus a click
@@ -145,7 +154,9 @@ export function cameraTargets(timeline, focus, wide = []) {
     if (event.type === 'type' && event.box) return [{ t: event.t, box: event.box, until: event.end, ...text, ...tab }];
     if (event.type === 'drag') {
       const x = Math.min(event.from.x, event.to.x), y = Math.min(event.from.y, event.to.y);
-      return [{ t: event.t, box: { x, y, width: Math.abs(event.to.x - event.from.x), height: Math.abs(event.to.y - event.from.y) }, until: event.end, ...text, ...tab, ...setOff }];
+      const path = { x, y, width: Math.abs(event.to.x - event.from.x), height: Math.abs(event.to.y - event.from.y) };
+      const view = tabs.get(event.tab)?.viewport ?? timeline.viewport;
+      return [{ t: event.t, box: event.box ? within(event.box, view) : path, ...(event.box && { path }), until: event.end, ...text, ...tab, ...setOff }];
     }
     const opened = tabs.get(event.tab);
     if (event.type === 'front' && opened && isPopup(opened, timeline.viewport) && !framed.has(event.tab)) {

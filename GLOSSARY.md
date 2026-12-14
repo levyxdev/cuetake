@@ -23,7 +23,7 @@ What a Scenario's `run` is handed to act on the page or App like a person: it mo
 _Avoid_: driver, bot, automation
 
 **Target**:
-A box at a moment that the camera frames: either where the Director clicked, typed or dragged, which the camera follows on its own, or a Shot.
+A box at a moment that the camera frames: either what the Director clicked or typed into or the smallest element holding both ends of a drag, which the camera follows on its own, or a Shot.
 _Avoid_: zoom target, focus target
 
 **Shot**:

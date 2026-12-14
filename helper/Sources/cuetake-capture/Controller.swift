@@ -76,6 +76,7 @@ import CoreGraphics
       return containers(try element(held["ref"]))
     }
     if let hit = message["hit"] as? [String: Any] { return hits(hit) }
+    if let ends = message["holding"] as? [String: Any] { return holding(ends) }
     if message["focused"] != nil {
       guard let i = front(), let focused = AX.value(ax[i], kAXFocusedUIElementAttribute), CFGetTypeID(focused) == AXUIElementGetTypeID() else { return ["ref": NSNull(), "role": NSNull(), "subrole": NSNull()] }
       let element = focused as! AXUIElement
@@ -267,6 +268,21 @@ import CoreGraphics
         return ["ref": container.map { ref($0) as Any } ?? NSNull()]
       }
     }
+  }
+
+  /**
+   * For a drag from `from` to `to`, the innermost element of an App holding both, as { frame }: null
+   * where another app's window or nothing lies over either, or they lie in different windows.
+   */
+  private func holding(_ ends: [String: Any]) -> Any {
+    func lineage(_ point: Any?) -> [AXUIElement]? {
+      guard let point = point as? [String: Any], case .app(let hit?) = owner(at: global(point)) else { return nil }
+      let window = AX.role(hit) == "AXWindow" ? nil : AX.element(hit, kAXWindowAttribute)
+      return [hit] + AX.ancestors(of: hit) + (window.map { [$0] } ?? [])
+    }
+    guard let from = lineage(ends["from"]), let to = lineage(ends["to"]),
+          let holder = from.first(where: { up in to.contains { CFEqual($0, up) } }) else { return NSNull() }
+    return ["frame": frame(holder)]
   }
 
   /** An Accessibility value as JSON takes it: a string or a number, else null. */

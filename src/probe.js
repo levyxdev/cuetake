@@ -76,15 +76,28 @@ function probe(contentOf, textField, passagePattern, passageLines) {
     later(() => { record.shape = last = shapeAt(record.x, record.y); });
     later(() => send(record));
   });
+  // A drag's box: the smallest of the pressed element and those holding it that holds where the drag
+  // ends, by their boxes as laid out at the press, so nothing the drag moves or replaces changes it; none
+  // where the release lies outside them all, as outside this frame.
+  const boxesUp = element => {
+    const boxes = [];
+    for (; element; element = parentOf(element)) { const r = element.getBoundingClientRect(); boxes.push({ x: r.x, y: r.y, width: r.width, height: r.height }); }
+    return boxes;
+  };
+  const holding = (boxes, x, y) => boxes.find(b => x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height);
+  let pressed = [];
   // Presses and releases are sent at once: a frame may be removed right after the click it took.
   on('pointerdown', e => {
     point = { x: e.clientX, y: e.clientY };
+    pressed = boxesUp(e.composedPath()[0]);
     send(BUTTONS[e.button] ? { kind: 'down', ms: at(e), button: BUTTONS[e.button], ...where(e), ...framed(e.target) } : { kind: 'move', ms: at(e), ...where(e) });
     sampleShape(at(e));
   });
   on('pointerup', e => {
     point = { x: e.clientX, y: e.clientY };
-    if (BUTTONS[e.button]) send({ kind: 'up', ms: at(e), button: BUTTONS[e.button], ...where(e) });
+    const box = holding(pressed, e.clientX, e.clientY);
+    if (BUTTONS[e.button]) send({ kind: 'up', ms: at(e), button: BUTTONS[e.button], ...where(e), ...(box && { box }) });
+    pressed = [];
     sampleShape(at(e));
   });
   // Each key with what Node needs to tell typing from a Shortcut (shortcuts.js); only Shortcuts reach the Timeline.
@@ -206,7 +219,9 @@ function probe(contentOf, textField, passagePattern, passageLines) {
     run();
     return true;
   };
-  window.__cuetakeProbe = { track, watch, dispose() { abort.abort(); } };
+  // The box a drag from `from` to `to` will hold, as the release will note it, for the Director to pace by.
+  const willHold = (from, to) => holding(boxesUp(deepest(from.x, from.y)), to.x, to.y) ?? null;
+  window.__cuetakeProbe = { track, watch, willHold, dispose() { abort.abort(); } };
   // Announced at once, so Node links this frame before any input reaches it.
   send({ kind: 'hello' });
 }
@@ -434,7 +449,7 @@ export function placeRecords(records) {
     over = r.frame;
     if (r.kind === 'move' || r.kind === 'down') placed.pointer.push([r.ms, x, y]);
     if (r.kind === 'down') placed.downs.push({ ms: r.ms, button: r.button, x, y, box: box(r.box), ...text });
-    if (r.kind === 'up') placed.ups.push({ ms: r.ms, button: r.button, x, y });
+    if (r.kind === 'up') placed.ups.push({ ms: r.ms, button: r.button, x, y, box: box(r.box) });
   }
   return { ...placed, turned, unplaced };
 }
@@ -443,7 +458,8 @@ const CLICK_SLOP = 6; // CSS px a press may travel and still count as a click
 
 /**
  * Rebases probe records to seconds since capture start and derives clicks and drags (from press to
- * release; a right click is marked `button: 'right'`), typing, each with the size of the text where it
+ * release, a drag with the `box` of the smallest element holding both its ends where the probe found
+ * one; a right click is marked `button: 'right'`), typing, each with the size of the text where it
  * started (`fontSize`, CSS px), Shortcuts with their keys, and the
  * cursor shapes: each change as [t, keyword], starting with the one shown when Capture began.
  * `turned` lists when a press or key landed in a rotated, skewed or 3D-transformed iframe, placed as
@@ -467,7 +483,7 @@ export async function collectTimeline(page, startedAtMs) {
     const moved = down.button === 'left' && up && Math.hypot(up.x - down.x, up.y - down.y) > CLICK_SLOP;
     const text = down.fontSize === undefined ? {} : { fontSize: down.fontSize };
     events.push(moved
-      ? { type: 'drag', t: t(down.ms), end: t(up.ms), from: { x: down.x, y: down.y }, to: { x: up.x, y: up.y }, ...text }
+      ? { type: 'drag', t: t(down.ms), end: t(up.ms), from: { x: down.x, y: down.y }, to: { x: up.x, y: up.y }, ...(up.box && { box: up.box }), ...text }
       : { type: 'click', t: t(down.ms), end: t(up?.ms ?? down.ms), x: down.x, y: down.y, box: down.box, ...text, ...(down.button === 'right' && { button: 'right' }) });
   }
   // Consecutive keys typed into the same field within a second form one typing burst, which the camera

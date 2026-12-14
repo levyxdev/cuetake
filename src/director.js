@@ -736,7 +736,9 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
   function drag(from, to, opts) {
     const { duration, ...rest } = options(opts, 'duration');
     return act(rest, async () => {
-      const { id: tab } = await inFront(), aim = { type: 'drag', from: { x: from.x, y: from.y }, to: { x: to.x, y: to.y }, tab };
+      const { id: tab, page: front } = await inFront();
+      const box = await front.evaluate(ends => window.__cuetakeProbe?.willHold(...ends) ?? null, [from, to]).catch(() => null);
+      const aim = { type: 'drag', from: { x: from.x, y: from.y }, to: { x: to.x, y: to.y }, ...(box && { box }), tab };
       const setOff = time();
       await glide(from, { duration: paced(from, undefined, aim) });
       const { page } = await inFront();

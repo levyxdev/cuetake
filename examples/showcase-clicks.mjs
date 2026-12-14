@@ -4,7 +4,8 @@
 // - Board: a same-document route from the sidebar, zoomed; the camera still at the press, the Board
 //   drawn under the zoom as the page routes, the camera easing out once the Cursor has sprung back.
 // - Drag: the camera held wide after the route until it may head in, then the grab of the card with the
-//   camera still, the card carried, and the release seen whole.
+//   camera still, the card carried, and the release seen whole, the camera framing the whole board (#142),
+//   the card in view with a margin where it is picked up and where it lands.
 // - Settings: a full page load from the sidebar, zoomed; the click seen whole before the slow load.
 // - Workspace name: typing clicks the field once the camera has come to rest on it.
 // - Switch, theme, Dark: three clicks in one zoom, the camera panning to each, Cursor and camera at rest

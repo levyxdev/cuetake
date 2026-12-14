@@ -310,6 +310,21 @@ const camera = { ...DEFAULT_STYLE.camera, padding: 0, margin: 0, maxZoom: 2 };
 const zoomAt = (track, t, fps = 60) => viewport.width / track[Math.round(t * fps)].w;
 const centerAt = (track, t, fps = 60) => { const c = track[Math.round(t * fps)]; return { x: c.x + c.w / 2, y: c.y + c.h / 2 }; };
 
+test('a drag frames the smallest element holding both its ends, or the pointer\'s path where none was found', () => {
+  const board = { x: 260, y: 150, width: 1150, height: 560 };
+  const timeline = { viewport: { width: 1440, height: 900 }, events: [
+    { type: 'drag', t: 1, end: 2, from: { x: 454, y: 178 }, to: { x: 836, y: 394 }, box: board, fontSize: 15 },
+    { type: 'drag', t: 4, end: 5, from: { x: 50, y: 10 }, to: { x: 10, y: 40 } },
+    // A list that runs past the bottom of the page: only what shows of it.
+    { type: 'drag', t: 7, end: 8, from: { x: 300, y: 500 }, to: { x: 300, y: 800 }, box: { x: 260, y: 400, width: 300, height: 2000 } },
+  ] };
+  expect(cameraTargets(timeline, [])).toEqual([
+    { t: 1, box: board, path: { x: 454, y: 178, width: 382, height: 216 }, until: 2, fontSize: 15 },
+    { t: 4, box: { x: 10, y: 10, width: 40, height: 30 }, until: 5 },
+    { t: 7, box: { x: 260, y: 400, width: 300, height: 500 }, path: { x: 300, y: 500, width: 0, height: 300 }, until: 8 },
+  ]);
+});
+
 test('the camera follows observed clicks, typing and drags, except during focus: false actions', () => {
   const timeline = { events: [
     { type: 'click', t: 1, x: 2, y: 3, box, fontSize: 14 },
@@ -868,6 +883,15 @@ test('the camera follows the cursor once it comes within margin of the target', 
   // Within a margin of 20 it has arrived, so the camera keeps it 64 px from center: 290 − 64.
   const near = cameraTrack({ targets, bounds, camera: { ...camera, margin: 20 }, duration: 12, fps: 60, pointerAt });
   expect(centerAt(near, 8.5).x).toBeCloseTo(226, 0);
+});
+
+test('on a drag the camera follows the cursor only once it reaches the drag\'s path, not as it enters the box', () => {
+  // A board 240 wide at 1.33×, its view 240 wide and centered on 160; the card is grabbed at 100 and dropped at 200.
+  // The cursor comes in over the board's left edge, at 45, on its way to the card.
+  const pointerAt = t => ({ x: t < 1.8 ? 45 : t < 2 ? 100 : Math.min(200, 100 + (t - 2) * 100), y: 110 });
+  const targets = [{ t: 2, box: { x: 40, y: 60, width: 240, height: 120 }, path: { x: 100, y: 100, width: 100, height: 20 }, until: 3 }];
+  const track = cameraTrack({ targets, bounds, camera, duration: 8, fps: 60, pointerAt });
+  for (const t of [2, 2.5, 3.2]) expect(centerAt(track, t).x).toBeCloseTo(160, 0);
 });
 
 test('the camera follows the cursor only near the edge of the view, and stays where it left off', () => {
@@ -3820,6 +3844,22 @@ test('in a Take of Apps, a new line typed into a field of one line submits it, a
   expect(typed.t).toBeLessThanOrEqual(typing.end);
 });
 
+test('in a Take of Apps, a drag notes the smallest element holding both its ends, and none where another app\'s window lies over one', async () => {
+  const board = { x: 40, y: 80, width: 700, height: 500 };
+  const app = [{ role: 'AXWindow', subrole: 'AXStandardWindow', title: 'Board', focused: true, frame: { x: 0, y: 0, width: 800, height: 620 }, children: [
+    { role: 'AXGroup', frame: board, children: [
+      { role: 'AXGroup', frame: { x: 40, y: 80, width: 340, height: 500 }, children: [button('Card', { frame: { x: 50, y: 90, width: 320, height: 60 } })] },
+      { role: 'AXGroup', frame: { x: 400, y: 80, width: 340, height: 500 } },
+    ] },
+  ] }];
+  const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] };
+  const d = createAppDirector({ startedAt: Date.now(), helper: fakeHelper(app, { covered: ({ x }) => x > 760 && 'Notes' }) }, notes);
+  await d.drag({ x: 200, y: 120 }, { x: 560, y: 300 }, { duration: 50 });
+  expect(notes.events.at(-1)).toMatchObject({ type: 'drag', box: board });
+  await d.drag({ x: 200, y: 120 }, { x: 780, y: 300 }, { duration: 50 });
+  expect(notes.events.at(-1).box).toBeUndefined();
+});
+
 test('d.wait and d.at are Holds the Timeline keeps, but the Director\'s own pauses and a Line it waits on are not', async () => {
   const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] };
   const d = createAppDirector({ startedAt: Date.now(), helper: fakeHelper(textEdit()), voiced: new Map([['build', quickBuild]]) }, notes);
@@ -4287,7 +4327,8 @@ test('a key or combination names the macOS key code to post, the modifiers to ho
  * each element `{ role, subrole, title, description, label, identifier, value, text, frame, children }` in
  * Desktop points; a window names its `app` (0 when it does not), and `focused` marks the window in front, `main`
  * its App's own front window. It notes what it posted; `covered` names the app whose window lies over a point,
- * `titleBar` answers for a window's title bar, and `clicked` sees each press released. `sound` is false on a Mac
+ * `titleBar` answers for a window's title bar,
+ * `holding` for the innermost element holding both ends of a drag, and `clicked` sees each press released. `sound` is false on a Mac
  * whose helper records no Sound, as before macOS 14.2. A container is an element with `content`, the size of what
  * it scrolls; its descendants' frames are where they lie before it scrolls, and move up as a `wheel` under the
  * point scrolls it down, which stops at its end. One that is `stuck` takes the wheel without scrolling; one with a
@@ -4414,6 +4455,14 @@ function fakeHelper(windows, { covered = () => null, focused = { role: 'AXTextAr
       if (kind === 'ancestors') return orphan(refs[body.ref]) ? [] : ancestors(refs[body.ref]).slice(1).reverse().map(a => ({ ref: ref(a), role: a.role, frame: frameNow(a) }));
       if (kind === 'containers' && body.within !== undefined) return descendants(refs[body.within]).filter(named).map(c => container(c));
       if (kind === 'containers') return orphan(refs[body.ref]) ? [] : ancestors(refs[body.ref]).filter(named).map(c => container(c, refs[body.ref]));
+      // The innermost element of an App holding both points, with its frame; null where another app's
+      // window or nothing lies over one.
+      if (kind === 'holding') {
+        const under = point => covered(point) ? null : windows.flatMap(w => [w, ...descendants(w)]).filter(e => e.frame && inside(point, frameNow(e))).at(-1);
+        const [from, to] = [under(body.from), under(body.to)];
+        const held = from && to && [from, ...ancestors(from).reverse()].find(e => e === to || ancestors(to).includes(e));
+        return held ? { frame: frameNow(held) } : null;
+      }
       if (kind === 'hit') return body.points.map(point => covered(point) === true ? { ref: null, nothing: true } : covered(point) ? { ref: null, covered: covered(point) } : { ref: named(containerAt(point, body.axis) ?? {}) ? ref(containerAt(point, body.axis)) : null });
       if (kind === 'wheel') {
         for (const [axis, delta] of [['x', body.dx], ['y', body.dy]]) {

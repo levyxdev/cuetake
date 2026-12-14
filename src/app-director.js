@@ -286,8 +286,10 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     const point = p => !isAppLocator(p) && typeof p?.x === 'number' && typeof p?.y === 'number';
     if (!point(from) || !point(to)) return Promise.reject(new Error('d.drag goes from one point { x, y } to another, in Desktop points'));
     return act(rest, async () => {
+      // What the drag will hold, read before it moves anything: the smallest element of the Apps holding both ends.
+      const { frame: box } = await helper.request({ holding: { from: { x: from.x, y: from.y }, to: { x: to.x, y: to.y } } }) ?? {};
       const setOff = now();
-      await glide(from, { duration: paced(from, undefined, { type: 'drag', from, to }) });
+      await glide(from, { duration: paced(from, undefined, { type: 'drag', from, to, ...(box && { box }) }) });
       await pause('beforePress');
       await down(from, 'left', 'drag');
       const t = now();
@@ -296,7 +298,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
         await glide(to, { duration, drag: true });
         await pause('beforeDrop');
       } finally { await helper.request({ up: { x: to.x, y: to.y, button: 'left' } }); }
-      notes.events.push({ type: 'drag', t, end: now(), from: { x: from.x, y: from.y }, to: { x: to.x, y: to.y }, setOff });
+      notes.events.push({ type: 'drag', t, end: now(), from: { x: from.x, y: from.y }, to: { x: to.x, y: to.y }, ...(box && { box }), setOff });
       await seenWhole();
     });
   }

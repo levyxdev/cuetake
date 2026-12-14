@@ -69,6 +69,38 @@ test('local auth state restores cookie and localStorage without adding it to tak
   } finally { await browser.close(); if (old === undefined) delete process.env.CUETAKE_AUTH_DIR; else process.env.CUETAKE_AUTH_DIR = old; await fs.rm(directory, { recursive: true, force: true }); }
 }, 30_000);
 
+test('probe notes on each drag the smallest element holding both its ends', async () => {
+  const browser = testBrowser();
+  try {
+    const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
+    await page.setContent(`<style>body { margin: 0 } div { position: absolute; box-sizing: border-box }</style>
+      <div id="board" style="left:40px;top:60px;width:500px;height:300px">
+        <div style="left:0;top:0;width:240px;height:300px"><div id="card" style="left:10px;top:10px;width:220px;height:60px">Card</div></div>
+        <div id="done" style="left:260px;top:0;width:240px;height:300px"></div>
+      </div>
+      <div id="slider" style="left:40px;top:400px;width:500px;height:20px"></div>
+      <script>
+        // The card follows the pointer, catching hits as it goes, and the page moves it into the other column at the drop.
+        let grab = null;
+        card.addEventListener('pointerdown', e => grab = { x: e.clientX, y: e.clientY });
+        addEventListener('pointermove', e => { if (grab) card.style.transform = \`translate(\${e.clientX - grab.x}px, \${e.clientY - grab.y}px)\`; });
+        addEventListener('pointerup', () => { if (grab) { grab = null; card.style.transform = ''; done.append(card); } });
+      </script>`);
+    const startedAtMs = Date.now();
+    await installProbe(page);
+    const drag = async (from, to) => { await page.mouse.move(from.x, from.y); await page.mouse.down(); await page.mouse.move(to.x, to.y, { steps: 5 }); await page.mouse.up(); };
+    // A card from one column to the other: the board holds both, though the card lies under the release.
+    await drag({ x: 150, y: 100 }, { x: 420, y: 250 });
+    // Along one element, as a slider's thumb moves: that element.
+    await drag({ x: 60, y: 410 }, { x: 400, y: 410 });
+    const timeline = await collectTimeline(page, startedAtMs);
+    expect(timeline.events.map(e => [e.type, e.box])).toEqual([
+      ['drag', { x: 40, y: 60, width: 500, height: 300 }],
+      ['drag', { x: 40, y: 400, width: 500, height: 20 }],
+    ]);
+  } finally { await browser.close(); }
+}, 30_000);
+
 test('probe records the pointer path, clicks with their target box and release, drags and typing bursts', async () => {
   const browser = testBrowser();
   try {
