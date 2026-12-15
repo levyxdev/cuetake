@@ -30,6 +30,10 @@ _Avoid_: zoom target, focus target
 A span the Scenario points the camera at with `d.focus`: the camera is on its box from the moment it is called until the shot ends, something else takes the camera, or its Tab closes or stops showing. The clicks, typing and drags the camera follows on its own are Targets too, but not Shots, and the wide shot, the camera at zoom 1, is not one either.
 _Avoid_: focus target, manual zoom
 
+**Dialog**:
+Something an action brings up over the page or App that the viewer must take in whole: a modal dialog, a sheet, or a Tab that opens as a popup window. A menu, list or tooltip that opens beside what was pressed is not one.
+_Avoid_: modal, popup, overlay
+
 **Hold**:
 A span the Scenario chose to keep the Take on what shows, with `d.wait` or `d.at`. It is deliberate, so it is never Dead time, even while the page goes on loading.
 _Avoid_: pause, delay, sleep

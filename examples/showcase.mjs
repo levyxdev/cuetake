@@ -80,6 +80,15 @@ const css = `<link rel="icon" href="${favicon}"><style>
   .palette li.sel { background: #eef2ff; color: #3730a3 }
   .palette ul { margin: 0; padding: 6px 0 }
   .palette small { color: #94a3b8 }
+  dialog { width: 480px; padding: 28px; border: 0; border-radius: 16px; box-shadow: 0 30px 80px #0f172a55; overflow: visible }
+  dialog::backdrop { background: #0f172a66 }
+  dialog .field input { width: 100% }
+  dialog .select { display: inline-block }
+  dialog .actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 8px }
+  .me { cursor: pointer }
+  .account { position: absolute; left: 16px; right: 16px; bottom: 96px; display: none; padding: 6px; border-radius: 10px; background: white; box-shadow: 0 16px 40px #0f172a55; z-index: 40 }
+  .account button { display: block; width: 100%; padding: 8px 10px; border: 0; border-radius: 6px; background: none; color: #0f172a; text-align: left }
+  .account button:hover { background: #eef2ff }
   .board { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px }
   .col { min-height: 520px; padding: 14px; border-radius: 14px; background: #eef0f6 }
   .col h3 { margin: 0 0 12px; font-size: 14px; color: #475569; display: flex; justify-content: space-between }
@@ -110,7 +119,8 @@ const sidebar = active => `<aside>
   <a href="/" data-route class="${active === 'overview' ? 'on' : ''}">Overview</a>
   <a href="/board" data-route class="${active === 'board' ? 'on' : ''}">Board</a>
   <a href="/settings" class="${active === 'settings' ? 'on' : ''}">Settings</a>
-  <div class="me"><b>Ada Lovelace</b><span class="email">ada.lovelace@orbit.dev</span></div>
+  <div class="me" role="button" aria-label="Account"><b>Ada Lovelace</b><span class="email">ada.lovelace@orbit.dev</span></div>
+  <div class="account" id="account" role="menu"><button role="menuitem">Profile</button><button role="menuitem">Switch workspace</button><button role="menuitem">Sign out</button></div>
 </aside>`;
 
 // Each entry names its author by email, so the rows look alike; the Scenario covers one of them, .guest.
@@ -123,12 +133,12 @@ const activity = Array.from({ length: 28 }, (_, i) => {
 const overview = `<section id="overview">
   <div class="top">
     <div class="search"><input id="q" placeholder="Search releases…" aria-label="Search releases"><kbd>⌘K</kbd></div>
-    <button class="ghost">Invite</button><button class="primary">New project</button>
+    <button class="ghost">Invite</button><button class="primary" id="new">New project</button>
   </div>
   <h1 id="hello">Good morning, Ada</h1>
   <p class="sub">Here is how the Orbit workspace is moving this week.</p>
   <div class="stats">
-    <div class="stat"><span>Active projects</span><strong>12</strong><em>+2 this week</em></div>
+    <div class="stat"><span>Active projects</span><strong id="projects">12</strong><em>+2 this week</em></div>
     <div class="stat"><span>Open tasks</span><strong>48</strong><em>−6 since Monday</em></div>
     <div class="stat" id="cycle"><span>Cycle time <button class="info" aria-label="About cycle time">?<span class="tip">Median time from a task starting to it shipping, over the last 30 days.</span></button></span><strong>3.2 days</strong><em>−0.8 days</em></div>
     <div class="stat"><span>Deploys</span><strong>164</strong><em>+21%</em></div>
@@ -173,10 +183,25 @@ const board = `<section id="board" hidden>
   <div class="menu" id="menu" role="menu"><button role="menuitem">Open</button><button role="menuitem">Duplicate</button><button role="menuitem">Copy link</button><button role="menuitem">Archive</button></div>
 </section>`;
 
-const palette = `<div class="palette" id="palette"><div class="box">
+const palette = `<div class="palette" id="palette"><div class="box" role="dialog" aria-modal="true" aria-label="Command palette">
   <input id="cmd" placeholder="Type a command or search…" aria-label="Command">
   <ul id="cmds"><li data-go="/board">Go to Board <small>G B</small></li><li data-go="/">Go to Overview <small>G O</small></li><li data-go="/settings">Open Settings <small>G S</small></li><li>Generate weekly report <small>R</small></li><li>Invite a teammate <small>I</small></li></ul>
 </div></div>`;
+
+// A modal dialog, centered over the Overview, with a menu of its own.
+const newProject = `<dialog id="newProject" aria-labelledby="np-title"><form method="dialog">
+  <h2 id="np-title">New project</h2>
+  <p class="sub">Projects group the tasks, releases and people shipping them.</p>
+  <div class="field"><label for="np-name">Project name</label><input id="np-name" placeholder="Mobile app" autocomplete="off"></div>
+  <div class="field"><label>Template</label><div class="select"><button type="button" class="ghost" id="np-template">Blank ▾</button><ul role="listbox"><li role="option">Blank</li><li role="option">Kanban</li><li role="option">Roadmap</li></ul></div></div>
+  <div class="actions"><button type="button" class="ghost" id="np-cancel">Cancel</button><button class="primary">Create project</button></div>
+</form></dialog>`;
+
+// The sidebar's account card opens its menu above it, on every page.
+const accountScript = `<script>
+  document.querySelector('.me').onclick = () => { const m = document.querySelector('#account'); m.style.display = m.style.display === 'block' ? 'none' : 'block'; };
+  document.querySelector('#account').onclick = () => document.querySelector('#account').style.display = 'none';
+</script>`;
 
 const appScript = `<script>
   const $ = s => document.querySelector(s);
@@ -190,6 +215,13 @@ const appScript = `<script>
   document.querySelectorAll('[data-route]').forEach(a => a.onclick = e => { e.preventDefault(); go(a.getAttribute('href')); });
   addEventListener('popstate', () => show(location.pathname));
   show(location.pathname);
+
+  const np = $('#newProject'), npList = np.querySelector('.select ul');
+  $('#new').onclick = () => { $('#np-name').value = ''; np.showModal(); };
+  $('#np-template').onclick = () => npList.style.display = npList.style.display === 'block' ? 'none' : 'block';
+  npList.querySelectorAll('li').forEach(li => li.onclick = () => { $('#np-template').textContent = li.textContent + ' ▾'; npList.style.display = 'none'; });
+  $('#np-cancel').onclick = () => np.close();
+  np.querySelector('form').onsubmit = () => $('#projects').textContent = +$('#projects').textContent + 1;
 
   $('#q').oninput = e => document.querySelectorAll('#releases tr').forEach(tr => tr.hidden = !tr.cells[0].textContent.includes(e.target.value.trim()));
 
@@ -236,7 +268,7 @@ const appScript = `<script>
   };
 </script>`;
 
-const app = `<!doctype html><title>Orbit</title>${css}<div class="app">${sidebar('overview')}<main>${overview}${board}</main></div>${palette}${appScript}`;
+const app = `<!doctype html><title>Orbit</title>${css}<div class="app">${sidebar('overview')}<main>${overview}${board}</main></div>${palette}${newProject}${accountScript}${appScript}`;
 
 const settings = `<!doctype html><title>Settings · Orbit</title>${css}<div class="app">${sidebar('settings')}<main>
   <h1>Workspace settings</h1><p class="sub">Changes apply to everyone in the workspace.</p>
@@ -251,6 +283,7 @@ const settings = `<!doctype html><title>Settings · Orbit</title>${css}<div clas
   </div>
 </main></div>
 <div class="toast" role="status" id="toast">✓ Settings saved for <b id="saved"></b></div>
+${accountScript}
 <script>
   const $ = s => document.querySelector(s);
   $('.switch').onclick = e => e.currentTarget.setAttribute('aria-checked', e.currentTarget.getAttribute('aria-checked') !== 'true');
