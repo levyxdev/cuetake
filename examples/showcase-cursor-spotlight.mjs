@@ -1,9 +1,12 @@
-// The opening of showcase.mjs on its own: a Take that opens without the Cursor, a timed focus shot, the
-// Cursor fading in, a hover that reveals a tooltip framed at zoom 2, then a spotlight on the figure it
-// explains. About 12 s. Check the frames around each beat:
-// - #120, #129: the Cursor is gone from the first frame and fades in at its rest spot at "show".
-// - #128: where the Cursor sits while the camera holds on the tooltip.
-// - #126: what the camera does as the spotlight fades in after the tooltip's shot.
+// The opening of showcase.mjs on its own: a Take that opens wide without the Cursor, the Cursor fading in,
+// and a hover that reveals a tooltip, framed at zoom 2 while a spotlight lights the tooltip and the button
+// that opened it. About 7 s. Check the frames around each beat:
+// - #120, #129: the Cursor is gone from the first frame and fades in at its rest spot at "show"; the
+//   camera stays wide until the hover.
+// - #128: where the Cursor sits while the camera holds on the tooltip, and that it fades out as the
+//   spotlight fades in and back as it ends.
+// - #126: the camera holds on the tooltip as the spotlight fades in, lighting the button and the tooltip,
+//   not the card around them, and the two end together.
 // Same Orbit fixture and Look as showcase.mjs, which this borrows.
 import { config as showcase } from './showcase.mjs';
 export { prepare } from './showcase.mjs';
@@ -18,25 +21,22 @@ function around(boxes, pad = 12) {
 
 export async function run(d) {
   const page = d.page;
-  // Hide: the page alone at first.
+  // Hide: the page alone, wide, then show: the Cursor comes in.
   await d.hideCursor();
   await d.at(1.5);
-
-  // Focus: a timed shot on the greeting and the figures, then show: the Cursor comes in.
-  await d.focus(around([await page.locator('#hello').boundingBox(), await page.locator('.stats').boundingBox()]), { for: 3 });
-  await d.wait(3000);
   await d.showCursor();
   await d.wait(500);
 
-  // Hover: the tooltip opens beside the pointer; a shot at zoom 2 keeps the card around it in view.
-  await d.hover(page.getByRole('button', { name: 'About cycle time' }));
+  // Hover and spotlight: the tooltip opens beside the pointer; a shot at zoom 2 keeps the card around it in
+  // view while a spotlight lights the tooltip and its button, and the two end together.
+  const info = page.getByRole('button', { name: 'About cycle time' });
+  await d.hover(info);
+  const tip = page.locator('#cycle .tip');
   await page.waitForFunction(() => getComputedStyle(document.querySelector('#cycle .tip')).opacity === '1');
-  await d.focus(around([await page.locator('#cycle').boundingBox(), await page.locator('#cycle .tip').boundingBox()]), { for: 2.5, zoom: 2 });
+  const tipShot = await d.focus(around([await page.locator('#cycle').boundingBox(), await tip.boundingBox()]), { zoom: 2 });
+  const lit = await d.mask(info.or(tip), { effect: 'spotlight' });
   await d.wait(2500);
-
-  // Spotlight: the figure the tooltip explains.
-  const cycle = await d.mask(page.locator('#cycle'), { effect: 'spotlight' });
-  await d.wait(2200);
-  cycle.end();
+  lit.end();
+  tipShot.end();
   await d.wait(800);
 }

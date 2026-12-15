@@ -904,7 +904,7 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
     const front = tabs.front, target = inTab(locator, front, "d.focus's locator");
     const box = await boxOnPage(target);
     if (!box) throw new Error(`d.focus(${target}) found no visible box for its element; wait until it shows, such as with await locator.waitFor()`);
-    if (offView(box, front.viewport)) throw new Error(`d.focus(${target}) found its element outside the page's view; scroll to it first with d.focus(await d.scroll(locator))`);
+    if (offView(box, front.viewport)) throw new Error(`d.focus(${target}) found its element outside the page's view; scroll to it first with d.scroll(locator), which returns its box`);
     return { box, tab: front.id };
   }
   /**
