@@ -52,7 +52,7 @@ Only `name` and `url` are required in config; a Scenario of a desktop App names 
 
 ## Director
 
-In a Take of a page, the cursor rests on the page from the start, as a person's hand rests on a mouse, so the Final shows the Cursor there: somewhere on the right of the viewport around its middle, the spot `director.seed` picks. Every action moves it from where it rests, never in from a corner. Call `d.hideCursor()` first when the opening should show the page alone; the cursor then rests there once an action shows it.
+In a Take of a page, `director.seed` picks where the Cursor rests on the right side of the viewport, near mid-height. The first move starts there. If you hide the Cursor at the start, `await d.showCursor()` fades it in at that same spot.
 
 | API | Behavior |
 | --- | --- |
