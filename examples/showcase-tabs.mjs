@@ -13,6 +13,9 @@
 // - As the popup opens, Settings shows as it was in every frame, never Chromium's grey "Debugger paused in
 //   another tab" over it while Playwright holds the popup.
 // - #124: it ends on the page that shows the outcome.
+// - #143: after `switchTo`, Settings shows whole as it changes, the popup's button and "Connected" where
+//   the Cursor presses and lands, never stretched or held still; verification.json warns of no frames
+//   the browser sent sized unlike the Source, and capture.json's `wrongSizeFrames` are empty.
 // Same Orbit fixture and Look as showcase.mjs, which this borrows; it starts on Settings.
 import { config as showcase, prepare as openOrbit } from './showcase.mjs';
 

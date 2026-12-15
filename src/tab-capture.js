@@ -371,8 +371,9 @@ export function navigationsSince(page, startedAtMs) {
 /**
  * Stops capturing the page's tab, or reads what it recorded until it closed, finishes its Source and
  * returns its stats. They count from the Source's first frame, at `startedAt`, when it was captured
- * (capture-page.js). `frames` are the Source's frames and `droppedFrames` the frames the encoder could not
- * take in time, in milliseconds.
+ * (capture-page.js). `size` is the Source's, in device pixels; `frames` are the Source's frames, `droppedFrames`
+ * the frames the encoder could not take in time, in milliseconds, and `wrongSizeFrames` those left out for
+ * their size, each `{ timeMs, width, height }` in device pixels.
  */
 export async function stopTabCapture(page) {
   const state = captures.get(page);
@@ -387,7 +388,7 @@ export async function stopTabCapture(page) {
     state.titles = await Promise.all(state.titles.map(async noted => ({ ...noted, favicon: await noted.favicon })));
     return {
       startedAt: new Date(state.startedAtMs).toISOString(), settings: result.settings, audio: result.audio, encoder: result.encoder,
-      duration: (result.stoppedAtMs - state.startedAtMs) / 1000, frames: result.frames.map(timeMs => ({ timeMs })), droppedFrames: result.droppedFrames, behindFrames: result.behindFrames,
+      duration: (result.stoppedAtMs - state.startedAtMs) / 1000, size: result.size, frames: result.frames.map(timeMs => ({ timeMs })), droppedFrames: result.droppedFrames, behindFrames: result.behindFrames, wrongSizeFrames: result.wrongSizeFrames,
       ...captureSeconds(state, result.stoppedAtMs),
     };
   } finally { stopListening(page); }

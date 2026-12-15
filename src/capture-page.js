@@ -89,7 +89,7 @@ export async function start({ key, width, height, fps }) {
   // The Sound is read through a twin, so ending the reading leaves the Tab's own track live.
   const soundTwin = sound?.clone();
   const state = {
-    stream, track, soundTwin, frames: [], droppedFrames: [], behindFrames: [], lagMs: Infinity, arrivals: 0, startedAtMs: null, waitingSound: [],
+    stream, track, soundTwin, frames: [], droppedFrames: [], behindFrames: [], wrongSizeFrames: [], lagMs: Infinity, arrivals: 0, startedAtMs: null, waitingSound: [],
     error: null, endedAtMs: null, stopping: false, muxed: Promise.resolve(),
   };
   const fail = error => { state.error ??= error?.message || String(error); };
@@ -102,6 +102,7 @@ export async function start({ key, width, height, fps }) {
     const first = await state.reader.read();
     if (first.done) throw new Error('The tab ended before its first frame');
     const size = { width: first.value.displayWidth, height: first.value.displayHeight, fps };
+    state.size = { width: size.width, height: size.height };
     stage('choosing an encoder');
     const chosen = await firstEncoder(ENCODERS, { ...size, latencyMode: 'realtime' });
     if (!chosen) { first.value.close(); throw new Error(`No video encoder in this browser records ${size.width}×${size.height} at ${fps} fps`); }
@@ -151,11 +152,15 @@ export async function start({ key, width, height, fps }) {
     state.chosen = chosen;
     let lastKeyMs = -Infinity;
     const encode = frame => {
-      // As a Tab is covered or shows again, Chromium may send a frame of only part of it, shorter than the
-      // Source; the encoder would stretch it over the whole. The Source keeps the frame before, since a Tab
-      // paints nothing new while covered, until the next whole one.
-      if (frame.displayWidth !== size.width || frame.displayHeight !== size.height) { frame.close(); return; }
       const ms = (frame.timestamp - firstUs) / 1000;
+      // The encoder would stretch a frame sized unlike the Source over the whole, so the Source keeps the
+      // frame before it; `wrongSizeFrames` notes each, for a warning. A Tab's window has room for its page
+      // (recorder.js fitWindow), so Chromium should send none.
+      if (frame.displayWidth !== size.width || frame.displayHeight !== size.height) {
+        state.wrongSizeFrames.push({ timeMs: ms, width: frame.displayWidth, height: frame.displayHeight });
+        frame.close();
+        return;
+      }
       if (state.startedAtMs === null) {
         state.lagMs = Math.min(state.lagMs, performance.timeOrigin + performance.now() - frame.timestamp / 1000);
         if (++state.arrivals >= SETTLE_FRAMES) state.settle();
@@ -215,9 +220,10 @@ function closeEncoders({ encoder, soundEncoder }) {
 /**
  * Stops recording `key`, or reads what it recorded until its tab closed, and finishes its Source. Returns
  * how many `chunks` of it the page downloaded, which Node waits for; when the Source started and stopped
- * on the epoch; its `frames`, the `droppedFrames` the encoder could not
+ * on the epoch; its `size` in device pixels; its `frames`, the `droppedFrames` the encoder could not
  * take in time and the `behindFrames` that reached it while it was behind (BEHIND_QUEUE), each in
- * milliseconds from its start; the track settings and the encoder.
+ * milliseconds from its start; the `wrongSizeFrames` left out for their size, each `{ timeMs, width,
+ * height }` in device pixels; the track settings and the encoder.
  */
 export async function stop(key) {
   const state = captures.get(key);
@@ -243,7 +249,7 @@ export async function stop(key) {
   } finally { closeEncoders(state); }
   const { config, rateControl } = state.chosen;
   return {
-    chunks: state.downloads.sent(), startedAtMs: state.startedAtMs, stoppedAtMs, settings: state.settings, audio: state.audio, frames: state.frames, droppedFrames: state.droppedFrames, behindFrames: state.behindFrames,
+    chunks: state.downloads.sent(), startedAtMs: state.startedAtMs, stoppedAtMs, settings: state.settings, audio: state.audio, size: state.size, frames: state.frames, droppedFrames: state.droppedFrames, behindFrames: state.behindFrames, wrongSizeFrames: state.wrongSizeFrames,
     encoder: { codec: config.codec, hardwareAcceleration: config.hardwareAcceleration, rateControl },
   };
 }

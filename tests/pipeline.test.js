@@ -60,7 +60,7 @@ test('validates capture settings but passes styling through untouched', () => {
 });
 
 /** A Tab's capture stats: a still page whose encoder kept up, with `overrides`. */
-const tabStats = overrides => ({ duration: 3, frames: [], droppedFrames: [], behindFrames: [], pageFrames: [60, 60, 60], navigations: [], encoder: { codec: 'avc1.640033' }, ...overrides });
+const tabStats = overrides => ({ duration: 3, size: { width: 2880, height: 1800 }, frames: [], droppedFrames: [], behindFrames: [], wrongSizeFrames: [], pageFrames: [60, 60, 60], navigations: [], encoder: { codec: 'avc1.640033' }, ...overrides });
 
 test('reports sparse static capture honestly rather than labeling it 60 unique fps', () => {
   const frames = [{ timeMs: 0 }, { timeMs: 17 }, { timeMs: 34 }, { timeMs: 1034 }];
@@ -112,6 +112,17 @@ test('warns when the encoder fell behind while the page changed, naming those se
   expect(captureWarnings(at([30, 24, 20, 21, 30, 30], framesAt(1, [20, 15, 15])), { scale: 3, fps: 30 })[0]).toContain('fewer than 23 of 30 frames per second at 2 s and 3 s');
   // At 30 fps, 3/4 is 22.5 frames a second.
   expect(captureWarnings(at([30, 24, 20, 21, 30, 30], framesAt(1, [20, 15, 15])), { scale: 2, fps: 30 })[0]).toContain('at 2 s and 3 s');
+});
+
+test('warns when the browser sent frames sized unlike the Source, which the Source left out, naming the Tab, when and the sizes', () => {
+  const whole = tabStats();
+  expect(captureWarnings(whole, { scale: 2, fps: 60 })).toEqual([]);
+  const short = { ...whole, wrongSizeFrames: [{ timeMs: 1200, width: 2880, height: 1626 }, { timeMs: 1250, width: 2880, height: 1626 }, { timeMs: 2400, width: 2880, height: 1626 }] };
+  const [warning] = captureWarnings(short, { scale: 2, fps: 60 }, { id: 0, opened: 0 });
+  expect(warning).toStartWith('In Tab 0, opened at 0.00 s, the browser sent 3 frames sized 2880×1626 where the Source is 2880×1800, at 1.20 s, 1.25 s and 2.40 s');
+  // Sizes that differ are each named, and many times are cut short.
+  const many = { ...whole, wrongSizeFrames: [...[1, 2, 3, 4, 5, 6].map(s => ({ timeMs: s * 100, width: 2880, height: 1626 })), { timeMs: 700, width: 2880, height: 1700 }] };
+  expect(captureWarnings(many, { scale: 2, fps: 60 })[0]).toStartWith('The browser sent 7 frames sized 2880×1626 or 2880×1700 where the Source is 2880×1800, at 0.10 s, 0.20 s, 0.30 s, 0.40 s, 0.50 s and 2 more');
 });
 
 test('places animation frames and navigations in seconds since Capture started', () => {

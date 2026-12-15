@@ -5,9 +5,36 @@ import { join } from 'node:path';
 import { openRecorder, startTabCapture, stopTabCapture, watchNavigations, captureArgs } from './tab-capture.js';
 import { followTabs } from './follow-tabs.js';
 import { installProbe } from './probe.js';
+import { isPopup } from './tabs.js';
 
-let browser = null;
+let browser = null, insets = null;
 const sessions = new Map();
+
+/**
+ * How much bigger than its page a browser window is, in CSS pixels: the tab strip and toolbar Chromium
+ * draws inside each window, in its new headless mode too. Measured on a window Playwright does not size.
+ */
+async function windowInsets() {
+  const context = await browser.newContext({ viewport: null });
+  try {
+    return await (await context.newPage()).evaluate(() => ({ width: outerWidth - innerWidth, height: outerHeight - innerHeight }));
+  } finally { await context.close(); }
+}
+
+/**
+ * Sizes the window of `page`, a tab of the Tabs' window, to hold `viewport` below its browser UI. As each
+ * tab of the window opens, Playwright sizes the window to the viewport alone, leaving no room for the UI
+ * in headless mode; each tab is then shorter than the page it lays out, and once a covered Tab shows
+ * again, Chromium sends frames of only its top part (capture-page.js). A page the Scenario opens itself
+ * opens in the recorder's window instead.
+ */
+async function fitWindow(page, viewport) {
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    const { windowId } = await cdp.send('Browser.getWindowForTarget');
+    await cdp.send('Browser.setWindowBounds', { windowId, bounds: { width: viewport.width + insets.width, height: viewport.height + insets.height } });
+  } finally { await cdp.detach().catch(() => {}); }
+}
 
 export async function startRecording(url, options = {}) {
   const width = options.width || 1440, height = options.height || 900;
@@ -19,6 +46,7 @@ export async function startRecording(url, options = {}) {
     headless: !options.headed, channel: 'chromium', ignoreDefaultArgs: ['--mute-audio'],
     args: [...captureArgs, '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', ...(options.headed ? [] : [`--force-device-scale-factor=${resolutionScale}`])],
   });
+  insets ??= await windowInsets();
   const { outputDir } = options;
   await mkdir(outputDir, { recursive: true });
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: resolutionScale, ...(options.storageState ? { storageState: options.storageState } : {}) });
@@ -26,7 +54,7 @@ export async function startRecording(url, options = {}) {
   try {
     const page = await context.newPage();
     await page.goto(url, { waitUntil: 'load', timeout: 30_000 });
-    sessions.set(sessionId, { context, page, width, height, resolutionScale, options, outputDir });
+    sessions.set(sessionId, { context, page, viewport: { width, height }, resolutionScale, options, outputDir });
     if (!options.deferCapture) await beginCapture(sessionId);
     return { sessionId, url };
   } catch (error) { sessions.delete(sessionId); await context.close(); throw error; }
@@ -52,6 +80,8 @@ export async function beginCapture(sessionId) {
   session.tabs = followTabs(session.page, {
     watch: tab => watchNavigations(tab.page),
     async start(tab) {
+      // Playwright has sized the window as the Tab opened; a popup window keeps the size it has.
+      if (!isPopup(tab, session.viewport)) await fitWindow(tab.page, session.viewport);
       await installProbe(tab.page);
       const { width, height } = tab.viewport;
       tab.capture = await startTabCapture(tab.page, recorder, { width: width * scale, height: height * scale, fps: session.options.fps || 60, path: join(session.outputDir, `recording-${sessionId}-${tab.id}.mp4`) });
@@ -97,5 +127,5 @@ export async function cleanup() {
   for (const session of sessions.values()) await session.context.close().catch(() => {});
   sessions.clear();
   await browser?.close().catch(() => {});
-  browser = null;
+  browser = insets = null;
 }

@@ -867,10 +867,13 @@ test('Capture keeps every feature Playwright turns off, and a page paused while 
   } finally { await browser.close(); server.close(); }
 }, 60_000);
 
-test('a Take that opens a new tab draws its tabs in the bar from its first frame, and d.switchTo glides to the tab and presses it before the window changes', async () => {
+test('a Take that opens a new tab draws its tabs in the bar from its first frame, and d.switchTo glides to the tab and presses it before the window changes, the tab it shows again recorded whole as it changes', async () => {
   const icon = encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#00c000"/></svg>');
   const server = await sites({
-    '/': `<title>Settings</title><link rel="icon" href="data:image/svg+xml,${icon}"><body style="margin:0;background:rgb(220,30,30)"><a href="/docs" target="_blank" style="position:fixed;left:40px;top:40px;width:120px;height:40px">docs</a><button id="pop" onclick="window.open('/docs', 'pop', 'popup,width=300,height=200')" style="position:fixed;left:40px;top:120px;width:120px;height:40px">pop</button><div style="position:fixed;left:0;right:0;bottom:0;height:12px;background:rgb(240,220,0)"></div></body>`,
+    '/': `<title>Settings</title><link rel="icon" href="data:image/svg+xml,${icon}"><body style="margin:0;background:rgb(220,30,30)"><a href="/docs" target="_blank" style="position:fixed;left:40px;top:40px;width:120px;height:40px">docs</a><button id="pop" onclick="window.open('/docs', 'pop', 'popup,width=300,height=200')" style="position:fixed;left:40px;top:120px;width:120px;height:40px">pop</button><div style="position:fixed;left:0;right:0;bottom:0;height:12px;background:rgb(240,220,0)"></div>`
+      // A mark the page turns green, and a spinner it keeps painting, once shown again (turn()).
+      + `<div id="mark" style="position:fixed;left:400px;top:150px;width:80px;height:80px;background:rgb(220,30,30)"></div><div id="spin" style="position:fixed;left:540px;top:300px;width:20px;height:20px;background:#fff"></div>`
+      + `<style>@keyframes spin{to{transform:rotate(360deg)}}</style><script>function turn() { mark.style.background = 'rgb(0,200,0)'; spin.style.animation = 'spin .4s linear infinite'; }</script></body>`,
     '/docs': '<title>Docs</title><body style="margin:0;background:rgb(30,60,200)"></body>',
     // A page naming no favicon shows its origin's, here a blue pixel served untyped, as /favicon.ico often is.
     '/favicon.ico': { type: 'application/octet-stream', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC', 'base64') },
@@ -893,6 +896,7 @@ export async function run(d) {
   await (await opened).waitForLoadState();
   await d.wait(800);
   await d.switchTo(first);
+  await first.evaluate(() => turn());
   await d.wait(800);
 }
 `);
@@ -945,13 +949,20 @@ export async function run(d) {
     const switched = await pixelsAt(browser, await extractFrame(final, back.t + 0.15), points), [front, moved, shown] = switched;
     expect(fill(front)).toBe('front'); beside(switched, blue, 357, 628); expect(fill(moved)).toBe('behind');
     expect(shown[0]).toBeGreaterThan(180); expect(shown[2]).toBeLessThan(80);
-    // Every frame of the first tab's Source shows its whole page, down to the yellow band at its foot, though
-    // Chromium sends a shorter frame as the tab is covered and as it shows again.
-    const { tabs: [captured] } = JSON.parse(await fs.readFile(join(take, 'capture.json'), 'utf8'));
+    // Every frame of the first tab's Source shows its whole page, down to the yellow band at its foot, as the tab
+    // is covered and as it shows again and keeps painting: the browser sent no frame of only part of it, and the
+    // Source follows the page once shown, its mark green.
+    const { tabs: recorded } = JSON.parse(await fs.readFile(join(take, 'capture.json'), 'utf8')), [captured] = recorded;
+    expect(recorded.map(stats => stats.wrongSizeFrames)).toEqual([[], []]);
+    expect(captured.frames.filter(({ timeMs }) => timeMs / 1000 + timeline.tabs[0].start > back.t).length).toBeGreaterThan(10);
     for (const { timeMs } of captured.frames) {
       const [foot] = await pixelsAt(browser, await extractFrame(join(take, 'source-0.mp4'), timeMs / 1000 + 0.001), [[320, 396]]);
       expect([timeMs, foot[0] > 200 && foot[1] > 180 && foot[2] < 80]).toEqual([timeMs, true]);
     }
+    const [mark] = await pixelsAt(browser, await extractFrame(join(take, 'source-0.mp4'), captured.frames.at(-1).timeMs / 1000 + 0.001), [[440, 190]]);
+    expect(green(mark)).toBe(true);
+    const { warnings } = JSON.parse(await fs.readFile(join(take, 'verification.json'), 'utf8'));
+    expect(warnings.filter(warning => warning.includes('browser sent'))).toEqual([]);
 
     // A Take that opens only a popup window draws no tabs: its bar holds the address field alone, and switching
     // back to the page beneath the popup presses no tab.

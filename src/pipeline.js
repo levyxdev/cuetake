@@ -700,7 +700,8 @@ const lowerScale = (scale, atOne) => scale > 1 ? `Record again with capture: { r
  * seconds; a second that a page load or reload touches is left out, since no document draws while one
  * loads. The encoder fell behind when, in at least two seconds, the Source kept fewer than KEPT_SHARE of
  * `fps`, or SHARP_KEPT if that is fewer at MAX_SCALE, while most frames reached the encoder behind, so the page was changing faster than it kept; the
- * Source's frames alone cannot tell, since a still page sends few. Lowering the resolution `scale` a step helps, except at 1. `tab`, the Timeline's
+ * Source's frames alone cannot tell, since a still page sends few. Lowering the resolution `scale` a step helps, except at 1. It also warns when
+ * the browser sent frames sized unlike the Source (`wrongSizeFrames`), which the Source left out (capture-page.js). `tab`, the Timeline's
  * Tab, is named in a Take with several Tabs.
  */
 export function captureWarnings(capture, { scale, fps }, tab = null) {
@@ -711,9 +712,14 @@ export function captureWarnings(capture, { scale, fps }, tab = null) {
   const kept = scale === MAX_SCALE ? Math.min(SHARP_KEPT, fps * KEPT_SHARE) : fps * KEPT_SHARE;
   const short = summarizeFrames(capture).perSecond
     .filter(({ second, frames, dropped, behind }) => second + 1 <= capture.duration && frames < kept && behind * 2 > frames + dropped);
-  const at = short.slice(0, 5).map(({ second }) => `${second} s`), more = short.length - at.length;
-  const seconds = more ? `${at.join(', ')} and ${more} more` : at.length > 1 ? `${at.slice(0, -1).join(', ')} and ${at.at(-1)}` : at[0];
+  const listed = times => {
+    const at = times.slice(0, 5), more = times.length - at.length;
+    return more ? `${at.join(', ')} and ${more} more` : at.length > 1 ? `${at.slice(0, -1).join(', ')} and ${at.at(-1)}` : at[0];
+  };
+  const seconds = listed(short.map(({ second }) => `${second} s`));
+  const wrongSize = capture.wrongSizeFrames, dimensions = ({ width, height }) => `${width}×${height}`;
   return [
+    wrongSize.length > 0 && `${lead} browser sent ${wrongSize.length} frame${wrongSize.length > 1 ? 's' : ''} sized ${[...new Set(wrongSize.map(dimensions))].join(' or ')} where the Source is ${dimensions(capture.size)}, at ${listed(wrongSize.map(frame => `${(frame.timeMs / 1000).toFixed(2)} s`))} of its Source; Capture left ${wrongSize.length > 1 ? 'them' : 'it'} out, so the page may hold still there. This is a CueTake bug: report it.`,
     slow.length >= 2 && `${lead} browser fell behind during Capture: the page got fewer than ${SLOW_PAGE_FRAMES} frames per second for ${slow.length} of ${whole.length} s (lowest ${Math.min(...slow)}), so the page in the Final jumps while the Cursor moves smoothly. ${lowerScale(scale, 'Capture already used resolutionScale 1: close other work, use a smaller viewport, or record on a machine with a GPU')}.`,
     short.length >= 2 && `${lead} encoder (${capture.encoder.codec}) fell behind during Capture: while the page changed, the Source kept fewer than ${Math.ceil(kept)} of ${fps} frames per second at ${seconds} (lowest ${Math.min(...short.map(s => s.frames))}), so the page in the Final jumps there. ${lowerScale(scale, 'Capture already recorded at the lowest resolution scale: close other work, use a smaller viewport, or record on a machine whose GPU encodes video')}.`,
   ].filter(Boolean);
