@@ -42,8 +42,8 @@ export async function run(d) {
   const docs = await docsOpened;
   await docs.locator('#keys').waitFor();
   await d.wait(1000);
-  await d.focus(await d.scroll(docs.locator('#keys'), { block: 'start' }), { for: 1.5 });
-  await d.wait(1500);
+  await d.scroll(docs.locator('#keys'), { block: 'start' });
+  await d.wait(1200);
 
   // Back: the story goes on in Settings, so pressing its tab in the bar brings it in front.
   await d.switchTo(settings);

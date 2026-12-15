@@ -30,7 +30,7 @@ export async function run(d) {
   // Look-alike rows: the list scrolls the covered row out to its oldest entry, then back to it.
   await d.scroll(page.locator('#oldest'), { block: 'end' });
   await d.wait(1200);
-  await d.focus(await d.scroll(page.locator('.guest'), { block: 'center' }), { for: 2 });
+  await d.scroll(page.locator('.guest'), { block: 'center' });
   await d.wait(2000);
 
   // Reload: the page loads again, and its Masks with it.

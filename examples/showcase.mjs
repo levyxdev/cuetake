@@ -348,31 +348,26 @@ export async function run(d) {
   await d.mask(page.locator('.email'));
   await d.mask(page.locator('.key'), { effect: 'cover', color: '#1e293b' });
   await d.mask(page.locator('.guest'), { effect: 'cover' });
-  // The page alone at first.
+  // Beat 1: the page alone, wide, then the Cursor comes in.
   await d.hideCursor();
   await d.at(1.5);
-
-  // Beat 1: a timed focus shot on the greeting and the figures, then the Cursor comes in.
-  const hello = await page.locator('#hello').boundingBox(), stats = await page.locator('.stats').boundingBox();
-  await d.focus(around([hello, stats]), { for: 3 });
-  await d.wait(3000);
   await d.showCursor();
   await d.wait(500);
 
-  // Beat 2: hover reveals a tooltip; a shot at zoom 2 keeps the card around it in view.
-  await d.hover(page.getByRole('button', { name: 'About cycle time' }));
+  // Beat 2: hover reveals a tooltip; a shot at zoom 2 keeps the card around it in view while a spotlight
+  // lights the tooltip and the button that opened it, and the two end together.
+  const info = page.getByRole('button', { name: 'About cycle time' });
+  await d.hover(info);
   const tip = page.locator('#cycle .tip');
   await page.waitForFunction(() => getComputedStyle(document.querySelector('#cycle .tip')).opacity === '1');
-  await d.focus(around([await page.locator('#cycle').boundingBox(), await tip.boundingBox()]), { for: 2.5, zoom: 2 });
+  const tipShot = await d.focus(around([await page.locator('#cycle').boundingBox(), await tip.boundingBox()]), { zoom: 2 });
+  const lit = await d.mask(info.or(tip), { effect: 'spotlight' });
   await d.wait(2500);
-
-  // Beat 3: the figure the tooltip explains, spotlit.
-  const cycle = await d.mask(page.locator('#cycle'), { effect: 'spotlight' });
-  await d.wait(2200);
-  cycle.end();
+  lit.end();
+  tipShot.end();
   await d.wait(400);
 
-  // Beat 4: typing filters the table, then typing over the query narrows it again.
+  // Beat 3: typing filters the table, then typing over the query narrows it again.
   const q = page.getByLabel('Search releases');
   await d.type(q, 'v2.5');
   await d.wait(1200);
@@ -381,7 +376,7 @@ export async function run(d) {
   if (rows !== 2) throw new Error(`The search for v2.4 shows ${rows} rows`);
   await d.wait(1500);
 
-  // Beat 5: a long wait, fast-forwarded with its badge, then the report it produced, with a phrase highlighted.
+  // Beat 4: a long wait, fast-forwarded with its badge, then the report it produced, with a phrase highlighted.
   await d.wait(400);
   await d.click(page.getByRole('button', { name: 'Generate weekly report' }));
   const report = page.getByRole('region', { name: 'Report' });
@@ -394,7 +389,7 @@ export async function run(d) {
   shot.end();
   await d.wait(300);
 
-  // Beat 6: down the page to the API card; the key stays covered, the endpoint is highlighted on the dark card.
+  // Beat 5: down the page to the API card; the key stays covered, the endpoint is highlighted on the dark card.
   await d.scroll(page.locator('#api'), { block: 'center' });
   const api = await d.focus(page.locator('#api'));
   await d.wait(500);
@@ -403,17 +398,15 @@ export async function run(d) {
   endpoint.end();
   api.end();
 
-  // Beat 7: a scroll inside the Activity list, down to its oldest entry; only the covered email's row is covered, until it leaves the list.
-  const oldest = page.locator('#oldest');
-  await d.scroll(oldest, { block: 'end' });
-  await d.focus(around([await oldest.boundingBox()], 16), { for: 2.2 });
-  await d.wait(2200);
+  // Beat 6: a scroll inside the Activity list, down to its oldest entry, seen wide; only the covered email's row is covered, until it leaves the list.
+  await d.scroll(page.locator('#oldest'), { block: 'end' });
+  await d.wait(1200);
   await d.scroll(page.locator('#hello'), { block: 'start' });
   await d.wait(600);
 
-  // Beat 8: the command palette, from a named Shortcut, routes to the Board without a reload as Enter shows.
+  // Beat 7: the command palette, from a named Shortcut, routes to the Board without a reload as Enter shows.
   await d.press('Meta+K', { name: 'Commands' });
-  const cmd = page.getByLabel('Command');
+  const cmd = page.getByRole('textbox', { name: 'Command' });
   await cmd.waitFor();
   await d.type(cmd, 'board');
   await d.wait(500);
@@ -421,7 +414,7 @@ export async function run(d) {
   await page.locator('#board').waitFor();
   await d.wait(900);
 
-  // Beat 9: drag a card from Backlog to In progress.
+  // Beat 8: drag a card from Backlog to In progress.
   const card = page.locator('.card', { hasText: 'Onboarding emails' });
   const from = center(await card.boundingBox());
   const doing = await page.locator('.col[data-col=doing]').boundingBox();
@@ -429,7 +422,7 @@ export async function run(d) {
   if (await page.locator('.col[data-col=doing] .card', { hasText: 'Onboarding emails' }).count() !== 1) throw new Error('The card did not move to In progress');
   await d.wait(1200);
 
-  // Beat 10: a right click opens the card's menu; Duplicate adds a copy below it.
+  // Beat 9: a right click opens the card's menu; Duplicate adds a copy below it.
   await d.click(page.locator('.card', { hasText: 'Pricing page' }), { button: 'right' });
   await page.getByRole('menu').waitFor();
   await d.click(page.getByRole('menuitem', { name: 'Duplicate' }));
@@ -438,13 +431,13 @@ export async function run(d) {
   await d.focus(around([await page.locator('.card', { hasText: 'Pricing page' }).first().boundingBox(), await copy.boundingBox()]), { for: 2 });
   await d.wait(2000);
 
-  // Beat 11: a full page load to Settings, whose server is slow; the masked email is masked there too.
+  // Beat 10: a full page load to Settings, whose server is slow; the masked email is masked there too.
   await d.click(page.getByRole('link', { name: 'Settings' }), { focus: false });
   const heading = page.getByRole('heading', { name: 'Workspace settings' });
   await d.fastForward(() => heading.waitFor());
   await d.wait(600);
 
-  // Beat 12: rename the workspace, flip a switch, pick from a menu, save; the toast shows far from the button.
+  // Beat 11: rename the workspace, flip a switch, pick from a menu, save; the toast shows far from the button.
   await d.type(page.getByLabel('Workspace name'), 'Orbit Studio', { replace: true });
   await d.click(page.getByRole('switch', { name: 'Weekly digest' }));
   await d.click(page.locator('#theme'));
@@ -457,20 +450,20 @@ export async function run(d) {
   await d.focus(toast, { for: 2.5 });
   await d.wait(2500);
 
-  // Beat 13: the docs open in a new Tab, which fades in; scroll to the shortcuts and copy them.
+  // Beat 12: the docs open in a new Tab, which fades in; scroll to the shortcuts and copy them.
   const settingsPage = page;
   const docsOpened = settingsPage.waitForEvent('popup');
   await d.click(settingsPage.getByRole('link', { name: 'Read the docs' }));
   const docsTab = await docsOpened;
   await docsTab.locator('#keys').waitFor();
   await d.wait(1000);
-  await d.focus(await d.scroll(docsTab.locator('#keys'), { block: 'start' }), { for: 1.5 });
-  await d.wait(1500);
+  await d.scroll(docsTab.locator('#keys'), { block: 'start' });
+  await d.wait(600);
   await d.click(docsTab.getByRole('button', { name: 'Copy cheat sheet' }));
   await docsTab.locator('#copied').waitFor();
   await d.wait(1500);
 
-  // Beat 14: the story goes on in Settings, so pressing its tab in the bar brings it back; a popup window
+  // Beat 13: the story goes on in Settings, so pressing its tab in the bar brings it back; a popup window
   // scales in over it, authorizes, and closes itself; the ending holds on the connection, wide.
   await d.switchTo(settingsPage);
   await d.wait(500);

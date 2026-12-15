@@ -1469,7 +1469,7 @@ test('the Director frames a locator by its box as it shows, and refuses what it 
     expect(notes.focus).toMatchObject([{ box: { x: 40, y: 40, width: 100, height: 30 }, until: expect.any(Number), tab: 0 }, { box: { x: 40, y: 40, width: 100, height: 30 }, tab: 0 }]);
     // A hidden element has no box, and one below the page's view needs a scroll first.
     await expect(d.focus(d.page.locator('#gone'))).rejects.toThrow("d.focus(locator('#gone')) found no visible box for its element; wait until it shows, such as with await locator.waitFor()");
-    await expect(d.focus(d.page.getByText('Below'))).rejects.toThrow("d.focus(getByText('Below')) found its element outside the page's view; scroll to it first with d.focus(await d.scroll(locator))");
+    await expect(d.focus(d.page.getByText('Below'))).rejects.toThrow("d.focus(getByText('Below')) found its element outside the page's view; scroll to it first with d.scroll(locator), which returns its box");
     expect(() => d.focus(null)).toThrow('d.focus needs a locator or a box { x, y, width, height } of finite numbers, but got null, as boundingBox() gives for an element that is hidden or gone');
     expect(notes.focus).toHaveLength(2);
   } finally { await browser.close(); }

@@ -9,6 +9,7 @@
 //   edge on the Final's, the figure right of the Final's middle.
 // - Ada: the shot on the account card in the page's bottom left keeps the window's bottom and left edges on
 //   the Final's.
+// Each shot highlights the words it frames.
 // Same Orbit fixture and Look as showcase.mjs, which this borrows.
 import { config as showcase } from './showcase.mjs';
 export { prepare } from './showcase.mjs';
@@ -20,20 +21,27 @@ export async function run(d) {
   await d.at(1);
 
   // Releases: a shot framed whole, with its padding.
-  await d.focus(page.locator('.grid .panel').first(), { for: 2.5 });
+  const releases = page.locator('.grid .panel').first();
+  await d.focus(releases, { for: 2.5 });
+  const releasesMark = await d.mask(releases, { effect: 'highlight', text: 'Releases' });
   await d.wait(2500);
+  releasesMark.end();
 
-  // Logo: a shot in the page's top left corner.
+  // Logo: a shot in the page's top left corner, on the dark sidebar.
   await d.focus(page.locator('.logo'), { for: 2 });
+  const logoMark = await d.mask(page.locator('.logo'), { effect: 'highlight', blend: 'screen', text: 'Orbit' });
   await d.wait(2000);
+  logoMark.end();
 
   // Deploys: a click near the page's right edge.
   await d.click(page.locator('.stat').last());
   await d.wait(1500);
 
-  // Ada: a shot in the page's bottom left corner.
+  // Ada: a shot in the page's bottom left corner, on the dark sidebar.
   await d.focus(page.locator('.me'), { for: 2 });
+  const accountMark = await d.mask(page.locator('.me'), { effect: 'highlight', blend: 'screen', text: 'Ada Lovelace' });
   await d.wait(2000);
+  accountMark.end();
   // The camera heads back wide `endWide` before the Take ends: end after it, so the shot lasts.
   await d.wait(1500);
 }
