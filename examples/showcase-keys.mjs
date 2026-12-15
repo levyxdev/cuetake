@@ -27,7 +27,7 @@ export async function run(d) {
 
   // Palette: a Shortcut opens it, a query picks Board, Enter routes there.
   await d.press('Meta+K', { name: 'Commands' });
-  const cmd = page.getByLabel('Command');
+  const cmd = page.getByRole('textbox', { name: 'Command' });
   await cmd.waitFor();
   await d.type(cmd, 'board');
   await d.wait(500);

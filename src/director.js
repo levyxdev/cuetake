@@ -1,16 +1,15 @@
 import { ease, landing, pauseMs, random, reach, reachMs, restSpot, scrollMs, typicalPauseMs, typingDelays } from './motion.js';
 import { boxOnPage, onPage, placeOf } from './frames.js';
-import { textField } from './probe.js';
-import { carried, isPopup, seenBy, windowMaps } from './tabs.js';
+import { openedSoFar, textField } from './probe.js';
+import { carried, isPopup, popupDialogs, seenBy, windowMaps } from './tabs.js';
 import { height as barHeight, tabBoxes } from './styles/browser.js';
 import { EFFECT_NAMES, MASK_EFFECTS, hides, paramProblems, passageToJson, unknownParams } from './masks.js';
 import { wordInLine } from './narration.js';
 import { isAppLocator } from './app-locators.js';
 import { DEFAULT_STYLE, cameraOf } from './edit.js';
-import { settleSeconds } from './camera.js';
 import { PRESS_OUT } from './cursor.js';
 import { cameraStage, layout } from './stage.js';
-import { cameraFreeAt, cameraMoveSeconds } from './final-camera.js';
+import { cameraFreeAt, cameraMove } from './final-camera.js';
 import { navigationsSince } from './tab-capture.js';
 import { timeMap } from './time-map.js';
 
@@ -211,8 +210,10 @@ function notBox(value) {
 
 /** Seconds the camera waits for a page to finish loading before the next action that takes it fails the Take. */
 const LOAD_TIMEOUT_S = 30;
-/** Milliseconds between checks of whether a page has finished loading. */
+/** Milliseconds between checks of whether a page has finished loading, or a Dialog settled. */
 const LOAD_POLL_MS = 50;
+/** Seconds the camera waits for a Dialog coming in to settle: past the probe's longest wait for it (probe.js SETTLE_MAX_MS). */
+const DIALOG_SETTLE_S = 2.5;
 /** Seconds a fast-forward still running is taken to go on, so the Final's clock can place the moments inside it. */
 const RUNNING_S = 3600;
 
@@ -231,9 +232,10 @@ export const options = (value, key) => typeof value === 'number' ? { [key]: valu
  * Scenario first waits or acts, as every action waits; until then `opening()` is true, and a span that
  * hides something starts at 0, so it holds from the Take's first frame. `audible` names what is heard in its messages: the page, or the Apps (APPS).
  * `timelineSoFar()` gives a page Take's Timeline so far, as far as the camera needs it after a page
- * change (cameraFree), and `edit` the camera and Tabs settings the first Edit will hold.
+ * change or a Dialog (cameraFree), `edit` the camera and Tabs settings the first Edit will hold, and
+ * `stage` where Render will lay out the camera (stage.js cameraStage).
  */
-export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAULT_STYLE, timelineSoFar = () => null }, notes, front) {
+export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAULT_STYLE, stage, timelineSoFar = () => null }, notes, front) {
   const { focus: focusTargets, said, forwarded } = notes, hidden = notes.hidden ??= [], heard = notes.heard ??= [], held = notes.held ??= [];
   const state = { waited: false, forwarding: null };
   // Node's clock, not a page's, since the page in front may close mid-wait.
@@ -252,7 +254,8 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAU
    * Waits until the camera may head for a target `ahead` seconds from now: after a press, the camera
    * heads for nothing sooner in the Final than the press is seen whole, and after a page change, than it
    * is eased out to wide, the page loaded and rested (final-camera.js cameraFreeAt, the code Render's
-   * camera follows). A click or drag sets off
+   * camera follows), and after a Dialog shows, than the camera has eased out to it and rested there, or
+   * once it closes, than the camera is wide and rested; a Dialog still coming in is waited for. A click or drag sets off
    * then (`ahead` 0); any other target comes `lead` later, the time the camera heads in before it.
    * Capture knows the camera as the first Edit will hold it (`edit`), and places the Timeline so far in
    * the Final by the fast-forwards noted, so a load inside `d.fastForward` waits only for what the Final
@@ -270,7 +273,10 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAU
         await wait(LOAD_POLL_MS);
         continue;
       }
-      const map = finalSoFar(), late = cameraFreeAt(sofar, edit, map) + ahead - map.outputAt(time());
+      // A Dialog still coming in is framed once it has settled, which the probe notes within SETTLE_MAX_MS.
+      if (sofar.events.some(event => event.type === 'dialog' && event.settling) && time() - since < DIALOG_SETTLE_S) { await wait(LOAD_POLL_MS); continue; }
+      const map = finalSoFar(), camera = cameraOf(edit.camera, sofar, notes.focus, notes.wide ?? []);
+      const late = cameraFreeAt(sofar, { ...edit, camera }, map, stage) + ahead - map.outputAt(time());
       if (late <= 0) return;
       await wait(late * 1000 * (state.forwarding?.rate ?? 1));
     }
@@ -434,22 +440,35 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAU
  * follows the action under way (`following()`).
  */
 export function pressPace({ clock, edit, stage, speed, rand, focus, wide, timelineSoFar, following }) {
-  const longest = settleSeconds(edit.camera) * 1000, beforePress = typicalPauseMs('beforePress', speed) / 1000;
+  const beforePress = typicalPauseMs('beforePress', speed) / 1000;
+  // The Final time by which the camera, reaching the action under way through the wide shot, has zoomed in on it.
+  let zoomedIn = null;
   return {
     /**
      * How long the Cursor's glide from `from` to `to`, onto a target `size` across, takes, in ms: a
      * person's (motion.js reachMs), or, for a click or drag the camera follows whose move as Render
-     * will move it takes longer (final-camera.js cameraMoveSeconds), as long as that, so both have
-     * come to rest by the press. `aim` is the click or drag as the Timeline will hold it, without its
-     * times: its press is taken a typical pause after the glide. No move of the camera outlasts its
-     * largest (settleSeconds).
+     * will move it takes longer (final-camera.js cameraMove), as long as that, so both have come to rest
+     * by the press. One the camera reaches through the wide shot, far from the last, glides at a
+     * person's pace, and the press waits until the camera has zoomed in on it (cameraIn). `aim` is the
+     * click or drag as the Timeline will hold it, without its times: its press is taken a typical pause
+     * after the glide.
      */
     glideMs(from, to, size, aim) {
       const own = reachMs(Math.hypot(to.x - from.x, to.y - from.y), size, { speed });
-      if (own >= longest || !following()) return own;
-      const setOff = clock.time(), press = setOff + own / 1000 + beforePress, sofar = timelineSoFar();
+      zoomedIn = null;
+      if (!following()) return own;
+      const setOff = clock.time(), press = setOff + own / 1000 + beforePress, sofar = timelineSoFar(), map = clock.finalSoFar();
       const target = { ...aim, t: press, end: press, setOff }, timeline = { ...sofar, events: [...sofar.events, target] };
-      return Math.max(own, cameraMoveSeconds(timeline, { ...edit, camera: cameraOf(edit.camera, timeline, focus, wide) }, clock.finalSoFar(), stage, target) * 1000);
+      const move = cameraMove(timeline, { ...edit, camera: cameraOf(edit.camera, timeline, focus, wide) }, map, stage, target);
+      if (move.wide) { zoomedIn = map.outputAt(setOff) + move.seconds; return own; }
+      return Math.max(own, move.seconds * 1000);
+    },
+    /** Before the press: waits, the Cursor resting on the target, until the camera reaching it through the wide shot has zoomed in on it (glideMs). */
+    async cameraIn() {
+      if (zoomedIn === null) return;
+      const map = clock.finalSoFar(), late = zoomedIn - map.outputAt(clock.time());
+      zoomedIn = null;
+      if (late > 0) await clock.wait(late * 1000);
     },
     /** After a release: a person's pause, and at least until the Cursor has sprung back, so nothing follows before the press is seen whole (ADR 0019). */
     seenWhole: () => clock.wait(Math.max(pauseMs('afterRelease', speed, rand), PRESS_OUT * 1000)),
@@ -493,21 +512,27 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
   // it, and hold back what a press brought until the press is seen whole (cursor.js afterPress).
   /**
    * The Timeline so far, as far as the camera needs it: the Tabs, which is in front from when, each
-   * navigation of a Tab still open, one still loading ending at Infinity, the switches, scrolls and aims.
+   * navigation of a Tab still open, one still loading ending at Infinity, the switches, scrolls and aims,
+   * and each Dialog and menu seen so far, a popup's included.
    */
   const timelineSoFar = () => {
-    const list = tabs.list();
+    const list = tabs.list(), seconds = ms => (ms - startedAt) / 1000;
+    const fronts = tabs.fronts.filter(front => front.ms > startedAt).map(front => ({ type: 'front', t: seconds(front.ms), tab: front.tab }));
+    const opened = list.map(({ id, opener, viewport, closedMs }) => ({ id, opener, viewport, closed: closedMs ? seconds(closedMs) : null }));
     return {
       viewport: list[0].viewport, tabs: list.map(({ id, opener, viewport }) => ({ id, opener, viewport })),
       events: [
         ...list.filter(tab => !tab.closedMs).flatMap(tab => navigationsSince(tab.page, startedAt).map(navigation => ({ type: 'navigate', ...navigation, tab: tab.id }))),
-        ...tabs.fronts.filter(front => front.ms > startedAt).map(front => ({ type: 'front', t: (front.ms - startedAt) / 1000, tab: front.tab })),
+        ...list.flatMap(tab => openedSoFar(tab.page, startedAt).map(event => ({ ...event, tab: tab.id }))),
+        ...fronts, ...popupDialogs(opened, fronts, list[0].viewport),
         ...switches.map(glide => ({ type: 'switch', ...glide })), ...scrolls.map(({ t, end }) => ({ type: 'scroll', t, end })),
         ...aims,
       ],
     };
   };
-  const clock = clockOf({ startedAt, voiced, edit, timelineSoFar }, notes, () => tabs.front.id), { wait, time, fastForward, say, hideCursor } = clock;
+  // The camera as Render will lay out the Final (stage.js cameraStage), with the chrome it draws.
+  const stage = cameraStage(layout(edit, first.viewport, chrome));
+  const clock = clockOf({ startedAt, voiced, edit, stage, timelineSoFar }, notes, () => tabs.front.id), { wait, time, fastForward, say, hideCursor } = clock;
   const pause = name => wait(pauseMs(name, speed, rand));
   /** Moves the front Tab's mouse; where its page cannot see the pointer, the Director notes the path itself. */
   async function point(front, x, y) {
@@ -601,9 +626,8 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
       if (follow === false) wideWindows.push({ start, end: time() });
     }
   }
-  // The camera as Render will lay out the Final (stage.js cameraStage), with the chrome it draws.
-  const { glideMs, seenWhole } = pressPace({
-    clock, edit, stage: cameraStage(layout(edit, first.viewport, chrome)), speed, rand,
+  const { glideMs, cameraIn, seenWhole } = pressPace({
+    clock, edit, stage, speed, rand,
     focus: notes.focus, wide: wideWindows, timelineSoFar, following: () => following,
   });
   /** How long the Cursor's glide from where it is to `to` takes, in ms, for `aim` (pressPace glideMs). */
@@ -667,7 +691,7 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
       const { target, aim, setOff, position, share } = await approach(locator, duration, 'Click');
       // A person's pause on the target, during which the Director checks what the press will hit, as
       // Playwright's click does, so the Cursor rests only the pause unless the check takes longer.
-      await Promise.all([pause('beforePress'), share ? unblocked(target, share, 'Click') : target.click({ position, button, trial: true })]);
+      await Promise.all([pause('beforePress'), cameraIn(), share ? unblocked(target, share, 'Click') : target.click({ position, button, trial: true })]);
       // The mouse, already where the Cursor landed, presses there, so the click returns without waiting for a
       // page it loads, as Playwright's click would: a d.fastForward after it covers the load, and the next
       // action the camera follows waits for the load anyway (cameraFree). A person holds the button for a
@@ -742,7 +766,7 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
       const setOff = time();
       await glide(from, { duration: paced(from, undefined, aim) });
       const { page } = await inFront();
-      await pause('beforePress');
+      await Promise.all([pause('beforePress'), cameraIn()]);
       const press = time();
       await page.mouse.down();
       try {

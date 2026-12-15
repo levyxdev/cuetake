@@ -9,7 +9,9 @@
 //   still shows the docs, which give way to Settings as the press ends; the popup gets no tab.
 // - #122: the click on "Read the docs" seen zoomed, press and release, the docs fading in under that zoom
 //   with no jump to wide, then the camera easing out; and wide before `switchTo` brings Settings back.
-// - #119: the shot on "Connected" once the popup has closed.
+// - #144: as the popup scales in, the camera eases out until the whole popup, its chrome included, shows,
+//   and rests there before it zooms in on Authorize; as the popup closes, it heads back wide.
+// - #119: the shot on "Connected" once the popup has closed and the camera is wide.
 // - As the popup opens, Settings shows as it was in every frame, never Chromium's grey "Debugger paused in
 //   another tab" over it while Playwright holds the popup.
 // - #124: it ends on the page that shows the outcome.

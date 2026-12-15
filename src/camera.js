@@ -1,9 +1,10 @@
 /**
  * Camera math shared by Node and the render page. Pure functions, no imports.
  *
- * Modeled on Screen Studio's auto zoom: zooms come from actions; actions close together form one
- * zoom segment, held at one zoom, that moves between them and follows the cursor only as far as they
- * need to stay in view; a shot the Scenario focused holds the camera from the moment it asked until
+ * Modeled on Screen Studio's auto zoom: zooms come from actions; actions close together in time and
+ * place form one zoom segment, held at one zoom, that pans between them and follows the Cursor out of
+ * a dead zone at the center of the View, while one far from the last is reached through the wide shot
+ * (ADR 0021); a shot the Scenario focused holds the camera from the moment it asked until
  * it ends or something else takes the camera; the camera moves on critically damped springs, so it
  * eases in, never overshoots and settles quickly enough to keep text readable, each move as quickly as
  * its size asks (moveSeconds), so a short pan is quick and a zoom in from wide is not rushed. Because
@@ -25,7 +26,8 @@
  */
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
-const SAFE_AREA = 0.8; // while zoomed, the cursor stays within this central fraction of the view
+/** While zoomed, the camera follows the Cursor once it leaves this central share of the View, its dead zone, across and down. */
+export const DEAD_ZONE = 0.3;
 
 /** The zoom whose View frames `box` with `padding` on every side, between 1 and `maxZoom`. */
 export function fitZoom(box, { zoomBox }, { maxZoom, padding }) {
@@ -87,6 +89,28 @@ export function viewAt(x, y, zoom, { zoomBox, window }) {
   };
 }
 
+const middle = box => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
+
+/** The aim of the wide shot: the whole `zoomBox` at zoom 1. */
+export const wideAim = bounds => aimOf({ ...middle(bounds.zoomBox), zoom: 1 }, bounds);
+
+/**
+ * How many Views the View moves at `zoom` from framing box `a` to framing box `b`, the larger of across
+ * and down, each in the View's own size that way: as far as brings the middle of `b` within the dead zone
+ * of a View centered on `a`'s, wherever the window's edges would stop it.
+ */
+function viewsApart(a, b, zoom, { zoomBox }) {
+  const [from, to] = [middle(a), middle(b)], w = zoomBox.width / zoom, h = zoomBox.height / zoom;
+  const moved = (d, size) => Math.max(0, Math.abs(d) - size * DEAD_ZONE / 2) / size;
+  return Math.max(moved(to.x - from.x, w), moved(to.y - from.y, h));
+}
+
+/** Seconds the camera takes to head back wide from the last target of `segment` (moveSeconds). */
+function toWide(segment, camera, bounds) {
+  const from = middle(segment.targets.at(-1).box);
+  return moveSeconds(camera, aimOf({ ...from, zoom: segment.zoom }, bounds), wideAim(bounds), bounds);
+}
+
 /**
  * Zoom segments, each holding the camera on one or more targets: `{ start, end, zoom, targets }`, with
  * `still` on a segment that holds a shot. Every time, given and returned, is in seconds of the Final.
@@ -103,9 +127,22 @@ export function viewAt(x, y, zoom, { zoomBox, window }) {
  *
  * An automatic target zooms no further than its text needs (actionZoom, with `textScale`), unless it
  * was given a zoom. It wants the camera from `setOff`, when the Cursor set off for it, or else from
- * `lead` before it, until `hold` after it (or after its typing ends), and shares one segment with those whose windows touch or sit within `chainGap`, at the closest
- * zoom that fits them all, so the camera never zooms within one. It takes the camera once a shot before
- * it ends, or from the moment an open one was called; one that would barely zoom stays wide.
+ * `lead` before it, until `hold` after it (or after its typing ends), and shares one segment with the
+ * actions before it when its window touches theirs or it heads in within `chainGap` of when they are
+ * done, at the closest zoom that fits them all, so the camera never zooms within one. It takes the
+ * camera once a shot before it ends, or from the moment an open one was called; one that would barely
+ * zoom stays wide. One more than `farPan` Views from the segment's last target, or from a shot it
+ * takes the camera from, at the zoom the camera would pan at, shares no segment: the one before ends as
+ * it heads in (its segment's `fromWide`), and it starts once the camera has headed back wide from there
+ * (moveSeconds), so the camera never sweeps across the page zoomed in. A target `beside` the action
+ * before it, a menu the click opened, joins that action's segment at its zoom and never starts one; one
+ * more than `farPan` Views from it is left out.
+ *
+ * Each of the `dialogs` ({ start, end?, box, tab }, a popup's box taking in its chrome) ends the segment it shows in, once the press that
+ * brought it up is seen whole (dialogsSeen), and is a still segment of its own (`dialog`), at the zoom
+ * that shows its box whole with `padding`, never further in than the camera was, so a Dialog over the
+ * wide shot stays wide. The next target heads in no sooner than the camera has eased out to it and
+ * rested `dialogRest` (the segment's `rested`), and its closing is a break like a navigation's.
  *
  * A segment taken ends where the next starts, so the camera moves straight there, and each target's
  * `start` and `end` say when the camera frames it. Segments stop `endWide` before the Take ends. None
@@ -124,18 +161,23 @@ export function viewAt(x, y, zoom, { zoomBox, window }) {
  * Cursor has sprung back from it) heads in no sooner than its end, even one that would head in `lead`
  * before it, as something the App focused just after a click.
  */
-export function zoomSegments(targets, bounds, camera, duration, { switched = [], navigations = [], scrolls = [], hidden = [], pressed = [], textScale } = {}) {
-  const { hold, chainGap, minZoom, maxZoom, endWide, response } = camera;
+export function zoomSegments(targets, bounds, camera, duration, { switched = [], navigations = [], scrolls = [], hidden = [], pressed = [], dialogs = [], textScale } = {}) {
+  const { hold, chainGap, minZoom, maxZoom, endWide, response, farPan, dialogRest } = camera;
   const last = duration - endWide;
+  const seenWhole = t => Math.max(-Infinity, ...pressed.filter(p => p.start < t).map(p => p.end));
+  const shown = dialogsSeen(dialogs, pressed);
   const breaks = [
     ...switched.map(t => ({ start: t, end: t })),
     ...navigations.map(navigation => wideFor(navigation, camera)),
     ...scrolls.map(s => ({ start: s.start - response, end: s.end })),
+    ...shown.map(dialog => ({ start: dialog.t, end: dialog.t })),
+    ...shown.filter(dialog => dialog.closed !== undefined).map(dialog => wideFor({ start: dialog.closed, end: dialog.closed }, camera)),
   ];
   const started = t => breaks.filter(b => b.start <= t);
   const wideUntil = t => Math.max(-Infinity, ...started(t).map(b => b.end));
   const nextBreak = t => Math.min(Infinity, ...breaks.filter(b => b.start > t).map(b => b.start));
-  const seenWhole = t => Math.max(-Infinity, ...pressed.filter(p => p.start < t).map(p => p.end));
+  // While the camera rests on each Dialog shown, from its `t` until it is `rested`, nothing after it takes the camera.
+  const rests = [], restedBy = t => Math.max(-Infinity, ...rests.filter(r => r.start <= t).map(r => r.end));
   // Targets between the same breaks may share a segment, or a shot and the targets it replaces.
   const period = t => started(t).length;
   // When a target's Tab next stops showing, a break for what the camera frames on that Tab alone.
@@ -162,35 +204,76 @@ export function zoomSegments(targets, bounds, camera, duration, { switched = [],
     },
   };
   const segments = [], hiddenAtOf = new Map();
-  for (const target of targets.filter(target => target.still || !replaced(target)).toSorted((a, b) => a.t - b.t)) {
+  // When the actions of a segment are done: its last click, or the last key of its typing or the drop of its drag.
+  const acted = segment => Math.max(...segment.targets.map(target => target.until ?? target.t));
+  const wide = aimOf({ x: bounds.zoomBox.x + bounds.zoomBox.width / 2, y: bounds.zoomBox.y + bounds.zoomBox.height / 2, zoom: 1 }, bounds);
+  for (const target of [...targets.filter(target => target.still || !replaced(target)), ...shown].toSorted((a, b) => a.t - b.t)) {
+    const previous = segments.at(-1);
+    if (target.dialog) {
+      // A Dialog takes the camera from what it framed as it shows, easing out until the whole Dialog fits
+      // with `padding`, never further in than the camera was, and holds it until the camera has rested
+      // there `dialogRest`, then until something else takes it or it closes.
+      if (target.t >= last) continue;
+      const on = previous && previous.start < target.t && previous.end >= target.t ? previous : null;
+      const fit = Math.min(on?.zoom ?? 1, fitZoom(target.box, bounds, camera)), zoom = fit < minZoom ? 1 : fit;
+      const from = on ? aimOf({ ...middle(on.targets.at(-1).box), zoom: on.zoom }, bounds) : wide, to = aimOf({ ...middle(target.box), zoom }, bounds);
+      const still = Math.abs(to.z - from.z) <= 1e-6 && Math.hypot(to.x - from.x, to.y - from.y) <= 1e-6;
+      const rested = target.t + (still ? 0 : moveSeconds(camera, from, to, bounds)) + dialogRest;
+      rests.push({ start: target.t, end: rested });
+      const end = Math.min(last, nextBreak(target.t), hiddenAt(target));
+      if (end <= target.t) continue;
+      if (previous) for (const taken of [previous, ...previous.targets]) taken.end = Math.min(taken.end, target.t);
+      const framed = { t: target.t, box: target.box, zoom, start: target.t, end, dialog: true };
+      hiddenAtOf.set(framed, hiddenAt(target));
+      segments.push({ start: target.t, end, zoom, rested, targets: [framed], still: true, dialog: true });
+      continue;
+    }
     const kind = target.still ? kinds.shot : kinds.automatic;
-    const zoom = kind.zoom(Math.min(maxZoom, target.zoom ?? kind.fit(target)));
+    const zoom = target.beside ? previous?.zoom ?? null : kind.zoom(Math.min(maxZoom, target.zoom ?? kind.fit(target)));
     const heads = headsAt(target, camera);
     if (zoom === null || heads >= last) continue;
-    const previous = segments.at(-1);
     // When it may take the camera from the segment before it: a shot's, once it was called; an action's, for a shot, once it is done.
     const handedOver = !previous ? -Infinity : previous.still ? kind.after(previous) : target.still ? done(previous) : -Infinity;
-    const start = Math.max(0, heads, seenWhole(target.t), wideUntil(target.t), handedOver);
+    const cut = Math.max(0, heads, seenWhole(target.t), wideUntil(target.t), restedBy(target.t), handedOver);
     const end = Math.min(last, nextBreak(target.t), kind.leaves(target), hiddenAt(target));
+    // What the camera frames as the action sets off: the segment before, between the same breaks, while its Tabs still show.
+    const after = previous && period(previous.targets[0].t) === period(target.t) && previous.targets.every(taken => hiddenAtOf.get(taken) > target.t);
+    // An action farther than `farPan` Views from it, at the zoom the camera would pan at, is reached through
+    // the wide shot; a menu that far from the click opened elsewhere, not beside it.
+    const apart = after && !previous.dialog && viewsApart(previous.targets.at(-1).box, target.box, previous.still ? previous.zoom : Math.min(previous.zoom, zoom), bounds) > farPan;
+    const far = apart && !target.still && !target.beside;
+    const start = far ? Math.max(cut, Math.min(previous.end, cut) + toWide(previous, camera, bounds)) : cut;
     if (end <= start) continue;
-    const framed = { t: target.t, box: target.box, ...(target.path && { path: target.path }), zoom, start, end, ...(target.setOff !== undefined && { setOff: target.setOff }), ...(target.until !== undefined && { until: target.until }), ...(target.still && { still: true }) };
+    const framed = { t: target.t, box: target.box, ...(target.path && { path: target.path }), zoom, start, end, ...(target.setOff !== undefined && { setOff: target.setOff }), ...(target.until !== undefined && { until: target.until }), ...(target.still && { still: true }), ...(target.beside && { beside: true }) };
     hiddenAtOf.set(framed, hiddenAt(target));
-    // Automatic targets chain, while the Tabs of those before still show; a shot never chains with anything.
-    if (!target.still && previous && !previous.still && start - previous.end <= chainGap && period(previous.targets[0].t) === period(target.t)
-      && previous.targets.every(taken => hiddenAtOf.get(taken) > target.t)) {
+    // Automatic targets chain, near each other and while the Tabs of those before still show; a shot or a
+    // Dialog never chains with anything. A menu that opened beside an action only joins its segment, at its zoom.
+    const chains = !target.still && after && !previous.still && !far && (start <= previous.end || start - acted(previous) <= chainGap);
+    if (target.beside && (!chains || apart)) continue;
+    if (chains) {
       previous.targets.push(framed);
       previous.end = Math.max(previous.end, end);
       previous.zoom = Math.min(previous.zoom, zoom);
       continue;
     }
-    if (previous) for (const taken of [previous, ...previous.targets]) taken.end = Math.min(taken.end, start);
-    segments.push({ start, end, zoom, targets: [framed], ...(target.still && { still: true }) });
+    if (previous) for (const taken of [previous, ...previous.targets]) taken.end = Math.min(taken.end, cut);
+    segments.push({ start, end, zoom, targets: [framed], ...(target.still && { still: true }), ...(far && { fromWide: cut }) });
   }
   return segments;
 }
 
-/** The soonest the camera heads for a target: as the Cursor set off for it (`setOff`), or `lead` before it; a press before it or a break can hold it later (zoomSegments `start`). */
-export const headsAt = (target, camera) => target.setOff ?? target.t - camera.lead;
+/**
+ * Each Dialog ({ start, end, box, tab }) as the camera sees it, `{ t, closed, box, tab, dialog: true }`:
+ * from `t`, once the press that brought it is seen whole (`pressed`, as zoomSegments takes them), until
+ * `closed`, once the press that closed it is seen whole, if it closes.
+ */
+export function dialogsSeen(dialogs, pressed) {
+  const seenWhole = t => Math.max(t, ...pressed.filter(p => p.start < t).map(p => p.end));
+  return dialogs.map(({ start, end, box, tab }) => ({ t: seenWhole(start), box, tab, dialog: true, ...(end !== undefined && end !== null && { closed: seenWhole(end) }) }));
+}
+
+/** The soonest the camera heads for a target: as the Cursor set off for it (`setOff`), or `lead` before it, or, for a menu that opened `beside` an action, as it opened; a press before it or a break can hold it later (zoomSegments `start`). */
+export const headsAt = (target, camera) => target.beside ? target.t : target.setOff ?? target.t - camera.lead;
 
 /** Spring steps a second, whatever the frame rate, so the camera moves the same at every one. */
 const SPRING_RATE = 240;
@@ -293,12 +376,13 @@ const reach = (center, low, high, half) => high - low > 2 * half ? (low + high) 
 
 /**
  * Where the camera wants to be (center and zoom) before spring smoothing, asked frame by frame in time
- * order. It centers on a segment's first target, then moves only as far as each later target, with
- * `margin`, or the cursor needs to stay in the View, so actions in one area play out under a still
- * camera. It follows the cursor only once the cursor has reached the latest target's box, with
- * `margin`, so the camera never lurches toward where the cursor rested before; while a shot (`still`)
- * is the latest target, it never follows, so the View stays on that box
- * wherever the cursor rests. Each center is where the View rests (viewAt), so near the window's
+ * order. It centers on a segment's first target, then pans only as far as each later target needs to
+ * show with `margin` and, unless it opened `beside` the last, its middle to lie within the View's central
+ * DEAD_ZONE, so actions in one area play out under a still camera and the Cursor lands where it is not
+ * followed. Once the cursor has reached the latest target's box, with `margin`, the camera follows it
+ * out of that dead zone, never so far as to lose a box the View holds while the cursor is over it; not
+ * before, so the camera never lurches toward where the cursor rested before. In a still segment, a
+ * shot or a Dialog, it never follows, so the View stays on that box wherever the cursor rests. Each center is where the View rests (viewAt), so near the window's
  * edges it is no nearer them than the View lets it be. `heading` names what it heads for: the target,
  * or null for the wide shot. `pointerAt(t)` may be null.
  */
@@ -307,27 +391,43 @@ export function intents(segments, bounds, camera, pointerAt) {
   let framing = null;
   return t => {
     const segment = segments.find(s => t >= s.start && t < s.end);
-    if (!segment) { framing = null; return { x: zoomBox.x + zoomBox.width / 2, y: zoomBox.y + zoomBox.height / 2, zoom: 1, heading: null }; }
+    if (!segment) { framing = null; return { ...middle(zoomBox), zoom: 1, heading: null }; }
     // Head for each target from its `start`: as the Cursor sets off for it, or `lead` before it, so the
     // camera is there for the action, but not before an earlier press is seen whole (zoomSegments).
     const target = segment.targets.findLast(s => s.start <= t) ?? segment.targets[0];
     const { zoom } = segment, { box } = target, { margin } = camera;
     const near = { left: box.x - margin, top: box.y - margin, right: box.x + box.width + margin, bottom: box.y + box.height + margin };
     const half = { x: zoomBox.width / (2 * zoom), y: zoomBox.height / (2 * zoom) };
-    if (framing?.segment !== segment) framing = { segment, target, x: box.x + box.width / 2, y: box.y + box.height / 2, reached: false };
+    // A Dialog is framed from what the camera framed as it showed, moving only as far as shows it whole with `padding`.
+    if (framing?.segment !== segment && segment.dialog && framing) {
+      const { padding } = camera;
+      framing = { segment, target, x: reach(framing.x, box.x - padding, box.x + box.width + padding, half.x), y: reach(framing.y, box.y - padding, box.y + box.height + padding, half.y), reached: false };
+    } else if (framing?.segment !== segment) framing = { segment, target, x: box.x + box.width / 2, y: box.y + box.height / 2, reached: false };
     else if (framing.target !== target) {
+      // A later target pans the View only as far as it shows with `margin`, and, for one the Cursor heads
+      // for, its middle within the dead zone, so the Cursor lands where the camera will not follow it.
       Object.assign(framing, { target, reached: false });
       framing.x = reach(framing.x, near.left, near.right, half.x);
       framing.y = reach(framing.y, near.top, near.bottom, half.y);
+      if (!target.beside) {
+        const { x, y } = middle(box);
+        framing.x = clamp(framing.x, x - half.x * DEAD_ZONE, x + half.x * DEAD_ZONE);
+        framing.y = clamp(framing.y, y - half.y * DEAD_ZONE, y + half.y * DEAD_ZONE);
+      }
     }
-    const pointer = camera.follow && !target.still ? pointerAt?.(t) : null;
+    const pointer = camera.follow && !segment.still ? pointerAt?.(t) : null;
     // The cursor is followed once it reaches the target's box, or a drag's path, not while it is still on
     // its way from where it rested: a drag's box holds much it crosses on the way to the grab.
     const goal = target.path ?? box, reached = { left: goal.x - margin, top: goal.y - margin, right: goal.x + goal.width + margin, bottom: goal.y + goal.height + margin };
     framing.reached ||= !!pointer && pointer.x >= reached.left && pointer.x <= reached.right && pointer.y >= reached.top && pointer.y <= reached.bottom;
     if (pointer && framing.reached) {
-      framing.x = clamp(framing.x, pointer.x - half.x * SAFE_AREA, pointer.x + half.x * SAFE_AREA);
-      framing.y = clamp(framing.y, pointer.y - half.y * SAFE_AREA, pointer.y + half.y * SAFE_AREA);
+      framing.x = clamp(framing.x, pointer.x - half.x * DEAD_ZONE, pointer.x + half.x * DEAD_ZONE);
+      framing.y = clamp(framing.y, pointer.y - half.y * DEAD_ZONE, pointer.y + half.y * DEAD_ZONE);
+      // Over the target, following it never takes the box out of a View that holds it, as a drag across a board.
+      if (pointer.x >= box.x && pointer.x <= box.x + box.width && pointer.y >= box.y && pointer.y <= box.y + box.height) {
+        if (box.width <= 2 * half.x) framing.x = reach(framing.x, box.x, box.x + box.width, half.x);
+        if (box.height <= 2 * half.y) framing.y = reach(framing.y, box.y, box.y + box.height, half.y);
+      }
     }
     const view = viewAt(framing.x, framing.y, zoom, bounds);
     [framing.x, framing.y] = [view.x + half.x, view.y + half.y];

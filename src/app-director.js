@@ -131,7 +131,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
   // The camera as Render will lay out the Final (stage.js cameraStage), with the chrome it draws.
   // The Timeline so far is the Desktop's, of `viewport` points, as one Tab; without a viewport the Director paces no glide by the camera.
   const timelineSoFar = () => ({ viewport, tabs: [{ id: 0, opener: null, viewport }], windows: true, events: [...notes.events, ...scrolls.map(({ t, end }) => ({ type: 'scroll', t, end }))].map(event => ({ ...event, tab: 0 })) });
-  const { glideMs, seenWhole } = pressPace({
+  const { glideMs, cameraIn, seenWhole } = pressPace({
     clock, edit, stage: viewport && cameraStage(layout(edit, viewport, chrome)), speed, rand,
     focus: notes.focus, wide: notes.wide, timelineSoFar, following: () => following && !!viewport,
   });
@@ -171,7 +171,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
    * when the Cursor set off for it (`setOff`), for the Cursor, click effect and camera.
    */
   async function clickAt(at, box, button, action, target, text, setOff) {
-    await pause('beforePress');
+    await Promise.all([pause('beforePress'), cameraIn()]);
     await down(at, button, action, target);
     const t = now();
     // A person holds the button for a moment, so the Cursor's press shows.
@@ -290,7 +290,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
       const { frame: box } = await helper.request({ holding: { from: { x: from.x, y: from.y }, to: { x: to.x, y: to.y } } }) ?? {};
       const setOff = now();
       await glide(from, { duration: paced(from, undefined, { type: 'drag', from, to, ...(box && { box }) }) });
-      await pause('beforePress');
+      await Promise.all([pause('beforePress'), cameraIn()]);
       await down(from, 'left', 'drag');
       const t = now();
       try {

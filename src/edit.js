@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { isPopup, pageChanges } from './tabs.js';
-import { SETTLE, afterPress } from './cursor.js';
+import { pageChanges } from './tabs.js';
+import { SETTLE } from './cursor.js';
 
 /**
  * An Edit holds every choice Render makes; a Scenario's config only seeds the first one. Styling is
@@ -34,14 +34,16 @@ export const DEFAULT_STYLE = {
   // frame's short side counted as 1080), an App's element whose font size Accessibility does not give
   // taken to hold `appTextSize` points of text. Zooms below `minZoom` stay wide. The camera sets off for
   // a click or drag as the Cursor sets off for it, and for any other action or a focus `lead` before it,
-  // and does not leave a click or drag until the Cursor has sprung back from it (ADR 0019); after the
-  // last click, typing or drag within `chainGap` of each
-  // other it holds `hold`, while a focus holds no longer than it lasts. Within a segment it stays still
-  // while each later target has `margin` CSS px to the view's edge, and follows the cursor once the cursor
-  // comes within `margin` of the target. Its largest move, a zoom in from wide, settles in about 1.5 × `response`, a smaller one sooner (camera.js moveSeconds), and it returns wide `endWide` before the Take ends, before any End card.
+  // and does not leave a click or drag until the Cursor has sprung back from it (ADR 0019). An action
+  // within `chainGap` of the end of the last one shares its segment, unless it lies more than `farPan`
+  // Views away, when the camera heads wide before zooming in on it; after a segment's last action it holds
+  // `hold`, while a focus holds no longer than it lasts. Within a segment it pans to each later target as
+  // far as shows it with `margin` CSS px to the view's edge, and follows the cursor, within a central dead
+  // zone, once the cursor comes within `margin` of the target (ADR 0021). A Dialog ends the segment: the
+  // camera eases out to show it whole and rests `dialogRest` before heading in again. Its largest move, a zoom in from wide, settles in about 1.5 × `response`, a smaller one sooner (camera.js moveSeconds), and it returns wide `endWide` before the Take ends, before any End card.
   // After a page change it rests wide `rest` once it is wide and the page has loaded.
   // With `inWindow` the camera zooms inside the window's box at zoom 1 instead of across the Final (stage.js).
-  camera: { maxZoom: 3, minZoom: 1.2, textSize: 40, appTextSize: 13, padding: 36, margin: 48, lead: 0.6, hold: 1.5, chainGap: 2, response: 0.6, rest: 0.3, follow: true, endWide: 1.5, inWindow: false },
+  camera: { maxZoom: 3, minZoom: 1.2, textSize: 40, appTextSize: 13, padding: 36, margin: 48, lead: 0.6, hold: 1.5, chainGap: 3, farPan: 1, dialogRest: 0.8, response: 0.6, rest: 0.3, follow: true, endWide: 1.5, inWindow: false },
   // Shortcuts show as keycaps over the Final, outside the camera, for `duration` seconds after each
   // press; presses of the same keys meanwhile count up. `singleKeys: false` hides a key pressed without
   // Control, Alt, Shift or Meta; a Shortcut's own `show` overrides it. `false` shows none.
@@ -114,7 +116,7 @@ const spansOf = (timeline, type) => timeline.events.filter(event => event.type =
 
 /** A complete Edit: the defaults under whatever `edit` names. */
 export function withDefaults(edit) {
-  return merge({ schemaVersion: EDIT_VERSION, ...DEFAULT_STYLE, output: { ...DEFAULT_STYLE.output, fps: 60 }, camera: { ...DEFAULT_STYLE.camera, targets: [], scrolls: [] }, tabs: { ...DEFAULT_STYLE.tabs, placement: [] }, shortcuts: [], fastForward: [], masks: [], cursorHidden: [], sound: { volume: 1, heard: [] }, narration: { volume: 1, lines: [] }, loop: false }, edit);
+  return merge({ schemaVersion: EDIT_VERSION, ...DEFAULT_STYLE, output: { ...DEFAULT_STYLE.output, fps: 60 }, camera: { ...DEFAULT_STYLE.camera, targets: [], scrolls: [], dialogs: [] }, tabs: { ...DEFAULT_STYLE.tabs, placement: [] }, shortcuts: [], fastForward: [], masks: [], cursorHidden: [], sound: { volume: 1, heard: [] }, narration: { volume: 1, lines: [] }, loop: false }, edit);
 }
 
 /** The part of `box` inside a viewport `view` ({ width, height }), or `box` itself without one. */
@@ -132,20 +134,19 @@ const FOCUS_AFTER_CLICK = 1;
  * pixels of its Tab (a drag's box is the part inside its Tab of the smallest element holding both its
  * ends, with the pointer's `path`, which the cursor reaches before the camera follows it, or the
  * pointer's path alone where Capture found none) with the font size of its text (`fontSize`, CSS px) where Capture read one, a click
- * or drag with `setOff`, when the Cursor set off for it, where the Timeline has one, and each popup
- * window's whole page as it first comes in front, taken as it shows (cursor.js afterPress), except those
- * inside a `wide` window ({ start, end } seconds) from an action with `focus: false`, and focus a click
- * gave to what holds its target. Each target the Scenario focused (`d.focus`) is `still`, with its
+ * or drag with `setOff`, when the Cursor set off for it, where the Timeline has one, and each menu or
+ * list that opened beside a click (`menu`), `beside` it, which only joins the click's zoom (camera.js),
+ * except those inside a `wide` window ({ start, end } seconds) from an action with `focus: false`, and
+ * focus a click gave to what holds its target. A popup window is a Dialog, not a target (cameraOf). Each target the Scenario focused (`d.focus`) is `still`, with its
  * `until` when it has an end: Render replaces the automatic targets inside it and keeps the camera
  * on its box without following the cursor (camera.js), so retiming it here needs no new recording.
  */
 export function cameraTargets(timeline, focus, wide = []) {
   const inside = (t, windows) => windows.some(w => t >= w.start && t <= w.end);
-  const tabs = new Map((timeline.tabs ?? []).map(tab => [tab.id, tab])), framed = new Set();
+  const tabs = new Map((timeline.tabs ?? []).map(tab => [tab.id, tab]));
   // Focus a click gave to what holds its target, such as the text area around a link, adds only a larger box.
   const holds = (outer, inner) => outer.x <= inner.x && outer.y <= inner.y && outer.x + outer.width >= inner.x + inner.width && outer.y + outer.height >= inner.y + inner.height;
   const byClick = focused => timeline.events.some(event => event.type === 'click' && event.box && event.tab === focused.tab && event.t <= focused.t && focused.t - event.t <= FOCUS_AFTER_CLICK && holds(focused.box, event.box));
-  const shown = afterPress(timeline.events);
   const automatic = timeline.events.filter(event => !inside(event.t, wide)).flatMap(event => {
     const tab = event.tab === undefined ? {} : { tab: event.tab }, text = event.fontSize === undefined ? {} : { fontSize: event.fontSize };
     const setOff = event.setOff === undefined ? {} : { setOff: event.setOff };
@@ -158,23 +159,22 @@ export function cameraTargets(timeline, focus, wide = []) {
       const view = tabs.get(event.tab)?.viewport ?? timeline.viewport;
       return [{ t: event.t, box: event.box ? within(event.box, view) : path, ...(event.box && { path }), until: event.end, ...text, ...tab, ...setOff }];
     }
-    const opened = tabs.get(event.tab);
-    if (event.type === 'front' && opened && isPopup(opened, timeline.viewport) && !framed.has(event.tab)) {
-      framed.add(event.tab);
-      const t = shown(event.t);
-      return [{ t, setOff: t, box: { x: 0, y: 0, ...opened.viewport }, tab: event.tab }];
-    }
+    if (event.type === 'menu' && event.box) return [{ t: event.t, box: event.box, ...tab, beside: true }];
     return [];
   });
   return [...automatic, ...focus.map(target => ({ ...target, still: true }))].sort((a, b) => a.t - b.t);
 }
 
 /**
- * The Edit's `camera`: its settings with the camera targets of the Timeline (cameraTargets) and its
- * scrolls, which Render keeps wide.
+ * The Edit's `camera`: its settings with the camera targets of the Timeline (cameraTargets), its
+ * scrolls, which Render keeps wide, and its Dialogs ({ start, end, box, tab, window }), each of which
+ * Render frames whole (camera.js zoomSegments).
  */
 export function cameraOf(camera, timeline, focus, wide = []) {
-  return { ...camera, targets: cameraTargets(timeline, focus, wide), scrolls: timeline.events.filter(event => event.type === 'scroll').map(({ t, end }) => ({ start: t, end })) };
+  return {
+    ...camera, targets: cameraTargets(timeline, focus, wide), scrolls: timeline.events.filter(event => event.type === 'scroll').map(({ t, end }) => ({ start: t, end })),
+    dialogs: timeline.events.filter(event => event.type === 'dialog' && event.box).map(({ t, end, box, tab, window }) => ({ start: t, ...(end !== undefined && end !== null && { end }), box, ...(tab !== undefined && { tab }), ...(window && { window }) })),
+  };
 }
 
 /** What the address bar shows for a page address: its host, or the whole address when it has none. */

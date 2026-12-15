@@ -12,7 +12,7 @@ import { FINISH, createDirector } from './director.js';
 import { createAppDirector } from './app-director.js';
 import { appLocators } from './app-locators.js';
 import { startDesktop } from './app-capture.js';
-import { desktopWarnings } from './desktop.js';
+import { desktopWarnings, windowOpenings } from './desktop.js';
 import { collectTimeline } from './probe.js';
 import { isSelectAll } from './shortcuts.js';
 import { createEdit, DEFAULT_STYLE, evenSize, merge, withContent, withDefaults } from './edit.js';
@@ -27,7 +27,7 @@ import { maskWarnings } from './masks.js';
 import { clickPlays, clickSoundProblems } from './click-sound.js';
 import { heardInFinal, soundProblems, soundWarnings } from './sound.js';
 import { deadTime } from './dead-time.js';
-import { loadsDocument } from './tabs.js';
+import { loadsDocument, popupDialogs } from './tabs.js';
 import pkg from '../package.json' with { type: 'json' };
 
 const SCHEMA_VERSION = 7;
@@ -218,6 +218,7 @@ export function timelineOf(take, stopped, observed, notes, startedAtMs) {
       ...(notes.heard ?? []).map(span => ({ type: 'soundHeard', ...span })), ...(notes.held ?? []).map(span => ({ type: 'hold', ...span })),
       ...stopped.tabs.flatMap(tab => inTab(tab.navigations.map(load => ({ type: 'navigate', ...load })), tab.id)),
       ...stopped.fronts.filter(front => front.t > 0).map(front => ({ type: 'front', ...front })),
+      ...popupDialogs(stopped.tabs, stopped.fronts.filter(front => front.t > 0), take.viewport),
       ...titles, ...(notes.switches ?? []).map(glide => ({ type: 'switch', ...glide })),
     ].sort((a, b) => a.t - b.t),
   };
@@ -249,7 +250,7 @@ export const appsOf = config => [config.app].flat().filter(Boolean);
  * viewport, and its scale), what the helper saw (`stopped`: the duration, the Apps' windows over time,
  * the system cursor's shapes, each element the App focused, as `focused` events the camera follows, and
  * the frames of each masked element, `watched`) and what the Director noted: its pointer path and
- * input, since the App shows none of its own, focus targets, Lines, fast-forwards, Holds (`hold`), masks, scrolls, where the Cursor is hidden and where the Apps are heard. Input the Director did not make never enters it. The Take has one
+ * input, since the App shows none of its own, focus targets, Lines, fast-forwards, Holds (`hold`), masks, scrolls, where the Cursor is hidden and where the Apps are heard, and the Dialogs and menus its windows show (desktop.js windowOpenings). Input the Director did not make never enters it. The Take has one
  * Tab, its Desktop; positions are Desktop points.
  */
 export function desktopTimelineOf({ apps, viewport, scale }, stopped, notes) {
@@ -265,6 +266,7 @@ export function desktopTimelineOf({ apps, viewport, scale }, stopped, notes) {
       ...(notes.masks ?? []).map(mask => ({ type: 'mask', ...mask })), ...(notes.scrolls ?? []).map(span => ({ type: 'scroll', ...span })),
       ...(notes.hidden ?? []).map(span => ({ type: 'cursorHidden', ...span })), ...(notes.heard ?? []).map(span => ({ type: 'soundHeard', ...span })),
       ...(notes.held ?? []).map(span => ({ type: 'hold', ...span })),
+      ...windowOpenings(stopped.windows, notes.events).map(event => ({ ...event, tab: 0 })),
     ].sort((a, b) => a.t - b.t),
   };
 }
