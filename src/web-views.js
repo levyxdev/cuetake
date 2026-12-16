@@ -140,10 +140,14 @@ export function withWebViews(helper) {
   }
   /** The containers last read that a point lies over, outermost first. */
   const under = ({ x, y }) => [...known.values()].filter(({ frame }) => x >= frame.x && x < frame.x + frame.width && y >= frame.y && y < bottom(frame));
-  /** The elements around the one `ref` names, { elements, element }, from those already `listed` where it is among them; null outside a web view. */
+  /**
+   * The elements around the one `ref` names, { elements, element }, from those already `listed` where they hold
+   * its web area, as a search of the window does; a search inside the page lists no web area, so the area is read
+   * then. Null outside a web view.
+   */
   async function around(ref, listed) {
     const element = listed?.find(e => e.ref === ref);
-    if (element) return holding(listed)(element).some(holder => holder.role === WEB_AREA) ? { elements: listed, element } : null;
+    if (element && holding(listed)(element).some(holder => holder.role === WEB_AREA)) return { elements: listed, element };
     const area = (await helper.request({ ancestors: { ref } })).findLast(up => up.role === WEB_AREA);
     if (!area) return null;
     const elements = [{ ...area, parent: null }, ...await inside(area.ref)];

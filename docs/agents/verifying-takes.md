@@ -3,9 +3,9 @@
 Tests cannot tell whether a camera eases, a click is seen whole or a Mask stays on its element: a recording can. Verify each Capture or Render change this way once it and its review fixes are done, before committing. Run every command from this checkout (`bun src/cli.js`).
 
 1. Run `bun test tests/browser.test.js` once, and let it finish before recording: both load the CPU, and a loaded machine makes the browser fall behind.
-2. Pick the `examples/showcase-*.mjs` whose header covers what changed. Each replays a few beats of `examples/showcase.mjs`, a silent tour on an offline Orbit fixture, and its header names the beats to check and what each should show. When none covers the change, write `examples/showcase-<topic>.mjs` and commit it with the change: borrow `showcase.mjs`'s `config` and `prepare` as the others do, take its beats from `showcase.mjs` or add what the change needs to the fixture, and name in its header each beat to check with what it should show.
-3. Record it: `bun src/cli.js record examples/showcase-<topic>.mjs`.
-4. Check the Take with `bun src/cli.js frame <take> <seconds>`: the frames around each beat the header names, the Final's frame metadata in `render.json`, and the Cursor's position. To check the Start and End cards, add them to the Take's Edit as `showcase.mjs`'s header says, and render again. Done when every beat the header names shows what it says.
+2. For a change to a page's Take, record `examples/showcase.mjs`, a silent tour on an offline Orbit fixture: `bun src/cli.js record examples/showcase.mjs`. Its header lists what the tour shows, and a comment before each beat says what that beat should show. When the tour lacks what the change needs, add a beat to it, or to the fixture, with such a comment, and commit it with the change.
+3. For a change to scrolling in an App, record `examples/claude-scroll.mjs` with `--use-running`, after asking the user, since it acts on the Claude they run. For any other change to Apps, record a Take of an App that exercises it, outside this repository, as the skill's Apps section says.
+4. Check the Take with `bun src/cli.js frame <take> <seconds>`: the frames around each beat the change touches, the Final's frame metadata in `render.json`, and the Cursor's position. To check the Start and End cards, add them to the Take's Edit as `showcase.mjs`'s header says, and render again. Done when every beat the change touches shows what its comment says.
 
 ## Sound of Apps
 

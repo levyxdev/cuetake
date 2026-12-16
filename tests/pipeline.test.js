@@ -5625,6 +5625,15 @@ test('d.scroll in an App built on Chromium scrolls straight to an element below 
   expect(scrolledTo(helper)).toEqual([0, 3971]);
 });
 
+test('d.scroll in an App built on Chromium places an element below the fold that a locator finds inside a group of the page', async () => {
+  // The search inside Messages lists what lies in it, not the web area around it, which tells where the text lies.
+  const helper = fakeHelper(messenger()), d = appDirector(helper), turns = turnsOf(helper);
+  const sender = d.page.getByRole('group', { name: 'Messages' }).getByText('sender67@example.com');
+  expect(await d.scroll(sender)).toEqual({ x: 260, y: 177, width: 180, height: 20 });
+  expect(turns).toEqual([3971]);
+  expect(scrolledTo(helper)).toEqual([0, 3971]);
+});
+
 test('d.scroll in an App built on Chromium scrolls back up to an element above the view, which has a height of 1 at its top edge', async () => {
   const helper = fakeHelper(messenger({ scrolled: 3000 })), notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] }, d = appDirector(helper, notes), turns = turnsOf(helper);
   // The text lies at 728, 2272 points above the top of the window; it lands a tenth of the view down.
