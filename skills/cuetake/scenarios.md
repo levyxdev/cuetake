@@ -25,9 +25,11 @@ export const config = {
     margin: 48,
     lead: 0.6,
     hold: 1.5,
-    chainGap: 2,
+    chainGap: 3,
+    farPan: 1,
     response: 0.6,
     rest: 0.3,
+    dialogRest: 0.8,
     follow: true,
     endWide: 1.5,
   },
@@ -207,7 +209,7 @@ await d.focus(app.getByRole('heading', { name: 'Connected' }));
 
 A shot, like any camera target, ends when its Tab closes or stops showing, as a shot on the old page ends at a page change.
 
-In the Final, a Tab the size of the viewport replaces the page in the same window, with a cut by default, under whatever the camera framed, such as the click that opened it, which the camera leaves once the window shows the new tab whole ([directing.md](directing.md), A Tab switch). Any other Tab is a popup window over the Tab that opened it, which keeps playing behind it; the camera frames it as it opens. The Cursor stays one pointer across Tabs, where it was on the window. Each Tab's input is in its own CSS pixels in `timeline.json`, and each event names its `tab`.
+In the Final, a Tab the size of the viewport replaces the page in the same window, with a cut by default, under whatever the camera framed, such as the click that opened it, which the camera leaves once the window shows the new tab whole ([directing.md](directing.md), A Tab switch). Any other Tab is a popup window over the Tab that opened it, which keeps playing behind it. A popup is a Dialog: once the click that opened it is seen whole, the camera eases out until the whole window, its chrome included, shows, rests there, and heads back wide when it closes ([directing.md](directing.md), A Dialog). The Cursor stays one pointer across Tabs, where it was on the window. Each Tab's input is in its own CSS pixels in `timeline.json`, and each event names its `tab`.
 
 A Take that ever opens a new tab, one the size of the viewport, draws a strip of tabs in the window's bar from its first frame, in place of the address field, holding the first tab alone until the next opens, so the bar keeps its height (ADR 0018). Each tab shows its favicon and its page's title, or its address while the page has none, centered, the tab the window shows lit as the address field was, as they were at each moment; a tab appears as it opens and leaves as it closes. A Take with only popup windows, or one Tab, draws no strip. `d.switchTo` to a tab of the window then plays as a person's switch: the camera goes wide, as before a scroll, the Cursor glides to that tab in the strip and presses it, with the press, click effect and click sound of a click, and the window shows the tab as the button comes up. The Director spends that time, so the pacing holds; `timeline.json` notes it as a `switch` event, `{ t, press, end, tab, to, x, y }`: the glide from `t` toward where the built-in chrome draws the tab (`x`, `y` in Tab `tab`'s CSS pixels, above the page), the press from `press` to `end`, bringing in Tab `to`. Render moves the glide onto where the Edit's chrome draws the tab ([styling.md](styling.md)). `d.switchTo` to a popup window brings it in front at once, and to the Tab in front does nothing. Like any move of the pointer, a switch to a tab fails while the Cursor is hidden. The Timeline notes each Tab's title and favicon as `tabTitle` events, `{ t, tab, title, favicon }`, `favicon` an index into its `favicons`, data URLs read from the page, or null.
 

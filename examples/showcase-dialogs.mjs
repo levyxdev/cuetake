@@ -2,7 +2,7 @@
 // draws the camera back until the whole of it shows, and only then zooms in on what is used in it; a menu
 // that opens beside the click stays within the zoom. About 45 s. Check the frames around each beat:
 // - New project: the click on the button seen whole, zoomed. As the dialog shows, the camera eases back
-//   until the whole dialog fits with its padding, about zoom 1.6 for its 480×365 CSS px, not out to zoom 1,
+//   until the whole dialog fits with its padding, about zoom 2.2 for its 480×388 CSS px, not out to zoom 1,
 //   and rests there while the viewer takes it in.
 // - Project name: typing zooms in on the field from that framing.
 // - Template: its menu opens under the button and the camera stays zoomed, the menu in view; Kanban picked.

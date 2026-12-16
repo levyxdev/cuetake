@@ -219,6 +219,61 @@ function probe(contentOf, textField, passagePattern, passageLines) {
     run();
     return true;
   };
+  // What takes over the page, a Dialog: a modal in the top layer, or a dialog marked aria-modal; and the
+  // menus and lists that open beside a press. Each is sent once it shows and has settled, boxed as it then
+  // is, and a Dialog again as it closes. A menu showing when no press opened it, as one showing all
+  // along, is never one. Looked for each animation frame for a second after the page changes or a press,
+  // and while one is open, so a page that sits still costs nothing.
+  const DIALOG = 'dialog:modal, [role=dialog][aria-modal=true], [role=alertdialog][aria-modal=true]', MENU = '[role=menu], [role=listbox]';
+  // A menu opens beside a press within OPENS_AFTER_PRESS_MS of it; a box has settled once it holds still
+  // SETTLED_FRAMES frames with no animation on it or what holds it, or once SETTLE_MAX_MS have passed.
+  const OPENS_AFTER_PRESS_MS = 1000, SETTLED_FRAMES = 3, SETTLE_MAX_MS = 2000, LOOK_MS = 1000;
+  const opened = new Map();
+  let openings = 0, lastPress = -Infinity, lookUntil = 0, looking = false;
+  const now = () => performance.timeOrigin + performance.now();
+  const showing = e => {
+    if (!e.isConnected || !e.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+    const r = e.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  };
+  const sameBox = (a, b) => !!a && ['x', 'y', 'width', 'height'].every(key => Math.abs(a[key] - b[key]) < 0.5);
+  const animating = e => document.getAnimations().some(a => a.playState === 'running' && a.effect?.target?.contains?.(e));
+  const lookForOpenings = () => {
+    const ms = now();
+    for (const e of document.querySelectorAll(`${DIALOG}, ${MENU}`)) {
+      if (opened.has(e) || !showing(e)) continue;
+      const kind = e.matches(DIALOG) ? 'dialog' : ms - lastPress <= OPENS_AFTER_PRESS_MS ? 'menu' : null, id = openings++;
+      opened.set(e, { kind, id, since: ms, box: null, still: 0, sent: false });
+      // The Director waits for a Dialog coming in to settle before the next action the camera follows.
+      if (kind === 'dialog') send({ kind: 'dialogSeen', ms, id });
+    }
+    for (const [e, entry] of opened) {
+      if (!showing(e) || (entry.kind === 'dialog' && !e.matches(DIALOG))) {
+        if (entry.kind === 'dialog') send({ kind: 'dialogEnd', ms, id: entry.id });
+        opened.delete(e);
+        continue;
+      }
+      if (entry.sent || !entry.kind) continue;
+      const r = e.getBoundingClientRect(), box = { x: r.x, y: r.y, width: r.width, height: r.height };
+      entry.still = sameBox(entry.box, box) ? entry.still + 1 : 0;
+      entry.box = box;
+      if ((entry.still >= SETTLED_FRAMES && !animating(e)) || ms - entry.since > SETTLE_MAX_MS) { entry.sent = true; send({ kind: entry.kind, ms, id: entry.id, box }); }
+    }
+  };
+  const lookLoop = () => {
+    if (abort.signal.aborted || (now() > lookUntil && ![...opened.values()].some(entry => entry.kind))) { looking = false; return; }
+    try { lookForOpenings(); } finally { requestAnimationFrame(lookLoop); }
+  };
+  const look = () => { lookUntil = now() + LOOK_MS; if (!looking) { looking = true; requestAnimationFrame(lookLoop); } };
+  const changes = new MutationObserver(look);
+  changes.observe(document, { subtree: true, childList: true, attributes: true });
+  abort.signal.addEventListener('abort', () => { changes.disconnect(); opened.clear(); });
+  // A menu may open as a button goes down, as a context menu does, or as it comes up.
+  on('pointerdown', () => { lastPress = now(); look(); });
+  on('pointerup', () => { lastPress = now(); look(); });
+  on('keydown', look);
+  on('toggle', look);
+  look();
   // The box a drag from `from` to `to` will hold, as the release will note it, for the Director to pace by.
   const willHold = (from, to) => holding(boxesUp(deepest(from.x, from.y)), to.x, to.y) ?? null;
   window.__cuetakeProbe = { track, watch, willHold, dispose() { abort.abort(); } };
@@ -412,7 +467,7 @@ export function placeRecords(records) {
     }
     return times;
   };
-  const placed = { pointer: [], downs: [], ups: [], keys: [], shapes: [], boxes: [] }, turned = [], unplaced = [];
+  const placed = { pointer: [], downs: [], ups: [], keys: [], shapes: [], boxes: [], seen: [], openings: [], closings: [] }, turned = [], unplaced = [];
   // A masked element's boxes are placed when they change and whenever an iframe holding them moves.
   const watched = new Map();
   for (const r of records) if (r.kind === 'box' && typeof r.ms === 'number') { if (!watched.has(r.watch)) watched.set(r.watch, []); watched.get(r.watch).push(r); }
@@ -445,6 +500,9 @@ export function placeRecords(records) {
     // Text grows and shrinks with its frame's height.
     const text = typeof r.fontSize === 'number' ? { fontSize: r.fontSize * map.sy } : {};
     if (r.kind === 'key') { const { kind, frame, ms, box: own, fontSize, ...key } = r; placed.keys.push({ ms, box: box(own), ...key, ...text }); continue; }
+    if (r.kind === 'dialog' || r.kind === 'menu') { placed.openings.push({ ms: r.ms, kind: r.kind, id: `${r.frame}:${r.id}`, box: box(r.box) }); continue; }
+    if (r.kind === 'dialogEnd') { placed.closings.push({ ms: r.ms, id: `${r.frame}:${r.id}` }); continue; }
+    if (r.kind === 'dialogSeen') { placed.seen.push({ ms: r.ms, id: `${r.frame}:${r.id}` }); continue; }
     const x = map.x + r.x * map.sx, y = map.y + r.y * map.sy;
     over = r.frame;
     if (r.kind === 'move' || r.kind === 'down') placed.pointer.push([r.ms, x, y]);
@@ -457,6 +515,37 @@ export function placeRecords(records) {
 const CLICK_SLOP = 6; // CSS px a press may travel and still count as a click
 
 /**
+ * The Dialogs and menus the probe saw open (placeRecords `openings` and `closings`) from `startedAtMs`,
+ * as the Timeline's `dialog` events, `{ type, t, end, box }` from when it showed, boxed once it settled,
+ * with `end` once it closed, and its `menu`
+ * events, `{ type, t, box }`, timed by `t` (epoch ms to seconds of the Take).
+ */
+function openedEvents({ seen, openings, closings }, t, startedAtMs) {
+  return openings.filter(opening => opening.ms >= startedAtMs).map(opening => {
+    if (opening.kind === 'menu') return { type: 'menu', t: t(opening.ms), box: opening.box };
+    const shown = seen.find(first => first.id === opening.id)?.ms ?? opening.ms;
+    const closed = closings.find(closing => closing.id === opening.id && closing.ms >= opening.ms);
+    return { type: 'dialog', t: t(shown), ...(closed && { end: t(closed.ms) }), box: opening.box };
+  });
+}
+
+/** The records that place a Dialog or a menu: what links each frame to its parent and where each iframe sat, and the openings and closings themselves. */
+const PLACES_OPENINGS = new Set(['top', 'link', 'frames', 'dialog', 'dialogSeen', 'dialogEnd', 'menu']);
+
+/**
+ * The Dialogs and menus the page's probe has sent so far, as collectTimeline will hold them (openedEvents),
+ * in seconds since `startedAtMs`, and each Dialog still coming in, `{ type: 'dialog', t, settling: true }`:
+ * what the Director paces the camera by while Capture runs.
+ */
+export function openedSoFar(page, startedAtMs) {
+  const collector = collectors.get(page);
+  if (!collector?.records) return [];
+  const t = ms => Math.round(ms - startedAtMs) / 1000, raw = placeRecords(collector.records.filter(record => PLACES_OPENINGS.has(record.kind)));
+  const settling = raw.seen.filter(seen => seen.ms >= startedAtMs && !raw.openings.some(o => o.id === seen.id) && !raw.closings.some(c => c.id === seen.id));
+  return [...openedEvents(raw, t, startedAtMs), ...settling.map(seen => ({ type: 'dialog', t: t(seen.ms), settling: true }))];
+}
+
+/**
  * Rebases probe records to seconds since capture start and derives clicks and drags (from press to
  * release, a drag with the `box` of the smallest element holding both its ends where the probe found
  * one; a right click is marked `button: 'right'`), typing, each with the size of the text where it
@@ -465,7 +554,9 @@ const CLICK_SLOP = 6; // CSS px a press may travel and still count as a click
  * `turned` lists when a press or key landed in a rotated, skewed or 3D-transformed iframe, placed as
  * if it were only scaled, and `unplaced` when one landed in a frame that could not be placed at all.
  * `watched` lists the boxes of each element a mask follows, by its `watch` id: one box per element the
- * locator matched, or for a passage, each match with its line boxes in reading order.
+ * locator matched, or for a passage, each match with its line boxes in reading order. Each Dialog the
+ * page showed is a `dialog` event from when it settled until it closed, and each menu or list a press
+ * opened beside it a `menu` event (openedEvents).
  */
 export async function collectTimeline(page, startedAtMs) {
   const collector = collectors.get(page);
@@ -497,7 +588,7 @@ export async function collectTimeline(page, startedAtMs) {
     if (last && t(key.ms) - last.end <= 1 && JSON.stringify(last.box) === JSON.stringify(key.box)) last.end = t(key.ms);
     else typing.push({ type: 'type', t: t(key.ms), end: t(key.ms), box: key.box, ...(key.fontSize !== undefined && { fontSize: key.fontSize }) });
   }
-  events.push(...typing);
+  events.push(...typing, ...openedEvents(raw, t, startedAtMs));
   const before = raw.shapes.filter(([ms]) => ms < startedAtMs).at(-1);
   const shapes = [...(before ? [[0, before[1]]] : []), ...raw.shapes.filter(([ms]) => ms >= startedAtMs).map(([ms, shape]) => [t(ms), shape])];
   const times = list => [...new Set(list.filter(ms => ms >= startedAtMs).map(t))];

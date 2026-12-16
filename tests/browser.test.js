@@ -130,6 +130,67 @@ test('probe records the pointer path, clicks with their target box and release, 
   } finally { await browser.close(); }
 }, 30_000);
 
+test('probe records each Dialog from when it shows until it closes, boxed once it has settled, and each menu a press opens, but no dialog that is not modal', async () => {
+  const browser = testBrowser();
+  try {
+    const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
+    await page.setContent(`<style>
+      dialog { width: 300px; height: 200px; padding: 0; border: 0; box-sizing: border-box }
+      dialog[open] { animation: rise .3s ease-out }
+      @keyframes rise { from { transform: translateY(40px) scale(.9); opacity: 0 } }
+      .panel { display: none; position: fixed; left: 400px; top: 50px; width: 150px; height: 100px }
+    </style>
+    <button id="open" style="position:fixed;left:20px;top:20px;width:80px;height:30px">Open</button>
+    <dialog id="d"><button id="pick" style="width:100px;height:30px">Pick</button><button id="close" style="width:100px;height:30px">Close</button>
+      <ul role="listbox" id="list" style="display:none;position:fixed;left:200px;top:300px;width:120px;height:90px;margin:0;padding:0"><li role="option">One</li></ul></dialog>
+    <div role="dialog" aria-modal="true" class="panel" id="modal"></div>
+    <div role="dialog" class="panel" id="plain" style="top:300px"></div>
+    <div id="card" style="position:fixed;left:20px;top:360px;width:80px;height:30px"></div>
+    <div role="menu" id="ctx" style="display:none;position:fixed;left:110px;top:380px;width:100px;height:60px"></div>
+    <script>
+      const $ = id => document.getElementById(id);
+      $('card').oncontextmenu = event => { event.preventDefault(); $('ctx').style.display = 'block'; };
+      $('open').onclick = () => $('d').showModal();
+      $('pick').onclick = () => $('list').style.display = 'block';
+      $('close').onclick = () => $('d').close();
+    </script>`);
+    const startedAtMs = Date.now();
+    await installProbe(page);
+    await page.mouse.click(60, 35);
+    await page.waitForTimeout(700);
+    await page.mouse.click(220, 155);
+    await page.waitForTimeout(400);
+    await page.mouse.click(320, 155);
+    await page.waitForTimeout(300);
+    // A modal shown without a press is a Dialog all the same; one that is not modal never is.
+    await page.evaluate(() => document.querySelector('#modal').style.display = 'block');
+    await page.waitForTimeout(400);
+    await page.evaluate(() => { document.querySelector('#modal').style.display = 'none'; document.querySelector('#plain').style.display = 'block'; });
+    await page.waitForTimeout(400);
+    // A context menu opens as the right button goes down, before it comes up.
+    await page.mouse.move(60, 375);
+    await page.mouse.down({ button: 'right' });
+    await page.waitForTimeout(150);
+    await page.mouse.up({ button: 'right' });
+    await page.waitForTimeout(400);
+    const timeline = await collectTimeline(page, startedAtMs);
+    const clicks = timeline.events.filter(e => e.type === 'click'), dialogs = timeline.events.filter(e => e.type === 'dialog');
+    expect(dialogs.map(d => d.box)).toEqual([{ x: 170, y: 140, width: 300, height: 200 }, { x: 400, y: 50, width: 150, height: 100 }]);
+    // The dialog shows with the click on Open, its box the one its animation settles on, and closes with
+    // the click on Close.
+    expect(dialogs[0].t).toBeGreaterThanOrEqual(clicks[0].t);
+    expect(dialogs[0].t).toBeLessThan(clicks[0].t + 0.2);
+    expect(dialogs[0].end).toBeGreaterThanOrEqual(clicks[2].t);
+    expect(dialogs[0].end).toBeLessThan(clicks[2].t + 0.2);
+    expect(dialogs[1].end - dialogs[1].t).toBeGreaterThan(0.2);
+    // The list Pick opened is a menu beside it, not a Dialog, and so is the context menu.
+    expect(timeline.events.filter(e => e.type === 'menu')).toEqual([
+      { type: 'menu', t: expect.any(Number), box: { x: 200, y: 300, width: 120, height: 90 } },
+      { type: 'menu', t: expect.any(Number), box: { x: 110, y: 380, width: 100, height: 60 } },
+    ]);
+  } finally { await browser.close(); }
+}, 30_000);
+
 test('probe records right clicks, and Shortcuts but not typing', async () => {
   const browser = testBrowser();
   try {

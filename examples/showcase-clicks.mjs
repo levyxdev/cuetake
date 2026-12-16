@@ -9,12 +9,12 @@
 // - Settings: a full page load from the sidebar, zoomed; the click seen whole before the slow load.
 // - Workspace name: typing clicks the field once the camera has come to rest on it.
 // - Switch, theme, Dark: three clicks in one zoom, the camera panning to each, Cursor and camera at rest
-//   together at each press.
+//   together at each press; the theme's menu opens beside it within that zoom, whole.
 // - Read the docs: the press and release seen zoomed, the new Tab fading in only once the Cursor has sprung
 //   back.
-// - Connect GitHub, Authorize: the popup scaling in only once the Cursor has sprung back; on Authorize the
-//   camera is already there, so the Cursor goes at its own speed, and the click is seen whole before the
-//   popup closes.
+// - Connect GitHub, Authorize: the popup scaling in only once the Cursor has sprung back, the camera easing
+//   out as it does until the whole popup, its chrome included, shows, and resting there; then it zooms in
+//   on Authorize, and the click is seen whole before the popup closes and the camera heads back wide.
 // At each press the camera is at rest and the Cursor on the target.
 // Same Orbit fixture and Look as showcase.mjs, which this borrows.
 import { config as showcase, prepare } from './showcase.mjs';

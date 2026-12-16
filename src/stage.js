@@ -76,9 +76,10 @@ export const windowArea = stage => inPageCss(stage, stage.window);
 
 /**
  * What the camera needs of the stage (final-camera.js), as Render reports it for verify: its `textScale`,
- * and the bounds of the View (camera.js pageBounds), its `zoomBox` (zoomArea) and its `window` (windowArea).
+ * the bounds of the View (camera.js pageBounds), its `zoomBox` (zoomArea) and its `window` (windowArea),
+ * and the `chrome`'s height in the window's CSS pixels, which a popup window draws above its page too.
  */
-export const cameraStage = stage => ({ textScale: textScale(stage), zoomBox: zoomArea(stage), window: windowArea(stage) });
+export const cameraStage = stage => ({ textScale: textScale(stage), zoomBox: zoomArea(stage), window: windowArea(stage), chrome: stage.chrome / stage.scale });
 
 /**
  * The camera for its crop (camera.js), the View as a box of the stage's zoomBox in window CSS pixels: the

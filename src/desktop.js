@@ -33,6 +33,30 @@ export function drawnWindows(shown, viewport, page) {
   return drawn;
 }
 
+// Seconds after a click within which a window it opens above layer 0 counts as a menu it opened.
+const MENU_AFTER_CLICK_S = 1;
+
+/**
+ * The Dialogs and menus of a Take of Apps, from its `windows` (the Timeline's) and the Director's input
+ * (`events`): a window at layer 0, a sheet, a dialog window or a new window, that first shows after the
+ * first action, as a `dialog` event from then until it stops showing, and a window above it, such as a
+ * menu, that first shows within MENU_AFTER_CLICK_S after a click, as a `menu` event. Boxes are in Desktop points.
+ */
+export function windowOpenings(windows = [], events = []) {
+  const acted = Math.min(Infinity, ...events.map(event => event.t)), clicks = events.filter(event => event.type === 'click').map(event => event.t);
+  const seen = new Set((windows[0]?.shown ?? []).map(window => window.id)), open = new Map(), found = [];
+  for (const { t, shown } of windows.slice(1)) {
+    for (const [id, dialog] of open) if (!shown.some(window => window.id === id)) { dialog.end = t; open.delete(id); }
+    for (const window of shown.filter(window => !seen.has(window.id))) {
+      seen.add(window.id);
+      const box = { x: window.x, y: window.y, width: window.width, height: window.height };
+      if (window.layer === 0 && t > acted) { const dialog = { type: 'dialog', t, box }; found.push(dialog); open.set(window.id, dialog); }
+      else if (window.layer !== 0 && clicks.some(click => t >= click && t - click <= MENU_AFTER_CLICK_S)) found.push({ type: 'menu', t, box });
+    }
+  }
+  return found.map(({ type, t, end, box }) => ({ type, t, ...(end !== undefined && { end }), box }));
+}
+
 // The narrowest empty stretch of a title bar a person would aim a click at, in points.
 const TITLE_BAR_MIN = 12;
 

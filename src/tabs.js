@@ -26,6 +26,18 @@ export const loadsDocument = navigation => !navigation.sameDocument;
 export const isPopup = (tab, viewport) => tab.viewport.width !== viewport.width || tab.viewport.height !== viewport.height;
 
 /**
+ * Each popup window as a Dialog, as the Timeline holds it: `{ type: 'dialog', t, end, box, tab, window:
+ * true }`, from when it first came in front (the `fronts`, { t, tab }) until it closed, if it did, its box
+ * its whole page in its own CSS pixels; Render adds the chrome it draws above it (final-camera.js).
+ */
+export function popupDialogs(tabs, fronts, viewport) {
+  return tabs.filter(tab => isPopup(tab, viewport)).flatMap(tab => {
+    const front = fronts.filter(f => f.tab === tab.id).toSorted((a, b) => a.t - b.t)[0];
+    return front ? [{ type: 'dialog', t: front.t, ...(tab.closed !== null && tab.closed !== undefined && { end: tab.closed }), box: { x: 0, y: 0, width: tab.viewport.width, height: tab.viewport.height }, tab: tab.id, window: true }] : [];
+  });
+}
+
+/**
  * Where each Tab's CSS pixels sit in the window's, as `{ x, y, scale }` by Tab id. A popup's page is
  * centered over its opener's page and scaled down to fit it, unless the Edit's `placement` ([{ tab, x,
  * y }], in the opener's CSS pixels) names where; the popups it opened move with it.

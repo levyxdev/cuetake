@@ -14,6 +14,6 @@ So, zoomed in, the camera follows the Cursor all the time, still within a dead z
 
 ## Consequences
 
-- The Timeline gains a `dialog` event: its box, its Tab, and when it showed and closed. `edit.json` gains `farPan` and `dialogRest`, and `chainGap` goes from 2 s to 3 s.
+- The Timeline gains a `dialog` event: its box, its Tab, and when it showed and closed; and a `menu` event, the box of a menu or list that opens beside a click, which joins the click's segment as a Target `beside` it. `edit.json` gains `farPan` and `dialogRest`, and `chainGap` goes from 2 s to 3 s.
 - The Cursor's glide to a far Target takes a person's time, and the Cursor waits on the Target while the camera comes in from wide. The press still comes with both at rest (ADR 0019), and the camera's moves keep their size-based times (ADR 0020).
 - A Take of Apps follows the same rules, with its Dialogs from Accessibility: a sheet, a dialog window or a new window.
