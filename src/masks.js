@@ -40,8 +40,8 @@ const eased = ({ ease }, from, until, t) => ({ opacity: ease > 0 ? clamp(Math.mi
  * around it in a pass of its own. `at(params, from, until, t)` gives its `opacity` and the share of
  * its boxes' widths it has `reached` at Final second `t` of its span from `from` to `until`.
  *
- * The parameters: `padding`, `radius` (corner), `blur` and `feather` (how far the light falls off
- * across the region's edge) in CSS px; `color` as '#rrggbb'; `dim`, the share of light taken from the
+ * The parameters: `padding`, `radius` (corner), `blur`, `feather` (how far the light falls off
+ * across the region's edge) and `join` (how near boxes a spotlight lights melt into one region) in CSS px; `color` as '#rrggbb'; `dim`, the share of light taken from the
  * rest of the frame; `ease` (a spotlight's fade in and out, a highlight's fade out) and `sweep` (how
  * long a highlight takes to cross its box) in Final seconds; `blend`, how a highlight's color meets the
  * page. A highlight's `color` defaults by its `blend` (HIGHLIGHT_COLORS).
@@ -49,7 +49,7 @@ const eased = ({ ease }, from, until, t) => ({ opacity: ease > 0 ? clamp(Math.mi
 export const MASK_EFFECTS = {
   blur: { takes: ['blur', 'padding', 'radius'], defaults: { blur: 16, padding: 4, radius: 6 }, drawn: 'hide', at: whole },
   cover: { takes: ['color', 'padding', 'radius'], defaults: { color: '#000000', padding: 4, radius: 6 }, drawn: 'hide', at: whole },
-  spotlight: { takes: ['dim', 'padding', 'radius', 'feather', 'ease'], defaults: { dim: 0.6, padding: 8, radius: 10, feather: 16, ease: 0.3 }, drawn: 'light', at: eased },
+  spotlight: { takes: ['dim', 'padding', 'radius', 'feather', 'join', 'ease'], defaults: { dim: 0.6, padding: 8, radius: 10, feather: 16, join: 48, ease: 0.3 }, drawn: 'light', at: eased },
   highlight: { takes: ['color', 'blend', 'sweep', 'ease', 'padding', 'radius'], defaults: { blend: 'multiply', sweep: 0.4, ease: 0.3, padding: 2, radius: 2 }, drawn: 'tint', at: highlightAt },
 };
 
@@ -189,8 +189,7 @@ function swept(group, reached) {
  * pixels, where its element's boxes are at that moment: Render gives a mask that follows an element
  * the boxes it found the element at in each Source frame (follow.js). Its rects are the part it has
  * reached (a highlight's sweep), from their left edges, leaving out a box it has not reached yet: the line boxes of one match of a
- * passage one after another, each by its share of their widths, and the rest together. A spotlight lights
- * one region, so its rects are a single one around every box it is on. `spans` gives
+ * passage one after another, each by its share of their widths, and the rest together. `spans` gives
  * each mask's `effect` and the Final span it lasts, `start` to `end`. `map` is the Take's time map
  * (time-map.js).
  */
@@ -210,7 +209,7 @@ export function maskTrack(masks = [], elements = [], map) {
       return placed.filter(mask => t >= mask.from && t < mask.until).map(({ index, tab, effect, drawn, params, groups, from, until }) => {
         const { opacity, reached } = MASK_EFFECTS[effect].at(params, from, until, t);
         const rects = groups(s).flatMap(group => swept(group.map(r => padded(r, params.padding)), reached));
-        return { index, tab, effect, drawn, opacity, rects: drawn === 'light' && rects.length > 1 ? [around(rects)] : rects, ...params };
+        return { index, tab, effect, drawn, opacity, rects, ...params };
       }).filter(mask => mask.rects.length);
     },
   };

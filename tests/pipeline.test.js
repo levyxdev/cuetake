@@ -3794,21 +3794,13 @@ test('a highlight on a passage sweeps its lines one after another in reading ord
   expect(bands(1.2, 2)).toEqual([[[18, 204], [58, 22]]]);
 });
 
-test('a blur or cover on a passage marks each line it covers, and a spotlight lights one region around them', () => {
+test('a blur, cover or spotlight on a passage marks each line it covers', () => {
   // The passage wraps on two lines, and scrolls up 40 px at 1 s.
   const elements = [{ id: 0, tab: 0, name: "getByRole('article')", text: { regexp: '\\d+ FPS', flags: '' }, boxes: [[0, [[10, 100, 300, 10], [10, 112, 100, 10]]], [1, [[10, 60, 300, 10], [10, 72, 100, 10]]]] }];
   const at = (mask, t) => maskTrack([{ element: 0, padding: 0, ...mask }], elements, timeMap([], 3)).at(t).map(m => m.rects.map(r => r.y));
   expect(at({ effect: 'blur' }, 0.5)).toEqual([[100, 112]]);
   expect(at({ effect: 'cover' }, 1.1)).toEqual([[60, 72]]);
-  expect(at({ effect: 'spotlight', ease: 0 }, 1.1)).toEqual([[60]]);
-});
-
-test('a spotlight on several elements lights one region around them all', () => {
-  // A tooltip's trigger and the tooltip below it, as one locator matches them.
-  const elements = [{ id: 0, tab: 0, name: "getByRole('button').or(locator('.tip'))", boxes: [[0, [100, 20, 18, 18], [40, 46, 220, 74]]] }];
-  const at = effect => maskTrack([{ effect, element: 0, padding: 8, ease: 0 }], elements, timeMap([], 3)).at(1)[0].rects;
-  expect(at('spotlight')).toEqual([{ x: 32, y: 12, width: 236, height: 116 }]);
-  expect(at('cover')).toHaveLength(2);
+  expect(at({ effect: 'spotlight', ease: 0 }, 1.1)).toEqual([[60, 72]]);
 });
 
 test('a highlight\'s color follows its blend unless it names one', () => {

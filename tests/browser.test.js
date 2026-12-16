@@ -1866,7 +1866,7 @@ test('Render highlights text as a selection sweeping in, tinting a light page an
   } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 60_000);
 
-test('Render dims every window around the spotlights showing together, popups too, and lights each one\'s region', async () => {
+test('Render dims every window around the spotlights showing together, popups too, and lights each one\'s region, melting boxes that sit close', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-spotlights-'));
   const browser = testBrowser();
   try {
@@ -1882,6 +1882,9 @@ test('Render dims every window around the spotlights showing together, popups to
       { effect: 'cover', box: { x: 20, y: 180, width: 40, height: 40 }, color: '#0000ff', padding: 0 },
       { ...light, box: { x: 20, y: 20, width: 40, height: 40 } },
       { ...light, box: { x: 236, y: 96, width: 28, height: 28 } },
+      // Under the popup, a blue band with three boxes lit on it: two 10 px apart, and one 50 px from them.
+      { effect: 'cover', box: { x: 100, y: 190, width: 120, height: 40 }, color: '#0000ff', padding: 0 },
+      ...[100, 130, 200].map(x => ({ ...light, box: { x, y: 190, width: 20, height: 20 }, padding: 0 })),
     ] });
     await renderFinal({ sources, finalPath: outputPath, timeline, ...forRender(edit, dir) });
     const at = [[40, 40], [250, 110], [40, 200], [205, 115]];
@@ -1894,7 +1897,10 @@ test('Render dims every window around the spotlights showing together, popups to
     const [litCover, litSquare, dimCover, dimPopup] = await pixelsAt(browser, await extractFrame(outputPath, 0.7), at);
     expect(litCover[2]).toBeGreaterThan(200);
     expect(litSquare[0]).toBeGreaterThan(180);
-    for (const [value] of [[dimCover[2]], [dimPopup[0]]]) {
+    // The boxes 10 px apart melt into one region, lighting the gap; the one 50 px away lights alone.
+    const [melted, apart] = await pixelsAt(browser, await extractFrame(outputPath, 0.7), [[125, 200], [175, 200]]);
+    expect(melted[2]).toBeGreaterThan(200);
+    for (const [value] of [[dimCover[2]], [dimPopup[0]], [apart[2]]]) {
       expect(value).toBeGreaterThan(90);
       expect(value).toBeLessThan(170);
     }

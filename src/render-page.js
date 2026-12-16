@@ -161,9 +161,11 @@ void main() {
 }`;
 /** The page's shade of each masked box: a blur, a cover, or a highlight by its blend. */
 const SHADES = { blur: 0, cover: 1, multiply: 2, screen: 3 };
-// Every spotlight showing, in one pass: the frame dimmed by `uColor.a`, and lit inside each box by its
-// weight, the light falling off over its feather in stage pixels across its edge. Each box's style is
-// its corner radius, its feather and its weight.
+// Every spotlight showing, in one pass: the frame dimmed by `uColor.a`, and lit inside its boxes by their
+// weight, the light falling off over their feather in stage pixels across the edge. Boxes melt into one
+// region where they come within half a box's join of another, joined by curves as wide as it (a smooth
+// minimum of their distances), so a tooltip and its trigger light as one shape and boxes further apart
+// light alone. Each box's style is its corner radius, its feather, its weight and its join.
 const SPOTLIGHT = `#version 300 es
 precision highp float;
 uniform vec2 uRes; uniform vec3 uCam; uniform int uCount; uniform vec4 uRects[${MASK_BOXES}]; uniform vec4 uStyles[${MASK_BOXES}];
@@ -173,20 +175,26 @@ ${ROUNDED_BOX}
 void main() {
   vec2 pixel = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
   vec2 stage = (pixel - uRes * 0.5) / uCam.z + uCam.xy;
-  float lit = 0.0;
+  float d = 1e9, weight = 0.0, soft = 0.0;
   for (int i = 0; i < ${MASK_BOXES}; i++) {
     if (i >= uCount) break;
     vec4 r = uRects[i], style = uStyles[i];
-    // The light falls off across the box's edge, half inside it and half out.
-    float soft = max(style.y, 1.0 / uCam.z) * 0.5;
-    lit = max(lit, style.z * (1.0 - smoothstep(-soft, soft, roundedBox(stage, r, min(style.x, 0.5 * min(r.z, r.w))))));
+    float box = roundedBox(stage, r, min(style.x, 0.5 * min(r.z, r.w))), join = max(style.w, 1e-3);
+    // How much of the region here is the regions before (1) rather than this box (0); the weight and the
+    // feather blend the same way.
+    float before = clamp(0.5 + 0.5 * (box - d) / join, 0.0, 1.0);
+    d = mix(box, d, before) - join * before * (1.0 - before);
+    weight = mix(style.z, weight, before);
+    soft = mix(max(style.y, 1.0 / uCam.z) * 0.5, soft, before);
   }
+  // The light falls off across the region's edge, half inside it and half out.
+  float lit = weight * (1.0 - smoothstep(-soft, soft, d));
   float a = uColor.a * (1.0 - lit);
   color = vec4(uColor.rgb * a, a);
 }`;
 
 /**
- * The spotlights showing (`{ rects, corner, feather, color, dim, opacity }`, in stage pixels) as one
+ * The spotlights showing (`{ rects, corner, feather, join, color, dim, opacity }`, in stage pixels) as one
  * pass, so none dims another's region: the frame dims as much as the strongest, in its color, and each
  * lights its boxes as far as it has eased in beside the furthest. Null when none dims.
  */
@@ -197,7 +205,7 @@ function spotlightPass(lights) {
   const boxes = mergedPast(lights.flatMap(light => light.rects.map(([x, y, width, height]) => ({ rect: { x, y, width, height }, light }))), MASK_BOXES);
   return {
     count: boxes.length, rects: new Float32Array(boxes.flatMap(({ rect }) => [rect.x, rect.y, rect.width, rect.height])),
-    styles: new Float32Array(boxes.flatMap(({ light }) => [light.corner, light.feather, light.opacity / furthest, 0])),
+    styles: new Float32Array(boxes.flatMap(({ light }) => [light.corner, light.feather, light.opacity / furthest, light.join])),
     color: [...strongest.color, strongest.dim * strongest.opacity],
   };
 }
@@ -499,7 +507,7 @@ function createCompositor(stage, brand) {
      * `{ page, pageRect, window, radius, opacity, effects, chrome: { texture, rect }, maskedBoxes, spotlights }`
      * in stage pixels, with the window effects around it when `effects` and its blurred, covered and
      * highlighted boxes (`maskedBoxes`: `{ count, rects, styles, colors }`) drawn with the page. Every
-     * window's `spotlights` (`{ rects, corner, feather, color, dim, opacity }`) then dim the windows and the Background together
+     * window's `spotlights` (`{ rects, corner, feather, join, color, dim, opacity }`) then dim the windows and the Background together
      * in one pass, and `draw(texture, rect, opacity)` in `overlay` places sprites in stage pixels. Then each of `cursors`, `{ view, texture, rect, opacity }` at the moments
      * the Cursor averages, within `cursorArea` in output pixels; and `screen` places sprites in output
      * pixels, outside the camera. Several views or cursors need `blurs`.
@@ -1127,7 +1135,7 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
         colors: new Float32Array(onPage.flatMap(({ mask }) => [...color(mask.color), mask.opacity])),
       } : null,
       spotlights: w.spotlit === false ? [] : own.filter(mask => mask.drawn === 'light').map(mask => ({
-        rects: mask.rects.map(toStage), corner: mask.radius * sx, feather: mask.feather * sx, color: color(mask.color), dim: mask.dim, opacity: mask.opacity,
+        rects: mask.rects.map(toStage), corner: mask.radius * sx, feather: mask.feather * sx, join: mask.join * sx, color: color(mask.color), dim: mask.dim, opacity: mask.opacity,
       })),
     };
   };
