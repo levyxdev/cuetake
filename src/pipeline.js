@@ -27,6 +27,7 @@ import { maskWarnings } from './masks.js';
 import { clickPlays, clickSoundProblems } from './click-sound.js';
 import { heardInFinal, soundProblems, soundWarnings } from './sound.js';
 import { deadTime } from './dead-time.js';
+import { cameraReport } from './camera-report.js';
 import { loadsDocument, popupDialogs } from './tabs.js';
 import pkg from '../package.json' with { type: 'json' };
 
@@ -800,6 +801,8 @@ export async function verifyTake(directory) {
     ...(plan && { loop: { start: timing.take.start + plan.start, end: timing.take.start + plan.end, files: loopFiles } }),
     // Spans of the Take to suggest to the user as Fast-forwards, never applied here.
     deadTime: deadTime(timeline, edit, map, spokenInFinal.filter(line => cardOf(line) === null), rendered?.stage),
+    // How the camera did, as render.json reports it, for camera changes to be compared by numbers.
+    camera: cameraReport(timeline, edit, map, rendered?.stage),
   };
   await writeJson(join(dir, 'verification.json'), verification);
   await writeJson(join(dir, 'project.json'), { ...project, status: 'verified' });

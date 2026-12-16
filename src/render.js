@@ -22,6 +22,7 @@ const pageFiles = {
   '/render-page.js': { path: fileURLToPath(new URL('./render-page.js', import.meta.url)), type: 'text/javascript' },
   '/camera.js': { path: fileURLToPath(new URL('./camera.js', import.meta.url)), type: 'text/javascript' },
   '/final-camera.js': { path: fileURLToPath(new URL('./final-camera.js', import.meta.url)), type: 'text/javascript' },
+  '/camera-report.js': { path: fileURLToPath(new URL('./camera-report.js', import.meta.url)), type: 'text/javascript' },
   '/cursor.js': { path: fileURLToPath(new URL('./cursor.js', import.meta.url)), type: 'text/javascript' },
   '/stage.js': { path: fileURLToPath(new URL('./stage.js', import.meta.url)), type: 'text/javascript' },
   '/narration.js': { path: fileURLToPath(new URL('./narration.js', import.meta.url)), type: 'text/javascript' },

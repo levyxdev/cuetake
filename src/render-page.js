@@ -24,6 +24,7 @@
 import * as MB from '/mediabunny.js';
 import { headsAt } from '/camera.js';
 import { finalCamera } from '/final-camera.js';
+import { cameraReport } from '/camera-report.js';
 import { cursorHiddenAt, cursorHiddenSpans, cursorTrack, drawnShape, presses, sparksAt } from '/cursor.js';
 import { layout, windowBox, pageBox, unitOf, outputSize, cameraStage, zoomArea, cameraView, onScreen as screenAt, cueOnTop, previewSheet, brandColor, accentColor } from '/stage.js';
 import { burnsIn } from '/narration.js';
@@ -1275,6 +1276,8 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
     crops() {
       return camera.crops(edit.output.fps);
     },
+    /** How the camera did over the Take, drawn as `crops` (camera-report.js). */
+    cameraReport: crops => cameraReport({ viewport, tabs, pointer, events, windows }, edit, map, cameraStage(stage), crops),
     /**
      * Draws Final time `moment` with the camera showing `cropAt(time)`, a viewport rectangle in CSS pixels at
      * any Final time; returns the index of the cue it shows, or -1, and whether it moved to the top
@@ -1570,6 +1573,8 @@ window.cuetakeRender = async ({ sources: sourceUrls, finalUrl, duration, viewpor
     rateControl: writer.rateControl, gpu: compositor.gpu,
     // What the camera knew of the stage, for verify to find the camera Render drew (dead-time.js).
     stage: cameraStage(scene.stage),
+    // How the camera did over the Take, for camera changes to be compared by numbers (camera-report.js).
+    camera: scene.cameraReport(crops),
     // How many frames blurred the camera's and the Cursor's motion; a GPU without float render targets blurs none.
     motionBlur: { shutter: compositor.blurs ? shutterOf(edit.output.shutter) : 0, ...(!compositor.blurs && shutterOf(edit.output.shutter) > 0 && { note: 'This GPU cannot render to float textures, so the Final has no motion blur' }), frames: blurred },
     seconds: +((performance.now() - started) / 1000).toFixed(2),
