@@ -36,26 +36,45 @@ export function drawnWindows(shown, viewport, page) {
 // Seconds after a click within which a window it opens above layer 0 counts as a menu it opened.
 const MENU_AFTER_CLICK_S = 1;
 
+// Seconds a Dialog's window keeps its frame to count as settled, done coming in.
+const DIALOG_SETTLE_S = 0.2;
+
 /**
  * The Dialogs and menus of a Take of Apps, from its `windows` (the Timeline's) and the Director's input
- * (`events`): a window at layer 0, a sheet, a dialog window or a new window, that first shows after the
- * first action, as a `dialog` event from then until it stops showing, and a window above it, such as a
- * menu, that first shows within MENU_AFTER_CLICK_S after a click, as a `menu` event. Boxes are in Desktop points.
+ * (`events`): a window Accessibility names a sheet, a dialog window or a standard window (its `dialog`)
+ * that first shows after the first action, as a `dialog` event from then until it stops showing, boxed
+ * where it settled, once its frame held DIALOG_SETTLE_S; and any other window above layer 0, such as a
+ * menu, that first shows within MENU_AFTER_CLICK_S after a click, as a `menu` event. Boxes are in Desktop
+ * points. During the Take (`now`, seconds), a Dialog whose frame has not held that long yet, or a window
+ * Accessibility has yet to tell of (`deciding`), is a `settling` Dialog, so the Director waits for it.
  */
-export function windowOpenings(windows = [], events = []) {
+export function windowOpenings(windows = [], events = [], now = Infinity) {
   const acted = Math.min(Infinity, ...events.map(event => event.t)), clicks = events.filter(event => event.type === 'click').map(event => event.t);
   const seen = new Set((windows[0]?.shown ?? []).map(window => window.id)), open = new Map(), found = [];
+  const boxOf = window => ({ x: window.x, y: window.y, width: window.width, height: window.height });
   for (const { t, shown } of windows.slice(1)) {
-    for (const [id, dialog] of open) if (!shown.some(window => window.id === id)) { dialog.end = t; open.delete(id); }
+    for (const [id, dialog] of open) {
+      const window = shown.find(w => w.id === id);
+      if (!window) { dialog.end = t; open.delete(id); continue; }
+      const box = boxOf(window), last = dialog.frames.at(-1);
+      if (!sameBox(box, last.box)) dialog.frames.push({ t, box });
+    }
     for (const window of shown.filter(window => !seen.has(window.id))) {
       seen.add(window.id);
-      const box = { x: window.x, y: window.y, width: window.width, height: window.height };
-      if (window.layer === 0 && t > acted) { const dialog = { type: 'dialog', t, box }; found.push(dialog); open.set(window.id, dialog); }
+      const box = boxOf(window);
+      if ((window.dialog || window.deciding) && t > acted) { const dialog = { type: 'dialog', t, frames: [{ t, box }], deciding: window.deciding }; found.push(dialog); open.set(window.id, dialog); }
       else if (window.layer !== 0 && clicks.some(click => t >= click && t - click <= MENU_AFTER_CLICK_S)) found.push({ type: 'menu', t, box });
     }
   }
-  return found.map(({ type, t, end, box }) => ({ type, t, ...(end !== undefined && { end }), box }));
+  return found.map(({ type, t, end, box, frames, deciding }) => {
+    if (type === 'menu') return { type, t, box };
+    // The first frame it held DIALOG_SETTLE_S, until the next or until it closed, or the last.
+    const until = end ?? now, held = frames.find((frame, i) => (frames[i + 1]?.t ?? until) - frame.t >= DIALOG_SETTLE_S);
+    return { type, t, ...(end !== undefined && { end }), box: (held ?? frames.at(-1)).box, ...((deciding || !held) && end === undefined && { settling: true }) };
+  });
 }
+
+const sameBox = (a, b) => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 
 // The narrowest empty stretch of a title bar a person would aim a click at, in points.
 const TITLE_BAR_MIN = 12;

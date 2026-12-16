@@ -33,7 +33,7 @@ import { finalTiming, finalCues, cardProblems, CARD_BEAT } from '../src/cards.js
 import { loopPlan, loopCrop, loopCursor, loopHidden, loopFileProblems } from '../src/loop.js';
 import { gifWriter } from '../src/gif.js';
 import { finalCamera, cameraFreeAt, cameraMove } from '../src/final-camera.js';
-import { windowsAt, drawnWindows, desktopWarnings, titleBarSpot, desktopFor } from '../src/desktop.js';
+import { windowsAt, drawnWindows, desktopWarnings, titleBarSpot, desktopFor, windowOpenings } from '../src/desktop.js';
 import { createAppDirector } from '../src/app-director.js';
 import { clockOf } from '../src/director.js';
 import { macKeys } from '../src/mac-keys.js';
@@ -3959,11 +3959,13 @@ const appWindow = { id: 7, layer: 0, x: 0, y: 0, width: 1200, height: 760, radiu
 const contextMenu = { id: 9, layer: 101, x: 1100, y: 300, width: 230, height: 593, radius: 0 };
 const sidecarWindows = [{ t: 0, shown: [appWindow] }, { t: 2.3, shown: [appWindow, contextMenu] }, { t: 4.2, shown: [appWindow] }];
 
-test('in a Take of Apps, a window that shows after the first action is a Dialog until it goes, and one above layer 0 a click opens is a menu', () => {
-  const sheet = { id: 11, layer: 0, x: 300, y: 28, width: 600, height: 260, radius: 10 }, tooltip = { id: 12, layer: 101, x: 40, y: 500, width: 120, height: 24, radius: 0 };
-  const windows = [{ t: 0, shown: [appWindow] }, { t: 1.6, shown: [appWindow, sheet] }, { t: 2.3, shown: [appWindow, sheet, contextMenu] }, { t: 2.8, shown: [appWindow, sheet] }, { t: 5, shown: [appWindow] }, { t: 6, shown: [appWindow, tooltip] }];
+test('in a Take of Apps, a window Accessibility names a sheet, a dialog window or a new window is a Dialog once an action brought it up, and one above layer 0 a click opens is a menu', () => {
+  const sheet = { id: 11, layer: 0, x: 300, y: 28, width: 600, height: 260, radius: 10, dialog: 'sheet' }, tooltip = { id: 12, layer: 101, x: 40, y: 500, width: 120, height: 24, radius: 0 };
+  // A panel at layer 0 that is neither, such as an inspector, never takes the camera.
+  const panel = { id: 13, layer: 0, x: 900, y: 100, width: 260, height: 400, radius: 10 };
+  const windows = [{ t: 0, shown: [appWindow] }, { t: 1.6, shown: [appWindow, sheet] }, { t: 2.3, shown: [appWindow, sheet, contextMenu] }, { t: 2.8, shown: [appWindow, sheet] }, { t: 5, shown: [appWindow] }, { t: 6, shown: [appWindow, tooltip] }, { t: 7, shown: [appWindow, panel] }];
   const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [
-    { type: 'shortcut', t: 1.4, keys: ['Meta', 'S'] }, { type: 'click', t: 2.2, end: 2.25, x: 1110, y: 310, box: small(1100, 300), button: 'right' },
+    { type: 'shortcut', t: 1.4, keys: ['Meta', 'S'] }, { type: 'click', t: 2.2, end: 2.25, x: 1110, y: 310, box: small(1100, 300), button: 'right' }, { type: 'click', t: 6.8, end: 6.85, x: 600, y: 400, box: small(600, 400) },
   ] };
   const timeline = desktopTimelineOf({ apps: [{ path: 'com.apple.TextEdit', args: [] }], viewport: desktopViewport, scale: 2 }, { duration: 8, windows }, notes);
   // The App's own window showed from the start; the sheet ⌘S brought up is a Dialog; the menu the click opened beside it is a menu; a tooltip no press opened is neither.
@@ -3971,6 +3973,24 @@ test('in a Take of Apps, a window that shows after the first action is a Dialog 
     { type: 'dialog', t: 1.6, end: 5, box: { x: 300, y: 28, width: 600, height: 260 }, tab: 0 },
     { type: 'menu', t: 2.3, box: { x: 1100, y: 300, width: 230, height: 593 }, tab: 0 },
   ]);
+});
+
+test('an App\'s Dialog that grows in is boxed where its window settled, and settling until then during the Take', () => {
+  const dialog = (t, width, height) => ({ t, shown: [appWindow, { id: 14, layer: 0, x: 600 - width / 2, y: 380 - height / 2, width, height, radius: 10, dialog: 'dialog' }] });
+  const windows = [{ t: 0, shown: [appWindow] }, dialog(1.2, 300, 200), dialog(1.25, 400, 260), dialog(1.3, 420, 280), { t: 4, shown: [appWindow] }];
+  const events = [{ type: 'click', t: 1, end: 1.05, x: 600, y: 400, box: small(600, 400) }];
+  // Shown from its first frame, boxed at the frame it held DIALOG_SETTLE_S.
+  expect(windowOpenings(windows, events)).toEqual([{ type: 'dialog', t: 1.2, end: 4, box: { x: 390, y: 240, width: 420, height: 280 } }]);
+  // During the Take, until the frame has held that long, the Director waits for it to settle.
+  expect(windowOpenings(windows.slice(0, 4), events, 1.4)).toEqual([{ type: 'dialog', t: 1.2, box: { x: 390, y: 240, width: 420, height: 280 }, settling: true }]);
+  expect(windowOpenings(windows.slice(0, 4), events, 1.6)).toEqual([{ type: 'dialog', t: 1.2, box: { x: 390, y: 240, width: 420, height: 280 } }]);
+  // A window Accessibility has yet to tell of may be a Dialog: the Director waits for it too, at any layer.
+  const deciding = { id: 15, layer: 8, x: 390, y: 82, width: 420, height: 176, radius: 10, deciding: true };
+  expect(windowOpenings([{ t: 0, shown: [appWindow] }, { t: 1.2, shown: [appWindow, deciding] }], events, 2)).toEqual([{ type: 'dialog', t: 1.2, box: { x: 390, y: 82, width: 420, height: 176 }, settling: true }]);
+  // A script's dialog, above layer 0, is a Dialog once Accessibility names it, even when a click brought it up.
+  const { deciding: _, ...told } = deciding;
+  expect(windowOpenings([{ t: 0, shown: [appWindow] }, { t: 1.2, shown: [appWindow, { ...told, dialog: 'dialog' }] }, { t: 3, shown: [appWindow] }], events)).toEqual([{ type: 'dialog', t: 1.2, end: 3, box: { x: 390, y: 82, width: 420, height: 176 } }]);
+  expect(windowOpenings([{ t: 0, shown: [appWindow] }, { t: 1.2, shown: [appWindow, told] }], events)).toEqual([{ type: 'menu', t: 1.2, box: { x: 390, y: 82, width: 420, height: 176 } }]);
 });
 
 test('Render draws the App windows showing at each moment, back to front, clipped to the Desktop where it is on the stage, with effects only around those over no other', () => {
@@ -4162,6 +4182,43 @@ test('in a Take of Apps, the Cursor glides to a click as long as the camera take
   const loose = notes.events.at(-1);
   expect(loose.t - loose.setOff).toBeLessThan(0.3);
 });
+
+test('in a Take of Apps, after a click brings up a Dialog, the next action the camera follows waits until the camera has rested on it', async () => {
+  const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] }, startedAt = Date.now(), edit = DEFAULT_STYLE;
+  // A sheet shows 0.1 s after the first click is released, and stays.
+  const sheet = { id: 11, layer: 0, x: 300, y: 28, width: 600, height: 400, radius: 10, dialog: 'sheet' };
+  const shown = () => {
+    const click = notes.events.find(event => event.type === 'click'), t = click && click.end + 0.1;
+    return click && (Date.now() - startedAt) / 1000 >= t ? [{ t: 0, shown: [appWindow] }, { t, shown: [appWindow, sheet] }] : [{ t: 0, shown: [appWindow] }];
+  };
+  const d = createAppDirector({ startedAt, fps: 120, speed: 8, helper: fakeHelper(textEdit(), { shown }), edit, viewport: desktopViewport }, notes);
+  await d.click({ x: 600, y: 300 });
+  await d.wait(0.2);
+  await d.click({ x: 700, y: 380 }, 50);
+  const [first, second] = notes.events.filter(event => event.type === 'click'), appeared = first.end + 0.1;
+  // The camera eases out to the sheet once the press is seen whole, then rests dialogRest before the Cursor sets off for the next click.
+  expect(second.setOff).toBeGreaterThan(appeared + edit.camera.dialogRest);
+  // Without the Dialog, a click a person's pause later sets off at once.
+  const plain = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] };
+  const p = createAppDirector({ startedAt: Date.now(), fps: 120, speed: 8, helper: fakeHelper(textEdit()), edit, viewport: desktopViewport }, plain);
+  await p.click({ x: 600, y: 300 });
+  await p.wait(0.2);
+  await p.click({ x: 700, y: 380 }, 50);
+  const [one, two] = plain.events.filter(event => event.type === 'click');
+  expect(two.setOff - one.end).toBeLessThan(edit.camera.dialogRest);
+}, 15_000);
+
+test('in a Take of Apps, an action in a window Accessibility gives before it shows waits for it to show, then for the camera to rest on it', async () => {
+  const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] }, startedAt = Date.now(), edit = DEFAULT_STYLE;
+  // The Fonts window, a dialog window, shows on the Desktop only 0.4 s into the Take, though its field is there from the start.
+  const fonts = { id: 20, layer: 3, x: 800, y: 100, width: 300, height: 400, radius: 10, dialog: 'dialog' };
+  const shown = () => (Date.now() - startedAt) / 1000 >= 0.4 ? [{ t: 0, shown: [appWindow] }, { t: 0.4, shown: [appWindow, fonts] }] : [{ t: 0, shown: [appWindow] }];
+  const d = createAppDirector({ startedAt, fps: 120, speed: 8, helper: fakeHelper(textEdit(), { shown }), edit, viewport: desktopViewport, apps: [TEXTEDIT] }, notes);
+  await d.click({ x: 600, y: 300 }, 50);
+  await d.type(d.app('TextEdit').window('Fonts').getByRole('textbox', { name: 'Size' }), '14');
+  const click = notes.events.filter(event => event.type === 'click')[1];
+  expect(click.setOff).toBeGreaterThan(0.4 + edit.camera.dialogRest);
+}, 15_000);
 
 test('the Director of a Take of Apps keeps time, says Lines, fast-forwards and focuses', async () => {
   const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] };
@@ -4617,7 +4674,7 @@ test('a key or combination names the macOS key code to post, the modifiers to ho
  * line boxes, the part of each of its lines without the spaces at either end, in reading order; `watched()` gives
  * them as the helper's answer at the end of a Take, a sample noted at each change.
  */
-function fakeHelper(windows, { covered = () => null, focused = { role: 'AXTextArea' }, titleBar = () => null, clicked = () => {}, sound = true, lag = 0 } = {}) {
+function fakeHelper(windows, { covered = () => null, focused = { role: 'AXTextArea' }, titleBar = () => null, clicked = () => {}, sound = true, lag = 0, shown = () => [] } = {}) {
   const refs = [], posted = [];
   const ref = element => { if (!refs.includes(element)) refs.push(element); return refs.indexOf(element); };
   const descendants = e => (e.children ?? []).flatMap(child => [child, ...descendants(child)]);
@@ -4709,6 +4766,8 @@ function fakeHelper(windows, { covered = () => null, focused = { role: 'AXTextAr
     watched: () => [...boxLog].map(([id, boxes]) => ({ id, boxes })),
     async request(message) {
       const [[kind, body]] = Object.entries(message);
+      // The windows over time so far, as the Timeline's `windows`.
+      if (kind === 'windowsSoFar') return shown();
       if (kind === 'windows') return windows.map(w => ({ ...summary(w), app: w.app ?? 0, focused: !!w.focused, main: !!(w.main ?? w.focused) }));
       if (kind === 'titleBar') return titleBar(refs[body.ref]);
       if (kind === 'find') {

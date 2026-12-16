@@ -212,7 +212,7 @@ function notBox(value) {
 const LOAD_TIMEOUT_S = 30;
 /** Milliseconds between checks of whether a page has finished loading, or a Dialog settled. */
 const LOAD_POLL_MS = 50;
-/** Seconds the camera waits for a Dialog coming in to settle: past the probe's longest wait for it (probe.js SETTLE_MAX_MS). */
+/** Seconds the camera waits for a Dialog coming in to settle: past the probe's longest wait for it (probe.js SETTLE_MAX_MS), and an App window's (desktop.js windowOpenings). */
 const DIALOG_SETTLE_S = 2.5;
 /** Seconds a fast-forward still running is taken to go on, so the Final's clock can place the moments inside it. */
 const RUNNING_S = 3600;
@@ -231,8 +231,8 @@ export const options = (value, key) => typeof value === 'number' ? { [key]: valu
  * noted in `notes`. `front()` is the Tab a focus target is in. `state.waited` turns true once the
  * Scenario first waits or acts, as every action waits; until then `opening()` is true, and a span that
  * hides something starts at 0, so it holds from the Take's first frame. `audible` names what is heard in its messages: the page, or the Apps (APPS).
- * `timelineSoFar()` gives a page Take's Timeline so far, as far as the camera needs it after a page
- * change or a Dialog (cameraFree), `edit` the camera and Tabs settings the first Edit will hold, and
+ * `timelineSoFar()` gives the Timeline so far, or a promise of it, as far as the camera needs it after a
+ * page change or a Dialog (cameraFree), `edit` the camera and Tabs settings the first Edit will hold, and
  * `stage` where Render will lay out the camera (stage.js cameraStage).
  */
 export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAULT_STYLE, stage, timelineSoFar = () => null }, notes, front) {
@@ -265,7 +265,7 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAU
    */
   async function cameraFree(ahead = edit.camera.lead) {
     for (const since = time(); ;) {
-      const sofar = timelineSoFar();
+      const sofar = await timelineSoFar();
       if (!sofar) return;
       const loading = sofar.events.find(event => event.type === 'navigate' && event.end === Infinity);
       if (loading) {

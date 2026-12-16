@@ -24,8 +24,10 @@ struct WindowAtSize: Hashable {
  * their real order across the Apps, and where.
  * A window counts once the frame shows something opaque inside it; its visible frame is its bounds, or
  * for a menu or any window above layer 0, what Accessibility finds inside them (AX.visibleFrame); its
- * corner radius is read once from the frame's alpha along its corner diagonals. Runs on the frames
- * queue, except Accessibility reads, which run on their own queue so a busy App cannot stall a frame.
+ * corner radius is read once from the frame's alpha along its corner diagonals; and what each window
+ * below the menus' layer is as a Dialog, a sheet, a dialog window or a standard window, as Accessibility
+ * tells it (AX.dialogKind, ADR 0021): a dialog a script or an alert runs shows above layer 0. Runs on the frames queue, except Accessibility reads, which run on their
+ * own queue so a busy App cannot stall a frame.
  */
 final class WindowTracker {
   /** Each App's index in the Take, by its process, and its Accessibility element. */
@@ -41,6 +43,11 @@ final class WindowTracker {
   private var attempts: [WindowAtSize: Int] = [:]
   private var states: [(t: Double, seen: [Seen])] = []
   private var everShown: Set<UInt32> = []
+  /** What each window below the menus' layer is as a Dialog, once Accessibility told, those being asked, and how often each was. */
+  private var kinds: [UInt32: String] = [:]
+  private var asking: Set<UInt32> = []
+  private var kindTries: [UInt32: Int] = [:]
+  private static let menus = Int(CGWindowLevelForKey(.popUpMenuWindow))
 
   init(pids: [pid_t], desktop: CGRect) {
     self.desktop = desktop
@@ -83,10 +90,11 @@ final class WindowTracker {
     // read, so a first window that leaves is still noted, and warned about.
     let shown = ours.filter { image.showsAnything(in: $0.bounds) || (everShown.contains($0.id) && !$0.bounds.intersects(desktop)) }
     everShown.formUnion(shown.map(\.id))
-    if states.last?.seen != shown { states.append((t, shown)) }
+    lock.lock(); if states.last?.seen != shown { states.append((t, shown)) }; lock.unlock()
     for window in shown {
       let sized = WindowAtSize(window)
       if window.layer != 0 { measureVisibleFrame(sized, window) }
+      if window.layer < WindowTracker.menus { classify(window) }
       lock.lock(); let known = radius[sized] != nil, frame = visibleFrame(window); lock.unlock()
       guard !known, let frame else { continue }
       let tries = (attempts[sized] ?? 0) + 1
@@ -108,18 +116,43 @@ final class WindowTracker {
   }
 
   /**
-   * The windows over time in Desktop points, back to front: each state from its `t` until the next,
-   * every window with its frame, layer and corner radius. Consecutive states that come out the same are one.
+   * Asks Accessibility what a window is as a Dialog, until it tells: a window still coming in may not be in
+   * the App's tree yet, or not at these bounds. One it never tells of within KIND_TRIES frames is none.
    */
-  func track() -> [[String: Any]] {
-    axQueue.sync {}
+  private func classify(_ window: Seen) {
+    lock.lock()
+    let tries = kindTries[window.id] ?? 0, ask = kinds[window.id] == nil && !asking.contains(window.id) && tries < WindowTracker.KIND_TRIES
+    if ask { asking.insert(window.id); kindTries[window.id] = tries + 1 }
+    lock.unlock()
+    guard ask else { return }
+    guard let app = ax.first(where: { apps[$0.key] == window.app })?.value else { lock.lock(); asking.remove(window.id); kinds[window.id] = ""; lock.unlock(); return }
+    let bounds = window.bounds
+    axQueue.async { [self] in
+      let kind = AX.dialogKind(app, at: bounds)
+      lock.lock(); asking.remove(window.id); if let kind { kinds[window.id] = kind }; lock.unlock()
+    }
+  }
+  private static let KIND_TRIES = 60
+
+  /**
+   * The windows over time in Desktop points, back to front: each state from its `t` until the next,
+   * every window with its frame, layer and corner radius, and one that is a sheet, a dialog window or a
+   * standard window with `dialog` naming which, framed by its bounds. Consecutive states that come out the
+   * same are one. `settled` waits for the Accessibility reads under way; the Director's read during the
+   * Take does not, and marks a window Accessibility has yet to tell of `deciding`.
+   */
+  func track(settled: Bool = true) -> [[String: Any]] {
+    if settled { axQueue.sync {} }
     lock.lock(); defer { lock.unlock() }
     var out: [[String: Any]] = [], last: [[String: Any]]? = nil
     for state in states {
       let shown = state.seen.map { window -> [String: Any] in
-        let sized = WindowAtSize(window), frame = visibleFrame(window) ?? window.bounds
-        return ["id": Int(window.id), "app": window.app, "layer": window.layer, "x": half(frame.minX - desktop.minX), "y": half(frame.minY - desktop.minY),
-                "width": half(frame.width), "height": half(frame.height), "radius": half(radius[sized] ?? 0)]
+        let sized = WindowAtSize(window), kind = kinds[window.id] ?? "", frame = kind.isEmpty ? visibleFrame(window) ?? window.bounds : window.bounds
+        let deciding = !settled && window.layer < WindowTracker.menus && kinds[window.id] == nil && (kindTries[window.id] ?? 0) < WindowTracker.KIND_TRIES
+        let seen: [String: Any] = ["id": Int(window.id), "app": window.app, "layer": window.layer, "x": half(frame.minX - desktop.minX), "y": half(frame.minY - desktop.minY),
+                                   "width": half(frame.width), "height": half(frame.height), "radius": half(radius[sized] ?? 0)]
+        if deciding { return seen.merging(["deciding": true]) { a, _ in a } }
+        return kind.isEmpty ? seen : seen.merging(["dialog": kind]) { a, _ in a }
       }
       if let last, NSArray(array: last).isEqual(to: shown) { continue }
       out.append(["t": (state.t * 1000).rounded() / 1000, "shown": shown])

@@ -2,7 +2,7 @@ import { ALIGNS, APPS, CORRECTION_PX, FINISH, clockOf, followMask, maskOptions, 
 import { hides } from './masks.js';
 import { appLocators, containersOf, elementRef, isAppLocator, isPassage, isAppWindow, resolveAll, resolveNow, resolveOne, resolveWindow, windowOf } from './app-locators.js';
 import { SEARCH_STEP, atEnd, passagePlace, placeOf, restSpots, rowsAway, scrollSteps, scrollsAlong, shownIn } from './app-scroll.js';
-import { titleBarSpot } from './desktop.js';
+import { titleBarSpot, windowOpenings, windowsAt } from './desktop.js';
 import { ease, landing, pauseMs, random, reach, scrollMs, typingDelays } from './motion.js';
 import { DEFAULT_STYLE } from './edit.js';
 import { cameraStage, layout } from './stage.js';
@@ -23,6 +23,8 @@ const PASSAGE_TURNS = 3;
 const FOUND_NOTHING = 'found nothing to scroll to';
 // How long a window clicked into may take to come in front, and how often the Director looks.
 const SWITCH_TIMEOUT_MS = 3000, SWITCH_POLL_MS = 50;
+/** How long the Director waits for the window an action lands in to show on the Desktop, in ms. */
+const SHOW_TIMEOUT_MS = 2000;
 // The widest a title bar's empty stretch counts as a target, in points: a person aims at a spot of it, not the whole bar.
 const TITLE_BAR_AIM = 24;
 const where = ({ x, y, width, height }) => `${Math.round(x)}, ${Math.round(y)}, ${Math.round(width)}×${Math.round(height)}`;
@@ -87,7 +89,10 @@ const NO_SOUND = 'has nothing to hear: this Mac records no Sound of Apps, since 
 export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 1, seed = 1, helper: desktop, apps = [], signal, switchTimeout = SWITCH_TIMEOUT_MS, edit = DEFAULT_STYLE, chrome = 0, viewport = null }, notes) {
   const { elements = [], masks = [], scrolls = [], searches = [] } = notes;
   Object.assign(notes, { elements, masks, scrolls, searches });
-  const clock = clockOf({ startedAt, voiced, audible: APPS }, notes, () => 0), { wait, time } = clock;
+  // The camera as Render will lay out the Final (stage.js cameraStage), with the chrome it draws; without a
+  // viewport the Director paces nothing by the camera.
+  const stage = viewport && cameraStage(layout(edit, viewport, chrome));
+  const clock = clockOf({ startedAt, voiced, audible: APPS, edit, stage, timelineSoFar: () => windowsSoFar() }, notes, () => 0), { wait, time } = clock;
   // Every request goes through it, so a web view's containers scroll as any other's.
   const helper = withWebViews(desktop), locators = appLocators(helper, apps);
   // The helper records the Apps' Sound unless this macOS cannot (`ready.sound` false).
@@ -113,10 +118,13 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     }
     cursor = { x: to.x, y: to.y };
   }
-  // `targeted` is false for an action the camera never takes as a target, as a hover. `following` tells
-  // the glide inside whether the camera follows the action it is for.
+  // `targeted` is false for an action the camera never takes as a target, as a hover. An action the camera
+  // follows first waits until the camera may take it after a Dialog (cameraFree): one the Cursor glides to
+  // sets off once the camera is free (`ahead` 0), any other comes `lead` later. `following` tells the glide
+  // inside whether the camera follows the action it is for.
   let following = false;
-  async function act({ focus: follow = true }, action, { targeted = true } = {}) {
+  async function act({ focus: follow = true }, action, { targeted = true, ahead } = {}) {
+    if (follow !== false && targeted) await clock.cameraFree(ahead);
     const start = time(), was = following;
     following = follow !== false && targeted;
     try {
@@ -128,11 +136,24 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
       if (follow === false) notes.wide.push({ start, end: time() });
     }
   }
-  // The camera as Render will lay out the Final (stage.js cameraStage), with the chrome it draws.
-  // The Timeline so far is the Desktop's, of `viewport` points, as one Tab; without a viewport the Director paces no glide by the camera.
-  const timelineSoFar = () => ({ viewport, tabs: [{ id: 0, opener: null, viewport }], windows: true, events: [...notes.events, ...scrolls.map(({ t, end }) => ({ type: 'scroll', t, end }))].map(event => ({ ...event, tab: 0 })) });
+  /**
+   * The Timeline so far, as far as the camera needs it: the Desktop's, of `viewport` points, as one Tab, with
+   * the Director's input, its scrolls, and the Dialogs and menus the Apps' windows showed (desktop.js
+   * windowOpenings) as the helper last told them (`windowsShown`); null without a viewport.
+   */
+  let windowsShown = [];
+  const timelineSoFar = () => viewport && ({
+    viewport, tabs: [{ id: 0, opener: null, viewport }], windows: true,
+    events: [...notes.events, ...scrolls.map(({ t, end }) => ({ type: 'scroll', t, end })), ...windowOpenings(windowsShown, notes.events, time())].map(event => ({ ...event, tab: 0 })),
+  });
+  /** The Timeline so far with the windows the helper shows now. */
+  async function windowsSoFar() {
+    if (!viewport) return null;
+    windowsShown = await helper.request({ windowsSoFar: {} }) ?? windowsShown;
+    return timelineSoFar();
+  }
   const { glideMs, cameraIn, seenWhole } = pressPace({
-    clock, edit, stage: viewport && cameraStage(layout(edit, viewport, chrome)), speed, rand,
+    clock, edit, stage, speed, rand,
     focus: notes.focus, wide: notes.wide, timelineSoFar, following: () => following && !!viewport,
   });
   /** How long the Cursor's glide from where it is to `to` takes, in ms, for `aim` (pressPace glideMs). */
@@ -151,8 +172,26 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     if (typeof target?.x === 'number' && typeof target?.y === 'number') return { box: { width: 0, height: 0, ...target }, text: {} };
     throw new Error(`d.${action} needs a locator of the App, such as d.page.getByRole('button', { name: 'Save' }), or a point { x, y } in Desktop points`);
   }
+  /**
+   * Waits until the window an App locator looks in shows on the Desktop, as the helper's windows tell, up to
+   * SHOW_TIMEOUT_MS: Accessibility gives a dialog's elements before the dialog shows, and nothing is done in a
+   * window still coming in. Returns whether it waited, after which the camera may first rest on a Dialog.
+   * A sheet slides out as it shows, so a window of the same size and left edge within its height counts.
+   */
+  async function windowShown(target) {
+    if (!viewport || !isAppLocator(target)) return false;
+    const { frame } = await windowOf(target) ?? {};
+    if (!frame) return false;
+    const at = window => Math.abs(window.x - frame.x) <= 1 && Math.abs(window.y - frame.y) <= frame.height && Math.abs(window.width - frame.width) <= 1 && Math.abs(window.height - frame.height) <= 1;
+    for (const since = Date.now(); ; await wait(SWITCH_POLL_MS)) {
+      await windowsSoFar();
+      if (windowsAt(windowsShown, Infinity).some(at)) return Date.now() - since >= SWITCH_POLL_MS;
+      if (Date.now() - since >= SHOW_TIMEOUT_MS) return true;
+    }
+  }
   /** Moves onto a target, landing a little off its center; returns its box, the size of its text (boxOf), where it landed and when the Cursor set off (`setOff`). */
   async function approach(target, duration, action) {
+    if (await windowShown(target) && following) await clock.cameraFree(0);
     const { box, text } = await boxOf(target, action);
     const land = box.width && box.height ? landing(box, rand) : box, at = { x: round(land.x), y: round(land.y) };
     const size = Math.min(box.width, box.height) || undefined, setOff = now();
@@ -186,7 +225,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     return act(rest, async () => {
       const { box, text, at, setOff } = await approach(target, duration, 'click');
       await clickAt(at, box, button, 'click', isAppLocator(target) && String(target), text, setOff);
-    });
+    }, { ahead: 0 });
   }
   /**
    * Brings a window in front as a person would: glides to an empty part of its title bar that shows on
@@ -207,7 +246,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
         if (Date.now() >= deadline) throw new Error(`${named} clicked the window's title bar at ${Math.round(at.x)}, ${Math.round(at.y)}, but the window did not come in front within ${switchTimeout} ms`);
         await wait(SWITCH_POLL_MS);
       }
-    });
+    }, { ahead: 0 });
   }
   async function key(keys, hold) {
     const { keyCode, modifiers } = macKeys(keys);
@@ -257,7 +296,12 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     const { msPerChar = 70 / speed, replace = false, ...rest } = options(opts, 'msPerChar');
     return act(rest, async () => {
       const focused = await hasFocus(target);
+      // Typing on a field the Cursor does not glide to takes the camera `lead` after it is free, as a shot does.
       if (!focused) await click(target, rest);
+      else {
+        await windowShown(target);
+        if (following) await clock.cameraFree();
+      }
       // The typing is noted on the field's box: the one the click just noted, or the focused field's own.
       const { box, fontSize } = focused ? await boxOf(target, 'type').then(({ box, text }) => ({ box, ...text })) : notes.events.at(-1);
       const chars = [...text], delays = typingDelays(text, msPerChar, rand);
@@ -279,7 +323,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
         else await helper.request({ text: chars[i] });
       }
       notes.events.push({ type: 'type', t, end: now(), box, ...(fontSize !== undefined && { fontSize }) });
-    });
+    }, { ahead: 0 });
   }
   function drag(from, to, opts) {
     const { duration, ...rest } = options(opts, 'duration');
@@ -300,7 +344,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
       } finally { await helper.request({ up: { x: to.x, y: to.y, button: 'left' } }); }
       notes.events.push({ type: 'drag', t, end: now(), from: { x: from.x, y: from.y }, to: { x: to.x, y: to.y }, ...(box && { box }), setOff });
       await seenWhole();
-    });
+    }, { ahead: 0 });
   }
   /**
    * Masks every element or passage `locator` matches from now until `end()` is called or the Take ends,

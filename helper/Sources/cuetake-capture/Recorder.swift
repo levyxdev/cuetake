@@ -37,7 +37,8 @@ struct Placement: Decodable {
  *                       Observer saw are the sidecar
  *   {"error": {...}}    then the helper exits
  * Once ready, a line with an `id` is a request of the Director's (Controller), answered with
- * {"id", "reply"} or, when it cannot be done, {"id", "failed": message}.
+ * {"id", "reply"} or, when it cannot be done, {"id", "failed": message}; `{"windowsSoFar": {}}` asks
+ * for the windows over time so far, as the sidecar's `windows`, so the Director sees the Dialogs that showed.
  * Closing stdin ends the Source and quits the Apps, as `stop` does.
  */
 final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
@@ -106,6 +107,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
       while let line = await lines.next() {
         guard let message = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] else { continue }
         if let id = message["id"] as? Int {
+          if message["windowsSoFar"] != nil { emit(["id": id, "reply": tracker?.track(settled: false) ?? []]); continue }
           do { emit(["id": id, "reply": try controller!.handle(message)]) }
           catch { emit(["id": id, "failed": (error as? Refusal)?.message ?? "\(error)"]) }
         }

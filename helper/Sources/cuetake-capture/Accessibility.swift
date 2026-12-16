@@ -121,6 +121,33 @@ enum AX {
 
   static func windows(_ app: AXUIElement) -> [AXUIElement] { value(app, kAXWindowsAttribute) as? [AXUIElement] ?? [] }
 
+  /**
+   * What the window of `app` at `bounds` (global points) is, as the camera tells Dialogs (ADR 0021): "sheet" for a
+   * sheet, "dialog" for a dialog window, "window" for a standard window, "" for anything else, such as a panel or a
+   * popover; nil while Accessibility shows no window or sheet there, as for a window still coming in. A sheet
+   * slides down as it shows, so a window or sheet of the same size and left edge within its height above or
+   * below counts as there.
+   */
+  static func dialogKind(_ app: AXUIElement, at bounds: CGRect) -> String? {
+    let at = { (element: AXUIElement) in
+      frame(element).map { abs($0.minX - bounds.minX) <= 1 && abs($0.minY - bounds.minY) <= bounds.height && abs($0.width - bounds.width) <= 1 && abs($0.height - bounds.height) <= 1 } ?? false
+    }
+    for window in windows(app) {
+      if at(window) {
+        if role(window) == kAXSheetRole { return "sheet" }
+        switch value(window, kAXSubroleAttribute) as? String {
+        case kAXStandardWindowSubrole: return "window"
+        case kAXDialogSubrole, kAXSystemDialogSubrole: return "dialog"
+        default: return ""
+        }
+      }
+      // A sheet is a child of the window it slides out of, not one of the App's windows.
+      let children = value(window, kAXChildrenAttribute) as? [AXUIElement] ?? []
+      if children.contains(where: { role($0) == kAXSheetRole && at($0) }) { return "sheet" }
+    }
+    return nil
+  }
+
   /** The element an attribute names, such as an element's parent; nil where it names none. */
   static func element(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
     guard let value = value(element, attribute), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
