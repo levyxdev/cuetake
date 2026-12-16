@@ -1,27 +1,37 @@
-// A silent tour of CueTake's effects and transitions on a made-up SaaS, Orbit, for checking the Final by eye:
-// the automatic camera, focus shots (timed, open and at a given zoom), a hidden then shown Cursor, hover,
-// typing (and typing over a field), a spark on each click, keycaps, a spotlight, highlights (multiply and
-// screen), blur and cover Masks that follow the page across a reload and one row of a list whose rows look
-// alike as it scrolls, a fast-forward with its badge, a page scroll and a scroll inside a list, a modal
-// dialog (beat 7) the camera eases out to show whole before zooming in on what is filled in it, with a menu
-// opening inside it within the zoom, then heads wide as it closes, a same-document route change, a drag, a
-// context menu, a full page load, a new Tab that fades in, its tab and the first with Orbit's favicon, a
-// switch back that presses the first tab in the bar after the camera goes wide, and a popup window that
-// scales in, framed whole with its chrome as a Dialog, and closes itself. It ends on the page that shows its
-// last outcome, GitHub connected in Settings. It needs no network.
+// One task in Orbit, a made-up SaaS, as a real user would do it, in about 45 seconds and with no Start or End
+// card: create a project, plan it and get its estimate, then rename the workspace. It is the Take a change to
+// the camera is checked on, so each beat shows a case the camera must handle, named below; and it is written
+// for the camera ADR 0022 describes: no `d.focus` follows a result, since the camera shows what an action
+// changed. What to look at in the Final:
 //
-// The Start and End cards come from the Edit, not the Scenario: after `record`, copy showcase-logo.svg into
-// the Take as styles/logo.svg, add these to its edit.json and `render` again:
-//   "startCard": { "css": "start-card", "html": "<h1>Orbit</h1><p>A tour of the workspace, recorded with CueTake</p>", "logo": "styles/logo.svg" },
-//   "endCard": { "css": "end-card", "html": "<h1>Ship with Orbit</h1><code>app.orbit.dev</code><a>Start free</a>", "logo": "styles/logo.svg" }
+// 1. The opening: the Overview, wide.
+// 2. A Dialog: New project is clicked at the top right and the Dialog opens in the middle, far from it. The
+//    camera frames the whole Dialog in one move, and moves into it at most once more, for the name typed into
+//    it and the Template menu opening inside it below its button, a near Target it reaches without going
+//    wide. The Cursor fades while the name is typed.
+// 3. A page that changes whole: Create project closes the Dialog and routes to the new project's board
+//    without a reload. The camera is wide for the board.
+// 4. Changes beside an action, and a Shortcut: two tasks typed into Backlog, each added with Enter, whose
+//    keycaps show. Each new card shows under the field typed into, in the same View.
+// 5. Two clicks in one place with a load between: Estimate with AI, a fast-forwarded wait with its badge, the
+//    estimate in the same card, a phrase of it highlighted, then Set due date on the same button. The camera
+//    stays where it is across the wait, however long, rather than going wide and back in, and the Cursor's
+//    short glide back to the button, away from the View's edges, moves nothing.
+// 6. A drag: a new task to In progress, its box the whole board, seen wide, with where the card landed.
+// 7. A scroll: down to the Activity log, which lists what was just done, seen wide.
+// 8. A full page load, with `focus: false`: Settings in the sidebar is clicked wide; the slow server's wait
+//    is fast-forwarded without a badge, and the account's email is blurred on both pages.
+// 9. A far change: the workspace renamed and saved, with the toast at the top right, far from Save at the
+//    bottom of the panel. The camera shows the Save click, then the toast; the API key stays covered.
+// 10. The ending: the camera back wide on Settings, the toast still up.
 //
-// example.com only supplies a stable HTTPS origin: prepare() answers each of its pages with a fixture.
+// example.com only supplies a stable HTTPS origin: prepare() answers each of its pages with a fixture, so
+// it needs no network.
 export const config = {
   name: 'showcase',
   url: 'https://example.com',
   frame: { url: 'app.orbit.dev' },
   clickEffect: { draw: 'spark' },
-  tabs: { transition: { fade: 0.35 } },
 };
 
 // Orbit's logo, small enough for a favicon, which every page names.
@@ -41,154 +51,101 @@ const css = `<link rel="icon" href="${favicon}"><style>
   .me { margin-top: auto; padding: 12px; border-radius: 10px; background: #1e293b; font-size: 13px }
   .me b { display: block; color: white; font-size: 14px }
   main { padding: 26px 40px 60px }
-  .top { display: flex; align-items: center; gap: 14px; margin-bottom: 26px }
-  .search { flex: 1; max-width: 460px; position: relative }
-  .search input { width: 100%; padding: 10px 14px; border: 1px solid #e2e8f0; border-radius: 10px; background: white; font: inherit }
-  .search kbd { position: absolute; right: 10px; top: 9px; font: 12px system-ui; color: #64748b; border: 1px solid #e2e8f0; border-radius: 6px; padding: 1px 6px }
+  .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; margin-bottom: 26px }
   .primary { padding: 10px 16px; border: 0; border-radius: 10px; background: #4f46e5; color: white; font-weight: 600 }
+  .primary:disabled { background: #a5b4fc; cursor: default }
   .ghost { padding: 10px 16px; border: 1px solid #e2e8f0; border-radius: 10px; background: white; font-weight: 600 }
-  h1 { margin: 0 0 4px; font-size: 28px } .sub { margin: 0 0 22px; color: #64748b }
+  h1 { margin: 0 0 4px; font-size: 28px } .sub { margin: 0; color: #64748b }
   h2 { margin: 0 0 14px; font-size: 18px }
   .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 26px }
   .stat { padding: 18px; border-radius: 14px; background: white; box-shadow: 0 1px 2px #0f172a14 }
-  .stat span { color: #64748b; font-size: 13px; display: flex; align-items: center; gap: 6px }
+  .stat span { color: #64748b; font-size: 13px }
   .stat strong { display: block; font-size: 28px; margin-top: 4px }
   .stat em { font-style: normal; font-size: 13px; color: #059669 }
-  .info { position: relative; width: 18px; height: 18px; border-radius: 50%; border: 0; background: #e2e8f0; color: #475569; font: 700 11px system-ui; cursor: help }
-  .tip { position: absolute; left: 50%; top: 26px; transform: translateX(-50%); width: 220px; padding: 10px 12px; border-radius: 10px; background: #0f172a; color: white; font: 13px/1.4 system-ui; text-align: left; opacity: 0; pointer-events: none; transition: opacity .15s; z-index: 5 }
-  .info:hover .tip { opacity: 1 }
-  .grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px; margin-bottom: 26px }
   .panel { padding: 20px; border-radius: 14px; background: white; box-shadow: 0 1px 2px #0f172a14 }
   table { width: 100%; border-collapse: collapse; font-size: 14px }
   th { text-align: left; color: #64748b; font-weight: 500; padding: 8px 6px; border-bottom: 1px solid #e2e8f0 }
-  td { padding: 10px 6px; border-bottom: 1px solid #f1f5f9 }
+  td { padding: 12px 6px; border-bottom: 1px solid #f1f5f9 }
   .pill { padding: 2px 8px; border-radius: 99px; font-size: 12px; background: #eef2ff; color: #4338ca }
   .pill.ok { background: #ecfdf5; color: #047857 }
-  .bar { height: 8px; border-radius: 99px; background: #eef2ff; overflow: hidden; margin: 14px 0 6px; display: none }
-  .bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #6366f1, #ec4899); transition: width 12s linear }
-  .report { display: none; margin-top: 14px; padding: 14px; border-radius: 10px; background: #f8fafc; border: 1px solid #e2e8f0 }
-  .report p { margin: 4px 0 0; color: #334155 }
-  .dark { padding: 22px; border-radius: 14px; background: #0b1020; color: #e2e8f0 }
-  .dark h2 { color: white } .dark p { color: #94a3b8; margin: 0 0 14px }
-  pre { margin: 0; padding: 16px; border-radius: 10px; background: #111833; font: 14px/1.7 ui-monospace, Menlo, monospace; color: #c7d2fe; white-space: pre-wrap }
-  .log { height: 260px; overflow: auto; border: 1px solid #f1f5f9; border-radius: 10px }
-  .log div { padding: 10px 14px; border-bottom: 1px solid #f1f5f9; font-size: 14px }
-  .log div b { color: #4338ca }
-  .palette { position: fixed; inset: 0; display: none; place-items: start center; padding-top: 140px; background: #0f172a66; z-index: 20 }
-  .palette.open { display: grid }
-  .palette .box { width: 560px; border-radius: 14px; background: white; box-shadow: 0 30px 80px #0f172a55; overflow: hidden }
-  .palette input { width: 100%; padding: 18px 20px; border: 0; border-bottom: 1px solid #e2e8f0; font: 17px system-ui; outline: none }
-  .palette li { list-style: none; padding: 12px 20px; display: flex; justify-content: space-between }
-  .palette li.sel { background: #eef2ff; color: #3730a3 }
-  .palette ul { margin: 0; padding: 6px 0 }
-  .palette small { color: #94a3b8 }
-  dialog { width: 480px; padding: 28px; border: 0; border-radius: 16px; box-shadow: 0 30px 80px #0f172a55; overflow: visible }
-  dialog::backdrop { background: #0f172a66 }
-  dialog .field input { width: 100% }
-  dialog .select { display: inline-block }
-  dialog .actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 8px }
-  .me { cursor: pointer }
-  .account { position: absolute; left: 16px; right: 16px; bottom: 96px; display: none; padding: 6px; border-radius: 10px; background: white; box-shadow: 0 16px 40px #0f172a55; z-index: 40 }
-  .account button { display: block; width: 100%; padding: 8px 10px; border: 0; border-radius: 6px; background: none; color: #0f172a; text-align: left }
-  .account button:hover { background: #eef2ff }
-  .board { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px }
+  .crumbs { color: #64748b; font-size: 14px; margin-bottom: 4px }
+  .estimate { width: 400px; flex: none }
+  .estimate p { margin: 6px 0 14px; color: #334155; font-size: 14px; min-height: 42px }
+  .bar { height: 8px; border-radius: 99px; background: #eef2ff; overflow: hidden; margin: -6px 0 14px; display: none }
+  .bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #6366f1, #ec4899); transition: width 8s linear }
+  .board { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin-bottom: 26px }
   .col { min-height: 520px; padding: 14px; border-radius: 14px; background: #eef0f6 }
   .col h3 { margin: 0 0 12px; font-size: 14px; color: #475569; display: flex; justify-content: space-between }
+  .col input { width: 100%; padding: 10px 12px; margin-bottom: 10px; border: 1px dashed #94a3b8; border-radius: 10px; background: #f8fafc; font: inherit }
   .card { padding: 14px; margin-bottom: 10px; border-radius: 10px; background: white; box-shadow: 0 1px 2px #0f172a1f; cursor: grab; user-select: none }
   .card small { display: block; color: #64748b; margin-top: 4px }
   .card.ghost-drag { position: fixed; pointer-events: none; transform: rotate(2deg); box-shadow: 0 18px 40px #0f172a33; cursor: grabbing; z-index: 30 }
   .card.placeholder { opacity: .35 }
   /* While a card is held, the hand is closed wherever it is, over the card it lifted too. */
   body.dragging, body.dragging * { cursor: grabbing }
-  .menu { position: fixed; display: none; width: 190px; padding: 6px; border-radius: 10px; background: white; box-shadow: 0 16px 40px #0f172a33; z-index: 40 }
-  .menu button { display: block; width: 100%; padding: 8px 10px; border: 0; border-radius: 6px; background: none; text-align: left }
-  .menu button:hover { background: #eef2ff }
-  .toast { position: fixed; top: 22px; right: 24px; display: none; padding: 14px 18px; border-radius: 12px; background: #0f172a; color: white; box-shadow: 0 16px 40px #0f172a40; z-index: 50 }
+  .log div { padding: 12px 4px; border-bottom: 1px solid #f1f5f9; font-size: 14px }
+  .log div small { color: #94a3b8; margin-left: 6px }
+  dialog { width: 480px; padding: 28px; border: 0; border-radius: 16px; box-shadow: 0 30px 80px #0f172a55; overflow: visible }
+  dialog::backdrop { background: #0f172a66 }
+  dialog .sub { margin-bottom: 18px }
+  dialog .field input { width: 100% }
+  dialog .actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 8px }
   .field { margin-bottom: 18px } .field label { display: block; font-weight: 600; font-size: 14px; margin-bottom: 6px }
   .field input { width: 420px; padding: 10px 14px; border: 1px solid #cbd5e1; border-radius: 10px; font: inherit }
-  .row { display: flex; align-items: center; justify-content: space-between; width: 520px; padding: 14px 0; border-top: 1px solid #f1f5f9 }
-  .switch { width: 46px; height: 26px; border: 0; border-radius: 99px; background: #cbd5e1; position: relative; transition: background .2s }
-  .switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: white; transition: left .2s }
-  .switch[aria-checked=true] { background: #4f46e5 } .switch[aria-checked=true]::after { left: 23px }
-  .select { position: relative } .select > button { min-width: 160px; text-align: left }
-  .select ul { position: absolute; right: 0; top: 46px; margin: 0; padding: 6px; width: 180px; list-style: none; border-radius: 10px; background: white; box-shadow: 0 16px 40px #0f172a33; display: none; z-index: 10 }
+  .select { position: relative; display: inline-block } .select > button { min-width: 160px; text-align: left }
+  .select ul { position: absolute; left: 0; top: 46px; margin: 0; padding: 6px; width: 180px; list-style: none; border-radius: 10px; background: white; box-shadow: 0 16px 40px #0f172a33; display: none; z-index: 10 }
   .select li { padding: 8px 10px; border-radius: 6px; cursor: pointer } .select li:hover { background: #eef2ff }
-  .status { display: none; margin-left: 12px; color: #047857; font-weight: 600 }
+  .row { display: flex; align-items: center; justify-content: space-between; width: 560px; padding: 14px 0; border-top: 1px solid #f1f5f9 }
+  .row code { padding: 6px 10px; border-radius: 8px; background: #f1f5f9; font: 13px ui-monospace, Menlo, monospace }
+  .switch { width: 46px; height: 26px; border: 0; border-radius: 99px; background: #4f46e5; position: relative }
+  .switch::after { content: ''; position: absolute; top: 3px; left: 23px; width: 20px; height: 20px; border-radius: 50%; background: white }
+  .toast { position: fixed; top: 22px; right: 24px; display: none; padding: 14px 18px; border-radius: 12px; background: #0f172a; color: white; box-shadow: 0 16px 40px #0f172a40; z-index: 50 }
 </style>`;
 
 const sidebar = active => `<aside>
   <div class="logo"><i></i>Orbit</div>
   <a href="/" data-route class="${active === 'overview' ? 'on' : ''}">Overview</a>
-  <a href="/board" data-route class="${active === 'board' ? 'on' : ''}">Board</a>
   <a href="/settings" class="${active === 'settings' ? 'on' : ''}">Settings</a>
-  <div class="me" role="button" aria-label="Account"><b>Ada Lovelace</b><span class="email">ada.lovelace@orbit.dev</span></div>
-  <div class="account" id="account" role="menu"><button role="menuitem">Profile</button><button role="menuitem">Switch workspace</button><button role="menuitem">Sign out</button></div>
+  <div class="me"><b>Ada Lovelace</b><span class="email">ada.lovelace@orbit.dev</span></div>
 </aside>`;
 
-// Each entry names its author by email, so the rows look alike; the Scenario covers one of them, .guest.
-const activity = Array.from({ length: 28 }, (_, i) => {
-  const who = ['mira', 'jonas', 'ada', 'kenji', 'lea', 'omar', 'priya'][i % 7];
-  const what = ['opened', 'reviewed', 'commented on', 'closed', 'merged'][i % 5];
-  return `<div><b${i === 3 ? ' class="guest"' : ''}>${who}.${10 + i}@orbit.dev</b> ${what} #${500 - i * 3} · ${i + 2}h ago</div>`;
-}).join('');
+const projects = [['Web app', 'Mira', 18, 'On track'], ['API v2', 'Kenji', 11, 'On track'], ['Billing', 'Jonas', 9, 'At risk'], ['Design system', 'Lea', 14, 'On track'], ['Docs refresh', 'Omar', 6, 'Shipped']];
 
 const overview = `<section id="overview">
   <div class="top">
-    <div class="search"><input id="q" placeholder="Search releases…" aria-label="Search releases"><kbd>⌘K</kbd></div>
-    <button class="ghost">Invite</button><button class="primary" id="new">New project</button>
+    <div><h1>Good morning, Ada</h1><p class="sub">Here is how the Orbit workspace is moving this week.</p></div>
+    <button class="primary" id="new">New project</button>
   </div>
-  <h1 id="hello">Good morning, Ada</h1>
-  <p class="sub">Here is how the Orbit workspace is moving this week.</p>
   <div class="stats">
-    <div class="stat"><span>Active projects</span><strong id="projects">12</strong><em>+2 this week</em></div>
+    <div class="stat"><span>Active projects</span><strong>5</strong><em>+1 this week</em></div>
     <div class="stat"><span>Open tasks</span><strong>48</strong><em>−6 since Monday</em></div>
-    <div class="stat" id="cycle"><span>Cycle time <button class="info" aria-label="About cycle time">?<span class="tip">Median time from a task starting to it shipping, over the last 30 days.</span></button></span><strong>3.2 days</strong><em>−0.8 days</em></div>
+    <div class="stat"><span>Cycle time</span><strong>3.2 days</strong><em>−0.8 days</em></div>
     <div class="stat"><span>Deploys</span><strong>164</strong><em>+21%</em></div>
   </div>
-  <div class="grid">
-    <div class="panel"><h2>Releases</h2>
-      <table><thead><tr><th>Version</th><th>Owner</th><th>Status</th><th>Shipped</th></tr></thead><tbody id="releases">
-        <tr><td>v2.6.0</td><td>Mira</td><td><span class="pill">In review</span></td><td>—</td></tr>
-        <tr><td>v2.5.2</td><td>Jonas</td><td><span class="pill ok">Live</span></td><td>Dec 8</td></tr>
-        <tr><td>v2.5.1</td><td>Kenji</td><td><span class="pill ok">Live</span></td><td>Dec 2</td></tr>
-        <tr><td>v2.5.0</td><td>Ada</td><td><span class="pill ok">Live</span></td><td>Nov 27</td></tr>
-        <tr><td>v2.4.3</td><td>Lea</td><td><span class="pill ok">Live</span></td><td>Nov 18</td></tr>
-        <tr><td>v2.4.2</td><td>Omar</td><td><span class="pill ok">Live</span></td><td>Nov 11</td></tr>
-      </tbody></table>
-    </div>
-    <div class="panel"><h2>Weekly report</h2>
-      <p class="sub" style="margin:0">Summarize this week's shipping across every project.</p>
-      <button class="primary" id="gen" style="margin-top:14px">Generate weekly report</button>
+  <div class="panel"><h2>Projects</h2>
+    <table><thead><tr><th>Project</th><th>Lead</th><th>Open tasks</th><th>Status</th></tr></thead><tbody>
+      ${projects.map(([name, lead, open, status]) => `<tr><td>${name}</td><td>${lead}</td><td>${open}</td><td><span class="pill${status === 'At risk' ? '' : ' ok'}">${status}</span></td></tr>`).join('')}
+    </tbody></table>
+  </div>
+</section>`;
+
+// The project's page, which Create project routes to: its board, an estimate beside its name, and what was done in it.
+const project = `<section id="project" hidden>
+  <div class="top">
+    <div><div class="crumbs">Projects /</div><h1 id="p-name"></h1><p class="sub" id="p-sub"></p></div>
+    <div class="panel estimate"><b>Delivery estimate</b>
+      <p id="est-text">Orbit AI predicts when the project ships from the team's pace.</p>
       <div class="bar" id="bar"><i></i></div>
-      <div class="report" id="report" role="region" aria-label="Report"><b>Week 49 summary</b>
-        <p>Shipping velocity is up 18% week over week, with 7 releases and no rollbacks.</p></div>
+      <button class="primary" id="est">Estimate with AI</button>
     </div>
   </div>
-  <div class="grid">
-    <div class="dark" id="api"><h2>API access</h2>
-      <p>Call the Orbit API from your scripts with a workspace key.</p>
-      <pre id="snippet">curl https://api.orbit.dev/v1/projects \\
-  -H "Authorization: Bearer <span class="key">sk_live_51Hq8ZtLkq2Xw9vR7mPq</span>"</pre>
-    </div>
-    <div class="panel"><h2>Activity</h2><div class="log" id="log">${activity}<div id="oldest"><b>Ada</b> created the Orbit workspace · 3 weeks ago</div></div></div>
-  </div>
-</section>`;
-
-const cards = (list, col) => list.map(([title, meta]) => `<div class="card" data-col="${col}"><b>${title}</b><small>${meta}</small></div>`).join('');
-const board = `<section id="board" hidden>
-  <div class="top"><h1 style="margin:0">Board</h1></div>
   <div class="board">
-    <div class="col" data-col="backlog"><h3>Backlog <span>3</span></h3>${cards([['Onboarding emails', 'Growth · Lea'], ['Pricing page', 'Web · Omar'], ['Audit log export', 'Platform · Kenji']], 'backlog')}</div>
-    <div class="col" data-col="doing"><h3>In progress <span>2</span></h3>${cards([['SSO for teams', 'Platform · Ada'], ['Faster search', 'Core · Mira']], 'doing')}</div>
-    <div class="col" data-col="done"><h3>Done <span>2</span></h3>${cards([['Dark mode', 'Web · Jonas'], ['Usage alerts', 'Core · Priya']], 'done')}</div>
+    <div class="col" data-col="Backlog"><h3>Backlog <span></span></h3><input id="task" placeholder="Add a task…" aria-label="New task" autocomplete="off"><div class="card"><b>Write the brief</b><small>Ada</small></div></div>
+    <div class="col" data-col="In progress"><h3>In progress <span></span></h3></div>
+    <div class="col" data-col="Done"><h3>Done <span></span></h3><div class="card"><b>Kickoff call</b><small>Ada</small></div></div>
   </div>
-  <div class="menu" id="menu" role="menu"><button role="menuitem">Open</button><button role="menuitem">Duplicate</button><button role="menuitem">Copy link</button><button role="menuitem">Archive</button></div>
+  <div class="panel" id="activity" role="region" aria-label="Activity"><h2>Activity</h2><div class="log" id="log"></div></div>
 </section>`;
-
-const palette = `<div class="palette" id="palette"><div class="box" role="dialog" aria-modal="true" aria-label="Command palette">
-  <input id="cmd" placeholder="Type a command or search…" aria-label="Command">
-  <ul id="cmds"><li data-go="/board">Go to Board <small>G B</small></li><li data-go="/">Go to Overview <small>G O</small></li><li data-go="/settings">Open Settings <small>G S</small></li><li>Generate weekly report <small>R</small></li><li>Invite a teammate <small>I</small></li></ul>
-</div></div>`;
 
 // A modal dialog, centered over the Overview, with a menu of its own.
 const newProject = `<dialog id="newProject" aria-labelledby="np-title"><form method="dialog">
@@ -199,52 +156,57 @@ const newProject = `<dialog id="newProject" aria-labelledby="np-title"><form met
   <div class="actions"><button type="button" class="ghost" id="np-cancel">Cancel</button><button class="primary">Create project</button></div>
 </form></dialog>`;
 
-// The sidebar's account card opens its menu above it, on every page.
-const accountScript = `<script>
-  document.querySelector('.me').onclick = () => { const m = document.querySelector('#account'); m.style.display = m.style.display === 'block' ? 'none' : 'block'; };
-  document.querySelector('#account').onclick = () => document.querySelector('#account').style.display = 'none';
-</script>`;
-
 const appScript = `<script>
   const $ = s => document.querySelector(s);
   const show = path => {
-    const onBoard = path === '/board';
-    $('#overview').hidden = onBoard; $('#board').hidden = !onBoard;
+    const inProject = path.startsWith('/projects/');
+    $('#overview').hidden = inProject; $('#project').hidden = !inProject;
     document.querySelectorAll('[data-route]').forEach(a => a.classList.toggle('on', a.getAttribute('href') === path));
     scrollTo(0, 0);
   };
   const go = path => { history.pushState({}, '', path); show(path); };
   document.querySelectorAll('[data-route]').forEach(a => a.onclick = e => { e.preventDefault(); go(a.getAttribute('href')); });
   addEventListener('popstate', () => show(location.pathname));
-  show(location.pathname);
+
+  const log = text => $('#log').insertAdjacentHTML('afterbegin', '<div><b>Ada</b> ' + text + '<small>just now</small></div>');
+  const counts = () => document.querySelectorAll('.col').forEach(c => c.querySelector('h3 span').textContent = c.querySelectorAll('.card:not(.ghost-drag)').length);
+  counts();
 
   const np = $('#newProject'), npList = np.querySelector('.select ul');
   $('#new').onclick = () => { $('#np-name').value = ''; np.showModal(); };
   $('#np-template').onclick = () => npList.style.display = npList.style.display === 'block' ? 'none' : 'block';
   npList.querySelectorAll('li').forEach(li => li.onclick = () => { $('#np-template').textContent = li.textContent + ' ▾'; npList.style.display = 'none'; });
   $('#np-cancel').onclick = () => np.close();
-  np.querySelector('form').onsubmit = () => $('#projects').textContent = +$('#projects').textContent + 1;
+  np.querySelector('form').onsubmit = () => {
+    const name = $('#np-name').value.trim(), template = $('#np-template').textContent.replace(' ▾', '');
+    $('#p-name').textContent = name; $('#p-sub').textContent = template + ' · created just now by Ada';
+    log('created ' + name);
+    go('/projects/' + name.toLowerCase().replace(/\\W+/g, '-'));
+  };
+  show(location.pathname);
 
-  $('#q').oninput = e => document.querySelectorAll('#releases tr').forEach(tr => tr.hidden = !tr.cells[0].textContent.includes(e.target.value.trim()));
-
-  $('#gen').onclick = () => {
-    $('#gen').disabled = true; $('#gen').textContent = 'Generating…';
-    $('#bar').style.display = 'block'; requestAnimationFrame(() => requestAnimationFrame(() => $('#bar i').style.width = '100%'));
-    setTimeout(() => { $('#bar').style.display = 'none'; $('#report').style.display = 'block'; $('#gen').textContent = 'Report ready'; }, 12000);
+  // Enter adds the task typed in Backlog's field, under the field, which keeps focus for the next.
+  $('#task').onkeydown = e => {
+    const title = e.target.value.trim(); if (e.key !== 'Enter' || !title) return;
+    e.target.insertAdjacentHTML('afterend', '<div class="card"><b>' + title + '</b><small>Ada</small></div>');
+    e.target.value = ''; log('added ' + title); counts();
   };
 
-  const pal = $('#palette'), items = () => [...document.querySelectorAll('#cmds li')].filter(li => !li.hidden);
-  const mark = () => items().forEach((li, i) => li.classList.toggle('sel', i === 0));
-  addEventListener('keydown', e => {
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); pal.classList.add('open'); $('#cmd').value = ''; items(); document.querySelectorAll('#cmds li').forEach(li => li.hidden = false); mark(); $('#cmd').focus(); }
-    else if (e.key === 'Escape') { pal.classList.remove('open'); $('#menu').style.display = 'none'; }
-  });
-  $('#cmd').oninput = e => { const q = e.target.value.toLowerCase(); document.querySelectorAll('#cmds li').forEach(li => li.hidden = !li.textContent.toLowerCase().includes(q)); mark(); };
-  $('#cmd').onkeydown = e => { if (e.key === 'Enter') { const li = items()[0]; pal.classList.remove('open'); if (li?.dataset.go) go(li.dataset.go); } };
+  // The estimate loads in the card, then the same button sets the due date it gives.
+  $('#est').onclick = () => {
+    const button = $('#est');
+    if (button.dataset.due) { button.textContent = '✓ Due ' + button.dataset.due; button.disabled = true; log('set the due date to ' + button.dataset.due); return; }
+    button.disabled = true; button.textContent = 'Estimating…';
+    $('#bar').style.display = 'block'; requestAnimationFrame(() => requestAnimationFrame(() => $('#bar i').style.width = '100%'));
+    setTimeout(() => {
+      $('#bar').style.display = 'none';
+      $('#est-text').textContent = $('#p-name').textContent + ' ships in about 6 days, by Dec 22, at the team’s current pace.';
+      button.dataset.due = 'Dec 22'; button.textContent = 'Set due date'; button.disabled = false;
+    }, 8000);
+  };
 
-  // Cards drag between columns with the pointer, and a right click opens their menu.
-  let drag = null, target = null;
-  const counts = () => document.querySelectorAll('.col').forEach(c => c.querySelector('h3 span').textContent = c.querySelectorAll('.card:not(.ghost-drag)').length);
+  // Cards drag between columns with the pointer.
+  let drag = null;
   document.addEventListener('mousedown', e => {
     const card = e.target.closest('.card'); if (!card || e.button !== 0) return;
     const r = card.getBoundingClientRect();
@@ -256,81 +218,33 @@ const appScript = `<script>
   document.addEventListener('mouseup', e => {
     if (!drag) return;
     const col = document.elementFromPoint(e.clientX, e.clientY)?.closest('.col');
-    if (col) col.append(drag.card);
+    if (col && col !== drag.card.closest('.col')) { col.append(drag.card); log('moved ' + drag.card.querySelector('b').textContent + ' to ' + col.dataset.col); }
     drag.card.classList.remove('placeholder'); drag.ghost.remove(); drag = null; document.body.classList.remove('dragging'); counts();
   });
-  document.addEventListener('contextmenu', e => {
-    const card = e.target.closest('.card'); if (!card) return;
-    e.preventDefault(); target = card;
-    const m = $('#menu'); m.style.left = e.clientX + 4 + 'px'; m.style.top = e.clientY + 4 + 'px'; m.style.display = 'block';
-  });
-  $('#menu').onclick = e => {
-    const b = e.target.closest('button'); if (!b) return; $('#menu').style.display = 'none';
-    if (b.textContent === 'Duplicate') { const copy = target.cloneNode(true); copy.querySelector('b').textContent += ' (copy)'; copy.id = 'copy'; target.after(copy); counts(); }
-  };
 </script>`;
 
-const app = `<!doctype html><title>Orbit</title>${css}<div class="app">${sidebar('overview')}<main>${overview}${board}</main></div>${palette}${newProject}${accountScript}${appScript}`;
+const app = `<!doctype html><title>Orbit</title>${css}<div class="app">${sidebar('overview')}<main>${overview}${project}</main></div>${newProject}${appScript}`;
 
 const settings = `<!doctype html><title>Settings · Orbit</title>${css}<div class="app">${sidebar('settings')}<main>
-  <h1>Workspace settings</h1><p class="sub">Changes apply to everyone in the workspace.</p>
+  <h1>Workspace settings</h1><p class="sub" style="margin-bottom:22px">Changes apply to everyone in the workspace.</p>
   <div class="panel" style="max-width:640px">
-    <div class="field"><label for="name">Workspace name</label><input id="name" value="Orbit Labs"></div>
-    <div class="row"><div><b>Weekly digest</b><br><small style="color:#64748b">Email a summary every Monday.</small></div><button class="switch" role="switch" aria-checked="false" aria-label="Weekly digest"></button></div>
-    <div class="row"><div><b>Theme</b><br><small style="color:#64748b">How Orbit looks for new members.</small></div>
-      <div class="select"><button class="ghost" id="theme">System ▾</button><ul role="listbox"><li role="option">System</li><li role="option">Light</li><li role="option">Dark</li></ul></div></div>
-    <div class="row"><div><b>GitHub</b><br><small style="color:#64748b">Link pull requests to tasks.</small></div><div><button class="ghost" id="connect">Connect GitHub</button><span class="status" id="gh"></span></div></div>
-    <div class="row"><div><b>Developer docs</b><br><small style="color:#64748b">Guides for the API and the CLI.</small></div><a class="ghost" href="/docs" target="_blank" style="text-decoration:none;color:inherit">Read the docs</a></div>
+    <div class="field"><label for="name">Workspace name</label><input id="name" value="Orbit Labs" autocomplete="off"></div>
+    <div class="row"><div><b>API key</b><br><small style="color:#64748b">For scripts that call the Orbit API.</small></div><code class="key">sk_live_51Hq8ZtLkq2Xw9vR7mPq</code></div>
+    <div class="row"><div><b>Weekly digest</b><br><small style="color:#64748b">Email a summary every Monday.</small></div><button class="switch" role="switch" aria-checked="true" aria-label="Weekly digest"></button></div>
+    <div class="row"><div><b>Members</b><br><small style="color:#64748b">Everyone who can see the workspace.</small></div><span>7 people</span></div>
     <div style="margin-top:18px"><button class="primary" id="save">Save changes</button></div>
   </div>
 </main></div>
-<div class="toast" role="status" id="toast">✓ Settings saved for <b id="saved"></b></div>
-${accountScript}
+<div class="toast" role="status" id="toast">✓ Workspace renamed to <b id="saved"></b></div>
 <script>
   const $ = s => document.querySelector(s);
-  $('.switch').onclick = e => e.currentTarget.setAttribute('aria-checked', e.currentTarget.getAttribute('aria-checked') !== 'true');
-  $('#theme').onclick = () => { const ul = $('.select ul'); ul.style.display = ul.style.display === 'block' ? 'none' : 'block'; };
-  document.querySelectorAll('.select li').forEach(li => li.onclick = () => { $('#theme').textContent = li.textContent + ' ▾'; $('.select ul').style.display = 'none'; });
-  $('#save').onclick = () => { $('#saved').textContent = $('#name').value; $('#toast').style.display = 'block'; setTimeout(() => $('#toast').style.display = 'none', 6000); };
-  $('#connect').onclick = () => window.open('/connect', 'connect', 'popup,width=460,height=520');
-  addEventListener('message', e => { if (e.origin !== location.origin) return; $('#connect').style.display = 'none'; $('#gh').textContent = '✓ Connected as ' + e.data.user; $('#gh').style.display = 'inline'; });
+  $('#save').onclick = () => { $('#saved').textContent = $('#name').value; $('#toast').style.display = 'block'; };
 </script>`;
 
-const docs = `<!doctype html><title>Docs · Orbit</title>${css}
-<div style="max-width:820px;margin:0 auto;padding:48px 40px 400px">
-  <div class="logo" style="color:#0f172a;margin:0 0 28px"><i></i>Orbit Docs</div>
-  <h1>Getting started</h1><p class="sub">Everything you need to work with Orbit from your terminal and your scripts.</p>
-  ${['Install the CLI', 'Authenticate', 'Projects and tasks', 'Webhooks'].map(h => `<h2 style="margin-top:36px">${h}</h2><p style="color:#475569">Orbit keeps every project, task and release in one place. This section explains how ${h.toLowerCase()} works, with examples you can paste into a terminal and run as they are.</p><p style="color:#475569">Each command prints JSON, so it composes with the tools you already use.</p>`).join('')}
-  <h2 style="margin-top:36px" id="keys">Keyboard shortcuts</h2>
-  <div class="panel"><table><tbody>
-    <tr><td>Open the command palette</td><td><kbd>⌘</kbd> <kbd>K</kbd></td></tr>
-    <tr><td>Go to Board</td><td><kbd>G</kbd> <kbd>B</kbd></td></tr>
-    <tr><td>New task</td><td><kbd>C</kbd></td></tr>
-  </tbody></table>
-  <button class="primary" id="copy" style="margin-top:14px">Copy cheat sheet</button><span class="status" id="copied">Copied</span></div>
-</div>
-<script>document.querySelector('#copy').onclick = () => document.querySelector('#copied').style.display = 'inline';</script>`;
-
-const connect = `<!doctype html><title>Authorize Orbit</title>${css}<body style="background:white">
-<div style="padding:32px">
-  <div class="logo" style="color:#0f172a;margin:0 0 20px"><i></i>Orbit</div>
-  <h1 style="font-size:22px">Authorize Orbit</h1>
-  <p class="sub">Orbit will read your repositories and pull requests.</p>
-  <ul style="color:#475569;padding-left:18px"><li>Read repository metadata</li><li>Read pull requests</li></ul>
-  <button class="primary" id="authorize" style="width:100%;margin-top:12px">Authorize</button>
-</div>
-<script>document.querySelector('#authorize').onclick = () => { window.opener.postMessage({ user: 'ada' }, location.origin); setTimeout(() => window.close(), 400); };</script>`;
-
-const pages = { '/': app, '/board': app, '/settings': settings, '/docs': docs, '/connect': connect };
-// Seconds the server takes for each page, so the full load to Settings shows as a wait.
+const pages = { '/': app, '/projects/mobile-app': app, '/settings': settings };
+// Milliseconds the server takes for each page, so the full load to Settings shows as a wait.
 const delays = { '/settings': 2500 };
 
-/** The box around several boxes, with `pad` CSS px on every side. */
-function around(boxes, pad = 12) {
-  const x = Math.min(...boxes.map(b => b.x)) - pad, y = Math.min(...boxes.map(b => b.y)) - pad;
-  const right = Math.max(...boxes.map(b => b.x + b.width)) + pad, bottom = Math.max(...boxes.map(b => b.y + b.height)) + pad;
-  return { x, y, width: right - x, height: bottom - y };
-}
 const center = box => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
 
 export async function prepare(page) {
@@ -340,172 +254,88 @@ export async function prepare(page) {
     return body ? route.fulfill({ contentType: 'text/html; charset=utf-8', body }) : route.fulfill({ status: 404 });
   });
   await page.goto('https://example.com/');
-  await page.locator('#hello').waitFor();
+  await page.locator('#new').waitFor();
 }
 
 export async function run(d) {
   const page = d.page;
-  // Masks first, so they cover the Take from its first frame: the account's email, blurred on every page,
-  // the live key, covered, and one email among look-alikes in the Activity list, covered.
+  // Masks first, so they cover the Take from its first frame: the account's email, blurred on every page, and
+  // the API key Settings shows, covered from the moment it loads.
   await d.mask(page.locator('.email'));
   await d.mask(page.locator('.key'), { effect: 'cover', color: '#1e293b' });
-  await d.mask(page.locator('.guest'), { effect: 'cover' });
-  // Beat 1: the page alone, wide, then the Cursor comes in.
-  await d.hideCursor();
+  // 1. The opening.
   await d.at(1.5);
-  await d.showCursor();
-  await d.wait(500);
 
-  // Beat 2: hover reveals a tooltip; a shot at zoom 2 keeps the card around it in view while a spotlight
-  // lights the tooltip and the button that opened it as one region, and the two end together.
-  const info = page.getByRole('button', { name: 'About cycle time' });
-  await d.hover(info);
-  const tip = page.locator('#cycle .tip');
-  await page.waitForFunction(() => getComputedStyle(document.querySelector('#cycle .tip')).opacity === '1');
-  const tipShot = await d.focus(around([await page.locator('#cycle').boundingBox(), await tip.boundingBox()]), { zoom: 2 });
-  const lit = await d.mask(info.or(tip), { effect: 'spotlight' });
-  await d.wait(2500);
-  lit.end();
-  tipShot.end();
-  await d.wait(400);
-
-  // Beat 3: typing filters the table, then typing over the query narrows it again.
-  const q = page.getByLabel('Search releases');
-  await d.type(q, 'v2.5');
-  await d.wait(1200);
-  await d.type(q, 'v2.4', { replace: true });
-  const rows = await page.locator('#releases tr:not([hidden])').count();
-  if (rows !== 2) throw new Error(`The search for v2.4 shows ${rows} rows`);
-  await d.wait(1500);
-
-  // Beat 4: a long wait, fast-forwarded with its badge, then the report it produced, with a phrase highlighted.
-  await d.wait(400);
-  await d.click(page.getByRole('button', { name: 'Generate weekly report' }));
-  const report = page.getByRole('region', { name: 'Report' });
-  await d.fastForward(() => report.waitFor(), { rate: 4, badge: true });
-  const shot = await d.focus(report);
-  await d.wait(600);
-  const up = await d.mask(report, { effect: 'highlight', text: 'up 18% week over week' });
-  await d.wait(2200);
-  up.end();
-  shot.end();
-  await d.wait(300);
-
-  // Beat 5: down the page to the API card; the key stays covered, the endpoint is highlighted on the dark card.
-  await d.scroll(page.locator('#api'), { block: 'center' });
-  const api = await d.focus(page.locator('#api'));
-  await d.wait(500);
-  const endpoint = await d.mask(page.locator('#snippet'), { effect: 'highlight', blend: 'screen', text: 'https://api.orbit.dev/v1/projects' });
-  await d.wait(2200);
-  endpoint.end();
-  api.end();
-
-  // Beat 6: a scroll inside the Activity list, down to its oldest entry, seen wide; only the covered email's row is covered, until it leaves the list.
-  await d.scroll(page.locator('#oldest'), { block: 'end' });
-  await d.wait(1200);
-  await d.scroll(page.locator('#hello'), { block: 'start' });
-  await d.wait(600);
-
-  // Beat 7: New project opens a modal dialog. The camera eases out from the click until the whole dialog
-  // shows, rests there, zooms in on the name typed into it, keeps that zoom as the Template menu opens
-  // beside its button, and heads back wide as Create project closes the dialog; a spotlight then lights
-  // Active projects, which now reads 13.
+  // 2. A Dialog: name the project and pick its Template from the menu inside the Dialog.
   await d.click(page.getByRole('button', { name: 'New project' }));
   const dialog = page.getByRole('dialog', { name: 'New project' });
   await d.type(dialog.getByLabel('Project name'), 'Mobile app');
   await d.click(dialog.getByRole('button', { name: /^Blank/ }));
   await d.click(dialog.getByRole('option', { name: 'Kanban' }));
   await d.wait(400);
+
+  // 3. A page that changes whole: the Dialog closes on the new project's board.
   await d.click(dialog.getByRole('button', { name: 'Create project' }));
   await dialog.waitFor({ state: 'hidden' });
-  const projects = (await page.locator('#projects').textContent()).trim();
-  if (projects !== '13') throw new Error(`Active projects reads ${projects}`);
-  const activeProjects = await d.mask(page.locator('.stat').filter({ has: page.locator('#projects') }), { effect: 'spotlight' });
-  await d.wait(2200);
-  activeProjects.end();
-  await d.wait(300);
+  const heading = page.getByRole('heading', { name: 'Mobile app' });
+  await heading.waitFor();
+  const projectName = (await heading.textContent()).trim();
+  const template = await page.locator('#p-sub').textContent();
+  if (!template.startsWith('Kanban')) throw new Error(`The project reads "${template}"`);
+  await d.wait(800);
 
-  // Beat 8: the command palette, from a named Shortcut, routes to the Board without a reload as Enter shows.
-  await d.press('Meta+K', { name: 'Commands' });
-  const cmd = page.getByRole('textbox', { name: 'Command' });
-  await cmd.waitFor();
-  await d.type(cmd, 'board');
-  await d.wait(500);
-  await d.press('Enter');
-  await page.locator('#board').waitFor();
-  await d.wait(900);
-
-  // Beat 9: drag a card from Backlog to In progress.
-  const card = page.locator('.card', { hasText: 'Onboarding emails' });
-  const from = center(await card.boundingBox());
-  const doing = await page.locator('.col[data-col=doing]').boundingBox();
-  await d.drag(from, { x: doing.x + doing.width / 2, y: doing.y + 300 });
-  if (await page.locator('.col[data-col=doing] .card', { hasText: 'Onboarding emails' }).count() !== 1) throw new Error('The card did not move to In progress');
+  // 4. Changes beside an action, and a Shortcut: two tasks, each added with Enter under the field.
+  const task = page.getByRole('textbox', { name: 'New task' });
+  const backlog = page.locator('.col[data-col=Backlog]');
+  await d.type(task, 'Design onboarding');
+  await d.press('Enter', { name: 'Add task' });
+  await d.type(task, 'Push notifications');
+  await d.press('Enter', { name: 'Add task' });
+  const backlogTasks = await backlog.locator('.card b').allTextContents();
+  if (backlogTasks.join() !== 'Push notifications,Design onboarding,Write the brief') throw new Error(`Backlog holds ${backlogTasks.join(', ')}`);
   await d.wait(1200);
 
-  // Beat 10: a right click opens the card's menu; Duplicate adds a copy below it.
-  await d.click(page.locator('.card', { hasText: 'Pricing page' }), { button: 'right' });
-  await page.getByRole('menu').waitFor();
-  await d.click(page.getByRole('menuitem', { name: 'Duplicate' }));
-  const copy = page.locator('#copy');
-  await copy.waitFor();
-  await d.focus(around([await page.locator('.card', { hasText: 'Pricing page' }).first().boundingBox(), await copy.boundingBox()]), { for: 2 });
-  await d.wait(2000);
-
-  // Beat 11: a full page load to Settings, whose server is slow; the masked email is masked there too.
-  await d.click(page.getByRole('link', { name: 'Settings' }), { focus: false });
-  const heading = page.getByRole('heading', { name: 'Workspace settings' });
-  await d.fastForward(() => heading.waitFor());
-  await d.wait(600);
-
-  // Beat 12: rename the workspace, flip a switch, pick from a menu, save; the toast shows far from the button.
-  await d.type(page.getByLabel('Workspace name'), 'Orbit Studio', { replace: true });
-  await d.click(page.getByRole('switch', { name: 'Weekly digest' }));
-  await d.click(page.getByRole('button', { name: /^System/ }));
-  await d.click(page.getByRole('option', { name: 'Dark' }));
-  await d.wait(400);
-  await d.click(page.getByRole('button', { name: 'Save changes' }));
-  const toast = page.locator('#toast');
-  await toast.waitFor();
-  if (!(await toast.textContent()).includes('Orbit Studio')) throw new Error(`The toast says "${await toast.textContent()}"`);
-  await d.focus(toast, { for: 2.5 });
-  await d.wait(2500);
-
-  // Beat 13: the docs open in a new Tab, which fades in; scroll to the shortcuts and copy them.
-  const settingsPage = page;
-  const docsOpened = settingsPage.waitForEvent('popup');
-  await d.click(settingsPage.getByRole('link', { name: 'Read the docs' }));
-  const docsTab = await docsOpened;
-  await docsTab.locator('#keys').waitFor();
-  await d.wait(1000);
-  await d.scroll(docsTab.locator('#keys'), { block: 'start' });
-  await d.wait(600);
-  await d.click(docsTab.getByRole('button', { name: 'Copy cheat sheet' }));
-  await docsTab.locator('#copied').waitFor();
+  // 5. Two clicks in one place with a load between: the estimate, then its due date, on the same button.
+  const estimate = page.locator('#est'), setDueDate = page.getByRole('button', { name: 'Set due date' });
+  await d.click(estimate);
+  await d.fastForward(() => setDueDate.waitFor(), { rate: 4, badge: true });
+  const daysHighlight = await d.mask(page.locator('#est-text'), { effect: 'highlight', text: 'about 6 days' });
+  await d.wait(3000);
+  daysHighlight.end();
+  await d.click(setDueDate);
+  const due = (await estimate.textContent()).trim();
+  if (due !== '✓ Due Dec 22') throw new Error(`The estimate's button reads "${due}"`);
   await d.wait(1500);
 
-  // Beat 14: the story goes on in Settings, so pressing its tab in the bar brings it back; a popup window
-  // scales in over it, authorizes, and closes itself; the ending holds on the connection, wide.
-  await d.switchTo(settingsPage);
-  await d.wait(500);
-  const popupOpened = settingsPage.waitForEvent('popup');
-  await d.click(settingsPage.getByRole('button', { name: 'Connect GitHub' }));
-  const popup = await popupOpened;
-  const closed = popup.waitForEvent('close');
-  await d.click(popup.getByRole('button', { name: 'Authorize' }));
-  await closed; // the shot belongs to Settings, once it is in front again
-  const gh = settingsPage.locator('#gh');
-  await gh.waitFor();
-  if (!(await gh.textContent()).includes('Connected as ada')) throw new Error(`GitHub shows "${await gh.textContent()}"`);
-  await d.focus(gh, { for: 2 });
-  await d.wait(2000);
+  // 6. A drag: Design onboarding to In progress.
+  const card = backlog.locator('.card', { hasText: 'Design onboarding' });
+  const inProgress = page.locator('.col[data-col="In progress"]'), inProgressBox = await inProgress.boundingBox();
+  // Dropped 120 CSS px below the column's top, under its heading.
+  await d.drag(center(await card.boundingBox()), { x: inProgressBox.x + inProgressBox.width / 2, y: inProgressBox.y + 120 });
+  if (await inProgress.locator('.card', { hasText: 'Design onboarding' }).count() !== 1) throw new Error('Design onboarding did not move to In progress');
+  await d.wait(1200);
 
-  await d.wait(2000); // the ending, wide
-  return {
-    releasesShown: rows,
-    projects,
-    toast: (await toast.textContent()).trim(),
-    github: (await gh.textContent()).trim(),
-    copied: await docsTab.locator('#copied').isVisible(),
-  };
+  // 7. A scroll: down to the Activity log, which lists all of it.
+  await d.scroll(page.getByRole('region', { name: 'Activity' }), { block: 'end' });
+  const activity = await page.locator('#log div').count();
+  if (activity !== 5) throw new Error(`Activity lists ${activity} entries`);
+  await d.wait(2200);
+
+  // 8. A full page load to Settings, clicked wide, whose server is slow.
+  await d.click(page.getByRole('link', { name: 'Settings' }), { focus: false });
+  await d.fastForward(() => page.getByRole('heading', { name: 'Workspace settings' }).waitFor(), { badge: false });
+  await d.wait(600);
+
+  // 9. A far change: rename the workspace and save; the toast shows at the top right.
+  await d.type(page.getByLabel('Workspace name'), 'Orbit Studio', { replace: true });
+  await d.wait(400);
+  await d.click(page.getByRole('button', { name: 'Save changes' }));
+  const toast = page.getByRole('status');
+  await toast.waitFor();
+  const toastText = (await toast.textContent()).trim();
+  if (!toastText.includes('Orbit Studio')) throw new Error(`The toast says "${toastText}"`);
+  await d.wait(3000);
+
+  await d.wait(2000); // 10. The ending, wide.
+  return { project: projectName, backlog: backlogTasks, due, activity, toast: toastText };
 }

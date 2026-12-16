@@ -5,7 +5,14 @@ Tests cannot tell whether a camera eases, a click is seen whole or a Mask stays 
 1. Run `bun test tests/browser.test.js` once, and let it finish before recording: both load the CPU, and a loaded machine makes the browser fall behind.
 2. Write a short Scenario that exercises the change, as `skills/cuetake/scenarios.md` and `directing.md` say, in a scratch folder outside this repository; it is thrown away once the change is verified. Give it only the beats the change touches, each with what leads into it and what follows when the change is about moving between them, and before each beat a comment saying what it should show; return the change's evidence from `run`. A Take of a page needs no network: import `config` and `prepare` from `examples/showcase.mjs` by absolute path to play on its Orbit fixture, or answer example.com with a fixture of your own as it does. For a Take of Apps, pick the App: prefer one the Take starts and that holds nothing of the user's, such as Playwright's Chromium started as an App (its `.app` from `chromium.executablePath()`, importing `playwright` from this checkout's `node_modules` by absolute path, with its own `--user-data-dir` and an `--app=data:text/html,…` page; Chrome for Testing must not be running), and ask the user before recording an App they run with `--use-running`, since the Take acts on it.
 3. Record it into the same scratch folder: `bun src/cli.js record <scenario.mjs> --out <scratch>/<take>`.
-4. Check the Take with `bun src/cli.js frame <take> <seconds>`: the frames around each beat, the Final's frame metadata in `render.json`, the Cursor's position, and the evidence `run` returned. To check the Start and End cards, add them to the Take's Edit as `showcase.mjs`'s header says, and render again. Done when every beat shows what its comment says.
+4. Check the Take with `bun src/cli.js frame <take> <seconds>`: the frames around each beat, the Final's frame metadata in `render.json`, the Cursor's position, and the evidence `run` returned. To check the Start and End cards, copy `examples/showcase-logo.svg` into the Take as `styles/logo.svg`, add them to its `edit.json`, and render again:
+
+   ```json
+   "startCard": { "css": "start-card", "html": "<h1>Orbit</h1><p>A tour of the workspace, recorded with CueTake</p>", "logo": "styles/logo.svg" },
+   "endCard": { "css": "end-card", "html": "<h1>Ship with Orbit</h1><code>app.orbit.dev</code><a>Start free</a>", "logo": "styles/logo.svg" }
+   ```
+
+   Done when every beat shows what its comment says.
 
 ## Camera
 
