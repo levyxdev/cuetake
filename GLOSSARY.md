@@ -23,8 +23,8 @@ What a Scenario's `run` is handed to act on the page or App like a person: it mo
 _Avoid_: driver, bot, automation
 
 **Target**:
-A box at a moment that the camera frames: either what the Director clicked or typed into or the smallest element holding both ends of a drag, which the camera follows on its own, or a Shot.
-_Avoid_: zoom target, focus target
+A box over a span that the viewer must see, either to read, zoomed until its text reads, or whole: what the Director clicked or typed into, the smallest element holding both ends of a drag, a menu an action opened, what an action changed, a Shot, a Dialog, or a page that changed whole. The camera plans its Views from the Targets, not from the kinds of events that brought them.
+_Avoid_: zoom target, focus target, attention item
 
 **Shot**:
 A span the Scenario points the camera at with `d.focus`: the camera is on its box from the moment it is called until the shot ends, something else takes the camera, or its Tab closes or stops showing. The clicks, typing and drags the camera follows on its own are Targets too, but not Shots, and the wide shot, the camera at zoom 1, is not one either.

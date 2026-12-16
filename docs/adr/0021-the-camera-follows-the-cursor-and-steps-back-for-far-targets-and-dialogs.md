@@ -1,3 +1,7 @@
+---
+status: superseded by ADR 0022, which keeps its dialog and menu events and its far measured in Views
+---
+
 # The camera follows the Cursor while zoomed, and steps back for far Targets and Dialogs
 
 Zoomed in, the camera held still while each Target was in view and followed the Cursor only past the central 80% of the view. A hover from a field to a tooltip about 470 CSS px away left the tooltip cut at the view's edge. A click about 1000 CSS px from the last one panned across the page zoomed in, a blur of frames. A dialog or popup window a click brought up showed only as far as the click's zoom reached, a corner of it, until a later action panned to it. In `examples/showcase-camera-follow.mjs` and `examples/showcase-dialogs.mjs` none of this reads like Screen Studio, which the camera is meant to work like (#144).
