@@ -7,7 +7,7 @@ import { placeRecords } from '../src/probe.js';
 import { captureSeconds } from '../src/tab-capture.js';
 import { drawsWithGpu } from '../src/environment.js';
 import { fitZoom, viewAt, zoomSegments, cameraTrack, headsAt, intents, settleSeconds, moveSeconds, pageBounds, aimOf, wideFor } from '../src/camera.js';
-import { cameraTargets, createEdit, DEFAULT_STYLE, withDefaults, addressBar, addressOf, merge } from '../src/edit.js';
+import { cameraTargets, cameraOf, createEdit, DEFAULT_STYLE, withDefaults, addressBar, addressOf, merge } from '../src/edit.js';
 import { pointerAt, presses, sparksAt, heldSpans, pressScale, shapeAt, drawnShape, cursorTrack, cursorHiddenSpans, cursorHiddenAt, afterPress, PRESS_OUT } from '../src/cursor.js';
 import { random, reachMs, reach, landing, pauseMs, typingDelays, scrollMs } from '../src/motion.js';
 import { atShortSide, layout, windowBox, zoomArea, cameraStage, cameraView, onScreen, cueOnTop, brandHue, brandColor, accentColor, previewSheet } from '../src/stage.js';
@@ -33,6 +33,7 @@ import { finalTiming, finalCues, cardProblems, CARD_BEAT } from '../src/cards.js
 import { loopPlan, loopCrop, loopCursor, loopHidden, loopFileProblems } from '../src/loop.js';
 import { gifWriter } from '../src/gif.js';
 import { finalCamera, cameraFreeAt, cameraMove } from '../src/final-camera.js';
+import { cameraReport } from '../src/camera-report.js';
 import { windowsAt, drawnWindows, desktopWarnings, titleBarSpot, desktopFor, windowOpenings } from '../src/desktop.js';
 import { createAppDirector } from '../src/app-director.js';
 import { clockOf } from '../src/director.js';
@@ -1846,6 +1847,60 @@ test('Dead time is never inside a fast-forward, and names each span in Final and
     { final: { start: 0, end: 2 }, source: { start: 0, end: 2 } },
     { final: { start: expect.closeTo(3.225, 2), end: 5.78 }, source: { start: 6, end: 8.55 } },
   ]);
+});
+
+// A Take of one 1440×900 Tab with the pointer resting mid-page, `duration` Source seconds long, and the
+// report of its camera with the default Edit, on a stage of 1080p pixels a CSS pixel; `lead` is a Start card's.
+const reported = (events, { duration = 14, lead = 0 } = {}) => {
+  const timeline = { viewport: main, duration, tabs: [tab(0, null, 1440, 900)], pointer: [[0, 720, 450, 0]], events };
+  const edit = withDefaults({}), full = { ...edit, camera: cameraOf(edit.camera, timeline, []) };
+  return cameraReport(timeline, full, timeMap([], duration, lead), { textScale: 1 });
+};
+// A click on `box` at `t`, the Cursor setting off for it 1.2 s before, as long as the camera's zoom in from wide takes, its text 16 CSS px unless given.
+const clickOn = (box, t, fontSize = 16) => ({ type: 'click', t, end: t + 0.1, x: box.x + box.width / 2, y: box.y + box.height / 2, box, tab: 0, setOff: t - 1.2, fontSize });
+const reportButton = { x: 200, y: 150, width: 80, height: 30 };
+
+test('the camera report counts going wide and back in on the same part of the page soon after as one out-and-in', () => {
+  // A click, a wait and a click on the same reportButton: the camera heads wide after the first, and back in on it.
+  expect(reported([clickOn(reportButton, 2), clickOn(reportButton, 7)]).outAndIn).toBe(1);
+  // Back in across the page, or long after, is not the same View again soon.
+  expect(reported([clickOn(reportButton, 2), clickOn({ ...reportButton, x: 1200, y: 750 }, 7)]).outAndIn).toBe(0);
+  expect(reported([clickOn(reportButton, 2), clickOn(reportButton, 16)], { duration: 22 }).outAndIn).toBe(0);
+  expect(reported([clickOn(reportButton, 2)]).outAndIn).toBe(0);
+});
+
+test('the camera report gives the share of the Take the camera was zoomed, not of a Start card before it', () => {
+  expect(reported([]).zoomedShare).toBe(0);
+  // Zoomed as the Cursor sets off at 0.8 s until it eases out from 3.5 s: about 3.5 s of 14.
+  const { zoomedShare } = reported([clickOn(reportButton, 2)]);
+  expect(zoomedShare).toBeGreaterThan(0.15);
+  expect(zoomedShare).toBeLessThan(0.3);
+  expect(reported([clickOn(reportButton, 2)], { lead: 3 }).zoomedShare).toBe(zoomedShare);
+});
+
+test('the camera report gives how long an action went unread, and the smallest text the camera zoomed in on', () => {
+  // 16 CSS px text reads at 40 1080p pixels at zoom 2.5, which the camera reaches by the press.
+  const read = reported([clickOn(reportButton, 2)]);
+  expect(read.unseen).toEqual({ read: 0, whole: 0, targets: [] });
+  expect(read.smallestText).toBeCloseTo(40, 0);
+  // 10 CSS px text would need zoom 4, past maxZoom 3: shown at 30, it goes unread from the press until a second after.
+  const small = reported([clickOn(reportButton, 2, 10)]);
+  expect(small.unseen.read).toBeCloseTo(1, 1);
+  expect(small.unseen.targets).toEqual([{ t: 2, need: 'read', seconds: small.unseen.read }]);
+  expect(small.smallestText).toBeCloseTo(30, 0);
+  expect(reported([]).smallestText).toBeNull();
+});
+
+test('the camera report counts a Dialog shown only in part during its beat as unseen', () => {
+  const sheet = { x: 420, y: 200, width: 600, height: 400 }, opened = { type: 'dialog', t: 3, end: 9, box: sheet, tab: 0 };
+  // Shown whole from as it opens until it closes.
+  expect(reported([opened]).unseen.whole).toBe(0);
+  // The App moves focus into the sheet's field 0.3 s after it shows, and the camera zooms in on it
+  // before the sheet has been seen whole for its beat.
+  const focused = { type: 'focused', t: 3.3, box: { x: 460, y: 260, width: 300, height: 24 }, fontSize: 13, tab: 0 };
+  const { unseen } = reported([opened, focused]);
+  expect(unseen.whole).toBeGreaterThan(0.1);
+  expect(unseen.targets.filter(target => target.need === 'whole')).toEqual([{ t: 3, need: 'whole', seconds: unseen.whole }]);
 });
 
 test('the cursor interpolates the pointer path and is hidden before the first sample', () => {

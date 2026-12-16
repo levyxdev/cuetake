@@ -7,6 +7,10 @@ Tests cannot tell whether a camera eases, a click is seen whole or a Mask stays 
 3. Record it into the same scratch folder: `bun src/cli.js record <scenario.mjs> --out <scratch>/<take>`.
 4. Check the Take with `bun src/cli.js frame <take> <seconds>`: the frames around each beat, the Final's frame metadata in `render.json`, the Cursor's position, and the evidence `run` returned. To check the Start and End cards, add them to the Take's Edit as `showcase.mjs`'s header says, and render again. Done when every beat shows what its comment says.
 
+## Camera
+
+For a change to the camera, also render again, without recording, the fixed Takes it is measured on: `showcase-dialogs`, `showcase-app-dialogs` and `showcase-tabs` in the user's Home, and the showcase. Before the change, note each one's `camera` report from its `render.json` (camera-report.js), and render again after it. Done when each Final shows what the change is meant to, by eye, and its report is no worse than before (`outAndIn`, `unseen.read` and `unseen.whole` no higher, `smallestText` no lower, `zoomedShare` no higher), or the user agrees to a number that got worse.
+
 ## Sound of Apps
 
 For a change to the Sound of Apps, also record a real Take of an App that plays Sound after a click, such as Playwright's Chromium started by the Take as an App on a page that plays a tone on click. Let it run a few minutes, then compare where the Final's audio starts against its frames, at the start and at the end.

@@ -60,7 +60,10 @@ render reuses the Sources, timeline.json and edit.json, replacing final.mp4 only
   loop.mp4 and loop.gif, beside it when edit.json names a loop.
 verify checks final.mp4 and prints the verification report, as record and render do. Its deadTime lists every span
   of Dead time, where the Take is still with nothing said and no d.wait or d.at holds, in Final and Source
-  seconds, each for the user to decide on as a fast-forward; none is applied.
+  seconds, each for the user to decide on as a fast-forward; none is applied. Its camera reports, as render.json
+  does, how often the camera went wide and soon came back in on the same part of the page (outAndIn), the
+  share of the Take it was zoomed, how long the Targets went unseen as they ask (an action unread, a Dialog not
+  shown whole) and the smallest text it zoomed in on, in 1080p pixels.
 frame saves one Final frame as a PNG for inspection.
 login opens a separate browser; close its window after logging in to save the profile.
 A Look is a take's reusable styling, with the files it draws with. Looks are saved in the Home, or the
