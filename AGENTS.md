@@ -10,7 +10,7 @@ CueTake records product demos of web pages and desktop Apps for AI agents. Use t
 - Check git status first. Keep product-specific Scenarios, Takes and Auth profiles outside this repository. `origin` is the public repository, `levyxdev/cuetake`.
 - `main` is what users install, since the skill is installed from it, so it changes only in a release, run with `/release` when the user asks. Work lands on `dev`, committed directly or through a branch and a PR against `dev`: once a change is done and verified, commit it without asking. A commit that finishes an issue says `Closes #N`, otherwise `Part of #N`; the issue then swaps its triage label for `on-dev` (`docs/agents/triage-labels.md`).
 - Run CueTake from this checkout, `bun src/cli.js <command>`, so a Take records the code as it is here. The skill's `scripts/cuetake` runs the released version unless `CUETAKE_BIN="bun <this checkout>/src/cli.js"` is set.
-- Run `bun test tests/pipeline.test.js` for pipeline and Render changes. For Capture or Render changes, verify by recording, as `docs/agents/verifying-takes.md` says.
+- Run `bun test tests/pipeline.test.js` for pipeline and Render changes. For Capture or Render changes, verify by recording a short Scenario you write for the change, as `docs/agents/verifying-takes.md` says.
 - To show the user a Final or other video: in a cloud session, send them the file; on their machine, give its path.
 - Push each commit on `dev` (or its branch) to `origin` as soon as it is made. Publish packages, create releases, or start a website server only when the user asks.
 
