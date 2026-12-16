@@ -1827,6 +1827,11 @@ test('Dead time leaves out where a highlight shows, as it does a spotlight', () 
   expect(spans).toEqual([[0, 4], [6, 12]]);
 });
 
+test('Dead time leaves out where d.scroll turns the wheel, though the Cursor rests over what it scrolls and the camera is wide', () => {
+  const timeline = stillTake({ events: [{ type: 'scroll', t: 3, end: 6 }] });
+  expect(deadIn(timeline, { camera: { scrolls: [{ start: 3, end: 6 }] } })).toEqual([[0, 3], [6, 12]]);
+});
+
 test('Dead time is never a Hold the Scenario chose, even the ending, however still it is', () => {
   const timeline = stillTake({ events: [{ type: 'hold', t: 2, end: 5 }, { type: 'hold', t: 9, end: 12 }] });
   expect(deadIn(timeline)).toEqual([[0, 2], [5, 9]]);

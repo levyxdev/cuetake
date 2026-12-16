@@ -93,7 +93,7 @@ A span of a Take the viewer need not sit through, that the Final plays faster at
 _Avoid_: speed-up, timelapse, idle skip
 
 **Dead time**:
-A span of the Final where nothing happens that the Scenario chose: no Line is said, no Sound is heard, the Cursor and the camera are still, nothing the Scenario pointed the camera, a spotlight or a highlight at shows, and it is no Hold. It is the Take waiting on the page or App, such as for a load; CueTake finds it so it can be suggested to the user as a Fast-forward.
+A span of the Final where nothing happens that the Scenario chose: no Line is said, no Sound is heard, the Cursor and the camera are still, no scroll the Scenario made turns the wheel, nothing the Scenario pointed the camera, a spotlight or a highlight at shows, and it is no Hold. It is the Take waiting on the page or App, such as for a load; CueTake finds it so it can be suggested to the user as a Fast-forward.
 _Avoid_: idle span, gap, pause
 
 **Mask**:
