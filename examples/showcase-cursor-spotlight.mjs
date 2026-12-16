@@ -8,19 +8,14 @@
 // - #126: the camera holds on the tooltip as the spotlight fades in, lighting the button and the tooltip,
 //   not the card around them, and the two end together.
 // Same Orbit fixture and Look as showcase.mjs, which this borrows.
-import { config as showcase } from './showcase.mjs';
+import { around, config as showcase } from './showcase.mjs';
 export { prepare } from './showcase.mjs';
 
 export const config = { ...showcase, name: 'showcase-cursor-spotlight' };
 
-function around(boxes, pad = 12) {
-  const x = Math.min(...boxes.map(b => b.x)) - pad, y = Math.min(...boxes.map(b => b.y)) - pad;
-  const right = Math.max(...boxes.map(b => b.x + b.width)) + pad, bottom = Math.max(...boxes.map(b => b.y + b.height)) + pad;
-  return { x, y, width: right - x, height: bottom - y };
-}
-
 export async function run(d) {
   const page = d.page;
+  await d.mask(page.locator('.email'));
   // Hide: the page alone, wide, then show: the Cursor comes in.
   await d.hideCursor();
   await d.at(1.5);

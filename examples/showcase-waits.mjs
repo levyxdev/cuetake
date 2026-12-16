@@ -11,6 +11,7 @@ export const config = { ...showcase, name: 'showcase-waits' };
 
 export async function run(d) {
   const page = d.page;
+  await d.mask(page.locator('.email'));
   await d.wait(800);
 
   // Report: a long wait, fast-forwarded with its badge, then the phrase that matters, highlighted.

@@ -55,8 +55,6 @@ export async function run(d) {
   const popupOpened = settings.waitForEvent('popup');
   await d.click(settings.getByRole('button', { name: 'Connect GitHub' }));
   const popup = await popupOpened;
-  await popup.getByRole('button', { name: 'Authorize' }).waitFor();
-  await d.wait(700);
   const closed = popup.waitForEvent('close');
   await d.click(popup.getByRole('button', { name: 'Authorize' }));
   await closed;

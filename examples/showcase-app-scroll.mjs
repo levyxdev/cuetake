@@ -46,6 +46,6 @@ export async function run(d) {
   await d.wait(800);
   // The other pane, with the Cursor over it.
   boxes.channel = await d.scroll(page.getByText('team-45'), { block: 'center' });
-  await d.wait(1200);
+  await d.wait(2000);
   return boxes;
 }

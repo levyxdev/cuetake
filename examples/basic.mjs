@@ -35,13 +35,15 @@ export async function prepare(page) {
 }
 
 export async function run(d) {
-  await d.move(720, 640, 0);
-  await d.at(0.8);
+  const toast = d.page.getByRole('status');
+  await d.at(1.5);                                                   // opening: the page, wide
   await d.type(d.page.getByLabel('Email'), 'ada@example.com');
-  await d.wait(400);
+  await d.wait(400);                                                 // see the address before sending
   await d.click(d.page.getByRole('button', { name: 'Send invite' }));
-  await d.wait(3000);
-  const status = await d.page.getByRole('status').textContent();
-  if (status !== 'Invite sent to ada@example.com') throw new Error(`Unexpected status: ${status}`);
+  await toast.waitFor();
+  const status = await toast.textContent();
+  if (status !== 'Invite sent to ada@example.com') throw new Error(`The toast says "${status}"`);
+  await d.wait(2700);                                                // the reveal: 1.5 s and 0.3 s for each of its 4 words
+  await d.wait(2000);                                                // ending: the Outcome, wide
   return { status };
 }

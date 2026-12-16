@@ -326,7 +326,7 @@ const pages = { '/': app, '/board': app, '/settings': settings, '/docs': docs, '
 const delays = { '/settings': 2500 };
 
 /** The box around several boxes, with `pad` CSS px on every side. */
-function around(boxes, pad = 12) {
+export function around(boxes, pad = 12) {
   const x = Math.min(...boxes.map(b => b.x)) - pad, y = Math.min(...boxes.map(b => b.y)) - pad;
   const right = Math.max(...boxes.map(b => b.x + b.width)) + pad, bottom = Math.max(...boxes.map(b => b.y + b.height)) + pad;
   return { x, y, width: right - x, height: bottom - y };
@@ -408,20 +408,22 @@ export async function run(d) {
 
   // Beat 7: New project opens a modal dialog. The camera eases out from the click until the whole dialog
   // shows, rests there, zooms in on the name typed into it, keeps that zoom as the Template menu opens
-  // beside its button, and heads back wide as Create project closes the dialog.
+  // beside its button, and heads back wide as Create project closes the dialog; a spotlight then lights
+  // Active projects, which now reads 13.
   await d.click(page.getByRole('button', { name: 'New project' }));
   const dialog = page.getByRole('dialog', { name: 'New project' });
-  await dialog.waitFor();
-  await d.wait(1200);
-  await d.type(dialog.getByLabel('Project name'), 'Mobile app', { replace: true });
-  await d.click(dialog.locator('#np-template'));
+  await d.type(dialog.getByLabel('Project name'), 'Mobile app');
+  await d.click(dialog.getByRole('button', { name: /^Blank/ }));
   await d.click(dialog.getByRole('option', { name: 'Kanban' }));
   await d.wait(400);
   await d.click(dialog.getByRole('button', { name: 'Create project' }));
   await dialog.waitFor({ state: 'hidden' });
   const projects = (await page.locator('#projects').textContent()).trim();
   if (projects !== '13') throw new Error(`Active projects reads ${projects}`);
-  await d.wait(1500);
+  const activeProjects = await d.mask(page.locator('.stat').filter({ has: page.locator('#projects') }), { effect: 'spotlight' });
+  await d.wait(2200);
+  activeProjects.end();
+  await d.wait(300);
 
   // Beat 8: the command palette, from a named Shortcut, routes to the Board without a reload as Enter shows.
   await d.press('Meta+K', { name: 'Commands' });
@@ -459,7 +461,7 @@ export async function run(d) {
   // Beat 12: rename the workspace, flip a switch, pick from a menu, save; the toast shows far from the button.
   await d.type(page.getByLabel('Workspace name'), 'Orbit Studio', { replace: true });
   await d.click(page.getByRole('switch', { name: 'Weekly digest' }));
-  await d.click(page.locator('#theme'));
+  await d.click(page.getByRole('button', { name: /^System/ }));
   await d.click(page.getByRole('option', { name: 'Dark' }));
   await d.wait(400);
   await d.click(page.getByRole('button', { name: 'Save changes' }));
@@ -489,8 +491,6 @@ export async function run(d) {
   const popupOpened = settingsPage.waitForEvent('popup');
   await d.click(settingsPage.getByRole('button', { name: 'Connect GitHub' }));
   const popup = await popupOpened;
-  await popup.getByRole('button', { name: 'Authorize' }).waitFor();
-  await d.wait(700);
   const closed = popup.waitForEvent('close');
   await d.click(popup.getByRole('button', { name: 'Authorize' }));
   await closed; // the shot belongs to Settings, once it is in front again

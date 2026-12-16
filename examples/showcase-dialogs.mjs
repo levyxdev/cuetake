@@ -28,11 +28,9 @@ export async function run(d) {
   // A modal dialog over the Overview, with a menu of its own.
   await d.click(page.getByRole('button', { name: 'New project' }));
   const dialog = page.getByRole('dialog', { name: 'New project' });
-  await dialog.waitFor();
-  await d.wait(1500);
-  await d.type(dialog.getByLabel('Project name'), 'Mobile app', { replace: true });
+  await d.type(dialog.getByLabel('Project name'), 'Mobile app');
   await d.wait(400);
-  await d.click(dialog.locator('#np-template'));
+  await d.click(dialog.getByRole('button', { name: /^Blank/ }));
   await d.click(dialog.getByRole('option', { name: 'Kanban' }));
   await d.wait(400);
   await d.click(dialog.getByRole('button', { name: 'Create project' }));
@@ -44,8 +42,6 @@ export async function run(d) {
   // A dialog a Shortcut opens.
   await d.press('Meta+K', { name: 'Commands' });
   const palette = page.getByRole('dialog', { name: 'Command palette' });
-  await palette.waitFor();
-  await d.wait(1200);
   await d.type(palette.getByLabel('Command'), 'board');
   await d.wait(500);
   await d.press('Enter');
@@ -56,7 +52,7 @@ export async function run(d) {
   await d.click(page.getByRole('link', { name: 'Settings' }), { focus: false });
   await d.fastForward(() => page.getByRole('heading', { name: 'Workspace settings' }).waitFor());
   await d.wait(600);
-  await d.click(page.locator('#theme'));
+  await d.click(page.getByRole('button', { name: /^System/ }));
   await d.click(page.getByRole('option', { name: 'Dark' }));
   await d.wait(1500);
 
@@ -64,8 +60,6 @@ export async function run(d) {
   const popupOpened = page.waitForEvent('popup');
   await d.click(page.getByRole('button', { name: 'Connect GitHub' }));
   const popup = await popupOpened;
-  await popup.getByRole('button', { name: 'Authorize' }).waitFor();
-  await d.wait(1500);
   const closed = popup.waitForEvent('close');
   await d.click(popup.getByRole('button', { name: 'Authorize' }));
   await closed;

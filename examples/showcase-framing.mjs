@@ -18,6 +18,7 @@ export const config = { ...showcase, name: 'showcase-framing' };
 
 export async function run(d) {
   const page = d.page;
+  await d.mask(page.locator('.email'));
   await d.at(1);
 
   // Releases: a shot framed whole, with its padding.

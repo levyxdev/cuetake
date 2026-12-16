@@ -50,5 +50,9 @@ export async function run(d) {
   // Chrome for Testing's window chrome lies over the page's top, 88 points of it; the card's middle and In progress's.
   const top = 88;
   await d.drag({ x: 40 + 12 + 115, y: top + 80 + 12 + 30 + 32 }, { x: 40 + 255 + 115, y: top + 80 + 200 });
-  await d.wait(1200);
+  // Fixed points miss when Chrome for Testing's chrome changes height: the card must be in In progress.
+  const moved = await d.page.getByRole('list', { name: 'In progress' }).getByText('Onboarding emails').isVisible();
+  if (!moved) throw new Error('The card did not move to In progress');
+  await d.wait(2000);
+  return { moved };
 }

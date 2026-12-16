@@ -143,7 +143,6 @@ export async function prepare(page) {
 
 export async function run(d) {
   const email = d.page.getByLabel('Email'), toast = d.page.getByRole('status');
-  await d.move(720, 640, 0);
   await d.at(1.5);                                                   // opening: the page, wide
 
   // Beat 1: fill the invite.

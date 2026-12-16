@@ -63,26 +63,32 @@ export async function prepare(page) {
 
 export async function run(d) {
   const workspace = d.page;
-  await d.move(720, 700, 0);
-  await d.at(0.8);
-  // A link with target="_blank" opens a Tab, which comes in front.
+  await d.at(1.5);                                                   // opening: the page, wide
+  // A link with target="_blank" opens a Tab, which comes in front, faded in under the click's zoom.
   const guideOpened = workspace.waitForEvent('popup');
   await d.click(workspace.getByRole('link', { name: 'Read the guide' }));
   const guide = await guideOpened;
+  await guide.getByRole('button', { name: 'Copy API key' }).waitFor();
+  await d.wait(1000);                                                // the whole guide, before the next action
   await d.click(guide.getByRole('button', { name: 'Copy API key' }));
-  await d.wait(1500);
+  const copied = guide.getByRole('status');
+  await copied.waitFor();
+  await d.wait(2700);                                                // "Copied to the clipboard"
   // Back to the workspace, which stays open behind the guide.
   await d.switchTo(workspace);
   await d.wait(600);
-  // window.open opens a popup window over the workspace; it closes itself once authorized.
+  // window.open opens a popup window over the workspace; the camera rests on it before Authorize.
   const popupOpened = workspace.waitForEvent('popup');
   await d.click(workspace.getByRole('button', { name: 'Connect GitHub' }));
   const popup = await popupOpened;
-  await d.wait(500);
-  await d.click(popup.getByRole('button', { name: 'Authorize' }));
-  await workspace.getByText('Connected as ada').waitFor();
-  await d.wait(2500);
-  const status = await workspace.getByRole('status').textContent();
-  if (status !== 'Connected as ada') throw new Error(`Unexpected status: ${status}`);
-  return { status, guideCopied: await guide.getByRole('status').isVisible() };
+  const closed = popup.waitForEvent('close');
+  await d.click(popup.getByRole('button', { name: 'Authorize' }));   // the popup closes itself
+  await closed;
+  const connected = workspace.getByRole('status');
+  await connected.waitFor();
+  const status = await connected.textContent();
+  if (status !== 'Connected as ada') throw new Error(`The workspace says "${status}"`);
+  await d.wait(2400);                                                // "Connected as ada"
+  await d.wait(2000);                                                // ending: the Outcome, wide
+  return { status, guideCopied: await copied.isVisible() };
 }

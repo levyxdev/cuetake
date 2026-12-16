@@ -48,7 +48,7 @@ export async function run(d) {
   // Settings' fields: typing, a switch, then a menu and its option in one zoom.
   await d.type(page.getByLabel('Workspace name'), 'Orbit Studio', { replace: true });
   await d.click(page.getByRole('switch', { name: 'Weekly digest' }));
-  await d.click(page.locator('#theme'));
+  await d.click(page.getByRole('button', { name: /^System/ }));
   await d.click(page.getByRole('option', { name: 'Dark' }));
   await d.wait(600);
 
@@ -65,8 +65,6 @@ export async function run(d) {
   const popupOpened = page.waitForEvent('popup');
   await d.click(page.getByRole('button', { name: 'Connect GitHub' }));
   const popup = await popupOpened;
-  await popup.getByRole('button', { name: 'Authorize' }).waitFor();
-  await d.wait(700);
   const closed = popup.waitForEvent('close');
   await d.click(popup.getByRole('button', { name: 'Authorize' }));
   await closed;

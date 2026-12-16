@@ -36,5 +36,5 @@ export async function run(d) {
   // Reload: the page loads again, and its Masks with it.
   await page.reload();
   await page.locator('#hello').waitFor();
-  await d.wait(1500);
+  await d.wait(2000);
 }

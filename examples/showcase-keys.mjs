@@ -14,6 +14,7 @@ export const config = { ...showcase, name: 'showcase-keys' };
 
 export async function run(d) {
   const page = d.page;
+  await d.mask(page.locator('.email'));
   await d.wait(800);
 
   // Type, then type over: the search filters the releases, then narrows them again.

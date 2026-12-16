@@ -30,5 +30,9 @@ export async function run(d) {
   // The Save sheet slides out of the editor's window.
   await d.press('Meta+S');
   await d.press('Escape');
-  await d.wait(1200);
+  await d.page.getByRole('button', { name: 'Save' }).waitFor({ state: 'hidden' });
+  const script = await d.page.getByRole('textbox', { name: 'script source' }).value();
+  if (!script.includes('Name the release')) throw new Error(`The script reads "${script}"`);
+  await d.wait(2000);
+  return { script };
 }
