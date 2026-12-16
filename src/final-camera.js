@@ -80,8 +80,8 @@ const STILL_PX = 1, STILL_ZOOM = 0.01;
  * (stage.js cameraStage): `{ seconds, wide }`, how long after the Cursor sets off the camera has come to
  * rest on it, in Final seconds, and whether it gets there through the wide shot. A near action is panned
  * or zoomed to straight away, in as long as the move's size asks (camera.js moveSeconds), or not moved
- * for at all (0) when the camera already frames an earlier action whose zoom segment this one joins, with
- * this box in its dead zone. A far one, more than `farPan` Views away, is reached through the wide shot
+ * for at all (0) when the camera already frames an earlier action whose zoom segment this one joins, and
+ * shows this box with `margin`. A far one, more than `farPan` Views away, is reached through the wide shot
  * (camera.js zoomSegments `fromWide`): the camera heads back wide as the Cursor sets off, then zooms in on
  * it, and the Cursor, gliding at its own pace, waits on it (ADR 0021). Camera targets that come later,
  * which Capture cannot know yet, may still move it in the Final.

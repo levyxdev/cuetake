@@ -503,7 +503,7 @@ test('Capture tells how long the camera takes to rest for the next click as Rend
   const longest = settleSeconds(edit.camera);
   // From the wide shot it zooms in, nearly its largest move.
   expect(seconds([], button(2, 600, 400, 1))).toBeGreaterThan(0.8 * longest);
-  // Zoomed on a button, the next one beside it lies within the View's central 30%: it holds still.
+  // Zoomed on a button, the next one beside it is in the View: it holds still.
   expect(seconds([button(2, 600, 400, 1)], button(3, 680, 400, 2.5))).toBe(0);
   // One a little below slides the page a little, quickly; one across the page and one long after, once wide, take longer.
   const near = seconds([button(2, 600, 400, 1)], button(3, 600, 560, 2.5));
@@ -525,8 +525,8 @@ test('Capture tells when the camera, reaching a far click through the wide shot,
   expect(segment.fromWide).toBe(3);
   const aim = aimOf(intents([segment], pageBounds(main), camera, null)(segment.start), pageBounds(main)), wide = aimOf({ x: 720, y: 450, zoom: 1 }, pageBounds(main));
   expect(move.seconds).toBeCloseTo(segment.start - 3 + moveSeconds(camera, wide, aim, pageBounds(main)), 6);
-  // A near one pans, as long as its size asks.
-  const near = button(4, 1000, 320, 3), panned = { ...timeline, events: [first, near] };
+  // A near one just below the View pans, as long as its size asks.
+  const near = button(4, 1000, 420, 3), panned = { ...timeline, events: [first, near] };
   const pan = cameraMove(panned, { ...edit, camera: { ...edit.camera, targets: cameraTargets(panned, []) } }, timeMap([], 60), stage, near);
   expect(pan.wide).toBe(false);
   expect(pan.seconds).toBeGreaterThan(0);
@@ -649,9 +649,10 @@ test('an action zooms only until its text shows at textSize; a shot frames its b
 });
 
 test('actions close together share one zoom; far apart ones zoom out between', () => {
-  const near = cameraTrack({ targets: [{ t: 1, box: small(0, 100) }, { t: 3, box: small(140, 100) }], bounds, camera, duration: 8, fps: 60 });
+  // At 2× the View on the first, from 0 to 160, does not show the second, from 170 to 190: it pans there zoomed.
+  const near = cameraTrack({ targets: [{ t: 1, box: small(0, 100) }, { t: 3, box: small(170, 100) }], bounds, camera, duration: 8, fps: 60 });
   expect(zoomAt(near, 2.4)).toBeGreaterThan(1.9);
-  expect(centerAt(near, 3).x).toBeGreaterThan(120);
+  expect(centerAt(near, 3).x).toBeGreaterThan(100);
   const far = cameraTrack({ targets: [{ t: 1, box: small(0, 100) }, { t: 7, box: small(300, 100) }], bounds, camera, duration: 12, fps: 60 });
   expect(zoomAt(far, 4.5)).toBeLessThan(1.05);
 });
@@ -793,9 +794,10 @@ test('a shot replaces the clicks from when it was called to its end, so its unti
   const beside = { x: 120, y: 100, width: 10, height: 10 };
   const clicks = [{ t: 2.5, box: beside }, { t: 4, box: beside }, { t: 7, box: beside }];
   const spans = until => zoomSegments([...clicks, { t: 2, box: small(20, 110), still: true, ...(until !== undefined && { until }) }], bounds, camera, 12).map(s => [s.start, s.end, s.still ?? false]);
-  expect(spans(6)).toEqual([[1.4, 6, true], [6.4, 8.5, false]]);
+  // The click at 7 heads in 0.4 s after the shot ends, before the camera could be wide: straight from the shot.
+  expect(spans(6)).toEqual([[1.4, 6.4, true], [6.4, 8.5, false]]);
   // Retimed shorter, the click at 4 takes the camera again, once the shot ends.
-  expect(spans(3)).toEqual([[1.4, 3, true], [3.4, 8.5, false]]);
+  expect(spans(3)).toEqual([[1.4, 3.4, true], [3.4, 8.5, false]]);
   // Open, the shot replaces only what comes as it is called; the next click takes the camera from then.
   expect(spans(undefined)).toEqual([[1.4, 2, true], [2, 8.5, false]]);
 });
@@ -910,13 +912,17 @@ test('a segment holds one zoom, the closest that fits all its targets', () => {
   expect(zoomAt(track, 3)).toBeCloseTo(1.5, 2);
 });
 
-test('the camera stays still for a target within the View\'s central 30% and pans only as far as brings one beyond it inside', () => {
+test('the camera stays still for a later target the View shows and pans only as far as shows one it does not', () => {
   const inView = cameraTrack({ targets: [{ t: 1, box: small(100, 100) }, { t: 2.5, box: small(120, 110) }], bounds, camera, duration: 8, fps: 60 });
   for (const t of [2.5, 3, 4]) {
     expect(centerAt(inView, t).x).toBeCloseTo(centerAt(inView, 2).x, 1);
     expect(centerAt(inView, t).y).toBeCloseTo(centerAt(inView, 2).y, 1);
   }
-  // At 2× the View is 160 wide, its central 30% 48: a target centered on 210 brings the View's center to 186, not 210.
+  // At 2× the View is 160 wide, centered on 110: from 30 to 190. A target from 160 to 180 is in it, off its
+  // center: the camera holds. One from 200 to 220 is not: the camera pans until its middle, 210, lies within
+  // the View's central 30%, 24 px from its center, at 186, so a pan is never a nudge to the edge.
+  const offCenter = cameraTrack({ targets: [{ t: 1, box: small(100, 100) }, { t: 2.5, box: small(160, 100) }], bounds, camera, duration: 8, fps: 60 });
+  expect(centerAt(offCenter, 3.5).x).toBeCloseTo(110, 0);
   const outside = cameraTrack({ targets: [{ t: 1, box: small(100, 100) }, { t: 2.5, box: small(200, 100) }], bounds, camera, duration: 8, fps: 60 });
   expect(centerAt(outside, 3.5).x).toBeCloseTo(186, 0);
 });
@@ -955,6 +961,33 @@ test('on a drag the camera follows the cursor only once it reaches the drag\'s p
   const targets = [{ t: 2, box: { x: 40, y: 60, width: 240, height: 120 }, path: { x: 100, y: 100, width: 100, height: 20 }, until: 3 }];
   const track = cameraTrack({ targets, bounds, camera, duration: 8, fps: 60, pointerAt });
   for (const t of [2, 2.5, 3.2]) expect(centerAt(track, t).x).toBeCloseTo(160, 0);
+});
+
+test('the camera holds still while the cursor is on the target it frames, wherever on it, and follows it off the target', () => {
+  // A field 120 wide at 2×, its view 160 wide centered on the field's middle, 100. The cursor lands on the
+  // field's right end, 50 px from the center, past the central 30%, presses there, then heads for x 230.
+  const pointerAt = t => ({ x: t < 1.6 ? 300 : t < 4 ? 150 : 230, y: 120 });
+  const targets = [{ t: 2, setOff: 1.4, box: { x: 40, y: 110, width: 120, height: 20 }, zoom: 2, until: 5 }];
+  const track = cameraTrack({ targets, bounds, camera, duration: 9, fps: 60, pointerAt });
+  // It heads straight in from wide, never turning toward the cursor, and rests on the field through the press.
+  const xs = track.slice(84, 240).map(c => c.x + c.w / 2);
+  for (let i = 1; i < xs.length; i++) expect(xs[i]).toBeLessThanOrEqual(xs[i - 1] + 1e-9);
+  for (const t of [2.5, 3, 3.5, 3.9]) expect(centerAt(track, t).x).toBeCloseTo(100, 0);
+  // Off the field, it follows: the cursor at 230 is kept within 24 px of the center.
+  expect(centerAt(track, 5).x).toBeCloseTo(206, 0);
+  // A field that fits the view only without its margin holds it as well.
+  const tight = cameraTrack({ targets, bounds, camera: { ...camera, margin: 30 }, duration: 9, fps: 60, pointerAt });
+  for (const t of [2.5, 3, 3.5, 3.9]) expect(centerAt(tight, t).x).toBeCloseTo(100, 0);
+});
+
+test('an action that takes the camera before it is back wide from a shot takes it straight from the shot', () => {
+  // The shot ends at 3; the Cursor sets off for a click beside it at 3.3, before the camera could be wide.
+  const targets = [{ t: 2, box: small(20, 110), zoom: 2, still: true, until: 3 }, { t: 4, setOff: 3.3, box: small(60, 110), zoom: 2 }];
+  const track = cameraTrack({ targets, bounds, camera, duration: 9, fps: 60 });
+  for (let t = 2.5; t <= 4.5; t += 0.05) expect(zoomAt(track, t)).toBeGreaterThan(1.99);
+  // With the Cursor setting off once the camera is wide, it goes wide first.
+  const later = cameraTrack({ targets: [targets[0], { ...targets[1], t: 6, setOff: 5.3 }], bounds, camera, duration: 9, fps: 60 });
+  expect(zoomAt(later, 4.5)).toBeLessThan(1.01);
 });
 
 test('the camera follows the cursor out of the View\'s central 30% either way, and holds while it stays inside', () => {
@@ -2318,14 +2351,15 @@ test('zoomed, the camera follows the Cursor as soon as it leaves the central 30%
   expect(centerAt(track(1040), 4).x).toBeCloseTo(1040 - 0.3 * half, 0);
 });
 
-test('a later target inside the View\'s central 30% leaves the camera still; one beyond it pans until it is inside', () => {
+test('a later target the View shows with margin leaves the camera still; one beyond it pans until it shows', () => {
   const camera = withDefaults({}).camera, bounds = defaultBounds(), half = bounds.zoomBox.width / 4;
-  const track = x => cameraTrack({ targets: [{ t: 1, box: { x: 700, y: 430, width: 40, height: 40 }, zoom: 2 }, { t: 2.5, box: { x, y: 430, width: 40, height: 40 }, zoom: 2 }], bounds, camera, duration: 8, fps: 60 });
-  // At zoom 2 on x 720 the View is about 892 px wide: a click centered 100 px right lies in its central 30%,
-  // one 350 px right lies outside it, though well inside the View with `margin`.
-  const near = track(800);
+  const track = x => cameraTrack({ targets: [{ t: 1, box: { x: 500, y: 430, width: 40, height: 40 }, zoom: 2 }, { t: 2.5, box: { x, y: 430, width: 40, height: 40 }, zoom: 2 }], bounds, camera, duration: 8, fps: 60 });
+  // At zoom 2 on x 520 the View is about 892 px wide, to about 966: a click from 850 to 890 is in it,
+  // `margin` from its edge, though far from its center; one from 950 to 990 is not: the camera pans until
+  // its middle lies within the View's central 30%.
+  const near = track(850);
   expect(centerAt(near, 3.5).x).toBeCloseTo(centerAt(near, 2).x, 0);
-  expect(centerAt(track(1050), 3.5).x).toBeCloseTo(1070 - 0.3 * half, 0);
+  expect(centerAt(track(950), 3.5).x).toBeCloseTo(970 - 0.3 * half, 0);
 });
 
 test('an action that starts within chainGap, 3 s, after the last one ends joins its segment; else the camera leaves hold after it', () => {

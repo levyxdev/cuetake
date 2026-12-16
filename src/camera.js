@@ -2,8 +2,9 @@
  * Camera math shared by Node and the render page. Pure functions, no imports.
  *
  * Modeled on Screen Studio's auto zoom: zooms come from actions; actions close together in time and
- * place form one zoom segment, held at one zoom, that pans between them and follows the Cursor out of
- * a dead zone at the center of the View, while one far from the last is reached through the wide shot
+ * place form one zoom segment, held at one zoom, that pans to each only when the View does not show it,
+ * and follows the Cursor off its target out of a dead zone at the center of the View, while one far from
+ * the last is reached through the wide shot
  * (ADR 0021); a shot the Scenario focused holds the camera from the moment it asked until
  * it ends or something else takes the camera; the camera moves on critically damped springs, so it
  * eases in, never overshoots and settles quickly enough to keep text readable, each move as quickly as
@@ -95,9 +96,9 @@ const middle = box => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
 export const wideAim = bounds => aimOf({ ...middle(bounds.zoomBox), zoom: 1 }, bounds);
 
 /**
- * How many Views the View moves at `zoom` from framing box `a` to framing box `b`, the larger of across
- * and down, each in the View's own size that way: as far as brings the middle of `b` within the dead zone
- * of a View centered on `a`'s, wherever the window's edges would stop it.
+ * How many Views apart at `zoom` framing boxes `a` and `b` lie, the larger of across and down, each in the
+ * View's own size that way: how far the middle of `b` lies beyond the dead zone of a View centered on
+ * `a`'s, wherever the window's edges would stop it, so what `farPan` counts does not hang on the boxes' sizes.
  */
 function viewsApart(a, b, zoom, { zoomBox }) {
   const [from, to] = [middle(a), middle(b)], w = zoomBox.width / zoom, h = zoomBox.height / zoom;
@@ -257,6 +258,12 @@ export function zoomSegments(targets, bounds, camera, duration, { switched = [],
       continue;
     }
     if (previous) for (const taken of [previous, ...previous.targets]) taken.end = Math.min(taken.end, cut);
+    // One that takes the camera before it could be back wide from the segment before, as a click soon after
+    // a shot ends, takes it straight from there, never zooming out partway only to come back in.
+    if (after && !far && previous.end < start && start - previous.end < toWide(previous, camera, bounds)) {
+      previous.end = start;
+      previous.targets.at(-1).end = start;
+    }
     segments.push({ start, end, zoom, targets: [framed], ...(target.still && { still: true }), ...(far && { fromWide: cut }) });
   }
   return segments;
@@ -376,12 +383,13 @@ const reach = (center, low, high, half) => high - low > 2 * half ? (low + high) 
 
 /**
  * Where the camera wants to be (center and zoom) before spring smoothing, asked frame by frame in time
- * order. It centers on a segment's first target, then pans only as far as each later target needs to
- * show with `margin` and, unless it opened `beside` the last, its middle to lie within the View's central
- * DEAD_ZONE, so actions in one area play out under a still camera and the Cursor lands where it is not
- * followed. Once the cursor has reached the latest target's box, with `margin`, the camera follows it
- * out of that dead zone, never so far as to lose a box the View holds while the cursor is over it; not
- * before, so the camera never lurches toward where the cursor rested before. In a still segment, a
+ * order. It centers on a segment's first target, then holds while each later target shows with
+ * `margin`, so actions in one area play out under a still camera, and pans for one that does not until
+ * its middle lies within the View's central DEAD_ZONE, never by a nudge. Once the cursor has reached
+ * the latest target's box, with `margin`, the camera follows it out of the View's central DEAD_ZONE
+ * wherever it goes off the target; while it is on a target the View can hold, it holds, so a Cursor
+ * landing off a box's middle or crossing a board sways nothing. Not before it reaches the target, so
+ * the camera never lurches toward where the cursor rested before. In a still segment, a
  * shot or a Dialog, it never follows, so the View stays on that box wherever the cursor rests. Each center is where the View rests (viewAt), so near the window's
  * edges it is no nearer them than the View lets it be. `heading` names what it heads for: the target,
  * or null for the wide shot. `pointerAt(t)` may be null.
@@ -404,15 +412,15 @@ export function intents(segments, bounds, camera, pointerAt) {
       framing = { segment, target, x: reach(framing.x, box.x - padding, box.x + box.width + padding, half.x), y: reach(framing.y, box.y - padding, box.y + box.height + padding, half.y), reached: false };
     } else if (framing?.segment !== segment) framing = { segment, target, x: box.x + box.width / 2, y: box.y + box.height / 2, reached: false };
     else if (framing.target !== target) {
-      // A later target pans the View only as far as it shows with `margin`, and, for one the Cursor heads
-      // for, its middle within the dead zone, so the Cursor lands where the camera will not follow it.
+      // A later target the View shows with `margin` moves nothing, and the Cursor on it is not followed
+      // (below). Along a side it does not show, the camera pans until its middle lies within the dead
+      // zone, so a pan is never a nudge to the edge; a menu beside the click, only as far as shows it.
       Object.assign(framing, { target, reached: false });
-      framing.x = reach(framing.x, near.left, near.right, half.x);
-      framing.y = reach(framing.y, near.top, near.bottom, half.y);
-      if (!target.beside) {
-        const { x, y } = middle(box);
-        framing.x = clamp(framing.x, x - half.x * DEAD_ZONE, x + half.x * DEAD_ZONE);
-        framing.y = clamp(framing.y, y - half.y * DEAD_ZONE, y + half.y * DEAD_ZONE);
+      for (const [axis, low, high] of [['x', near.left, near.right], ['y', near.top, near.bottom]]) {
+        const shown = reach(framing[axis], low, high, half[axis]);
+        if (shown === framing[axis]) continue;
+        const mid = (low + high) / 2;
+        framing[axis] = target.beside || high - low > 2 * half[axis] ? shown : clamp(shown, mid - half[axis] * DEAD_ZONE, mid + half[axis] * DEAD_ZONE);
       }
     }
     const pointer = camera.follow && !segment.still ? pointerAt?.(t) : null;
@@ -421,12 +429,14 @@ export function intents(segments, bounds, camera, pointerAt) {
     const goal = target.path ?? box, reached = { left: goal.x - margin, top: goal.y - margin, right: goal.x + goal.width + margin, bottom: goal.y + goal.height + margin };
     framing.reached ||= !!pointer && pointer.x >= reached.left && pointer.x <= reached.right && pointer.y >= reached.top && pointer.y <= reached.bottom;
     if (pointer && framing.reached) {
-      framing.x = clamp(framing.x, pointer.x - half.x * DEAD_ZONE, pointer.x + half.x * DEAD_ZONE);
-      framing.y = clamp(framing.y, pointer.y - half.y * DEAD_ZONE, pointer.y + half.y * DEAD_ZONE);
-      // Over the target, following it never takes the box out of a View that holds it, as a drag across a board.
-      if (pointer.x >= box.x && pointer.x <= box.x + box.width && pointer.y >= box.y && pointer.y <= box.y + box.height) {
-        if (box.width <= 2 * half.x) framing.x = reach(framing.x, box.x, box.x + box.width, half.x);
-        if (box.height <= 2 * half.y) framing.y = reach(framing.y, box.y, box.y + box.height, half.y);
+      // On the target, with `margin`, the Cursor is in view wherever the View shows the target: along each
+      // side the target fits, the camera holds it in view, with `margin` where that fits too, so a Cursor
+      // landing off the target's middle, or crossing a board a card is dragged over, sways nothing.
+      // Elsewhere, or along a side too long for the View, it keeps the Cursor within the dead zone.
+      const on = pointer.x >= near.left && pointer.x <= near.right && pointer.y >= near.top && pointer.y <= near.bottom;
+      for (const [axis, low, high, start, size] of [['x', near.left, near.right, box.x, box.width], ['y', near.top, near.bottom, box.y, box.height]]) {
+        if (on && size <= 2 * half[axis]) framing[axis] = high - low <= 2 * half[axis] ? reach(framing[axis], low, high, half[axis]) : reach(framing[axis], start, start + size, half[axis]);
+        else framing[axis] = clamp(framing[axis], pointer[axis] - half[axis] * DEAD_ZONE, pointer[axis] + half[axis] * DEAD_ZONE);
       }
     }
     const view = viewAt(framing.x, framing.y, zoom, bounds);

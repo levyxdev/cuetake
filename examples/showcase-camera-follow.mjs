@@ -6,15 +6,17 @@
 // - Cycle time: the Cursor glides about 470 CSS px from the field to the "?" under the same zoom. The camera
 //   follows it smoothly the whole way, not only once the Cursor nears the view's edge, and the tooltip it
 //   opens shows whole.
-// - Invite: a click about 270 CSS px back up. The camera pans with the Cursor at the same zoom and comes to
-//   rest with it before the press.
-// - Generate weekly report: about 490 CSS px down and to the right, again a pan at the same zoom.
+// - Invite: a click about 270 CSS px back up, which the view the hover left still shows: the camera holds
+//   still at the same zoom while the Cursor goes there and presses.
+// - Generate weekly report: about 490 CSS px down and to the right, out of that view: one pan at the same
+//   zoom, which brings it well inside the view rather than nudging it in at the edge.
 // - Account: the card at the bottom left, about 1000 CSS px from Generate, more than a view away at this
 //   zoom. The camera heads back wide as the Cursor sets off, then zooms in on the card, never sweeping
 //   across the page zoomed in. The menu that opens above the card shows within that zoom, which stays.
 // - The wait: with nothing to follow, the camera heads back wide and stays wide to the end.
 // - While the Cursor rests, and while it types, the camera holds still: small moves near the view's center
-//   never sway it.
+//   never sway it. Nor does where on a button or field the Cursor lands: from when it lands to the press
+//   and the spring-back, the camera does not drift, and zooming in it heads straight for the target.
 // Same Orbit fixture and Look as showcase.mjs, which this borrows.
 import { config as showcase, prepare } from './showcase.mjs';
 
