@@ -249,7 +249,8 @@ function samePicture(a, b, region) {
 
 /**
  * Follows the masked `elements` of one Tab (the Timeline's, each `{ id, boxes }`) through its Source
- * frames `width` × `height` CSS px, pushed in order with `push(s, image)` at their Source seconds.
+ * frames `width` × `height` CSS px, pushed in order with `push(s, image)` at their Source seconds, and
+ * each frame between that is not followed with `skip(s)`, so a frame pushed is known held until the next.
  * `drift` is the Take's (DRIFT); `spans` maps each element's id to the Source spans `[from, until]` its
  * Masks show in, and the frame each span starts on is followed, however long before it came. A frame is
  * followed once frames up to `drift.lead + drift.lag` and a little more past it have come, so a template
@@ -276,15 +277,16 @@ export function follower(elements, { width, height, drift, spans }) {
   const awaitedIn = (state, s, next) => state.spans.some(span => (s >= span[0] && s <= span[1]) || startsOn(s, next)(span)) ? state.first.filter(({ t }) => t > s && t <= (next ?? Infinity) + BACK) : [];
 
   /**
-   * Learns what each piece looks like where the Timeline holds it still from `drift.lag` before `s` to
-   * `drift.lead` after, since frame `s` then shows it there: as it comes to rest, and again whenever it
-   * no longer looks as last learned, such as under a hover tint.
+   * Learns what each piece looks like from frame `image`, which shows the page as the Timeline has it
+   * at some moment from Timeline second `early` to `late`, where the Timeline holds it still all along:
+   * as it comes to rest, and again whenever it no longer looks as last learned, such as under a hover
+   * tint. A template is dated by the Source second that shows `early` at the latest, `drift.lag` after it.
    */
-  function learn(state, s, image) {
-    const { boxes } = state.element;
+  function learn(state, image, early, late) {
+    const { boxes } = state.element, s = early + drift.lag;
     // Before the Director first noted the element, a frame may not show it there yet.
-    if (!boxes?.length || s - drift.lag < boxes[0][0]) return;
-    const from = heldAt(boxes, s - drift.lag), to = heldAt(boxes, s + drift.lead);
+    if (!boxes?.length || early < boxes[0][0]) return;
+    const from = heldAt(boxes, early), to = heldAt(boxes, late);
     // When each piece last came to rest, from the samples passed so far.
     for (; state.passed < to; state.passed++) {
       const before = new Map(piecesOf(boxes[state.passed]).map(p => [p.key, p])), after = new Map(piecesOf(boxes[state.passed + 1]).map(p => [p.key, p]));
@@ -292,7 +294,7 @@ export function follower(elements, { width, height, drift, spans }) {
     }
     for (const { key, box, clip } of piecesOf(boxes[from])) {
       const rested = state.rested.get(key) ?? -Infinity, bounds = inset(clip ? within(clip, view) : view, 1);
-      if (rested > s - drift.lag) continue;
+      if (rested > early) continue;
       const last = state.templates.get(key)?.at(-1);
       const T = last && last.s - drift.lag >= rested && !last.flat && score(image, bounds, last, Math.round(box[0]) + last.ox, Math.round(box[1]) + last.oy, last.fine) >= MATCH ? null : cut(image, box, bounds, s);
       if (!T || (last && last.s - drift.lag >= rested && last.flat && T.flat)) continue;
@@ -399,12 +401,30 @@ export function follower(elements, { width, height, drift, spans }) {
     }
   }
 
+  // The last frame pushed, while no other Source frame has come since: the Source holds it.
+  let shown = null;
+  /**
+   * The Source held frame `shown` until Source second `next`, since a still page adds no frame: it shows
+   * the page as it stood from `drift.lead` past it until `drift.lag` before `next`. Where that spans a
+   * while, its pieces still all along are learned there too: a piece the Timeline first notes just after
+   * the page last drew, or that comes to rest just before it stops, may show at rest on no other frame.
+   */
+  function heldUntil(next) {
+    const early = shown && shown.s + drift.lead + SPREAD, late = next - drift.lag - SPREAD;
+    if (shown && late >= early) for (const state of states) learn(state, shown.image, early, late);
+    shown = null;
+  }
+
   return {
     push(s, image) {
-      for (const state of states) learn(state, s, image);
+      heldUntil(s);
+      for (const state of states) learn(state, image, s - drift.lag, s + drift.lead);
+      shown = { s, image };
       queue.push({ s, image });
       flush(s - delay);
     },
+    /** A Source frame at second `s` that is not followed, which ends the hold of the one pushed before. */
+    skip(s) { heldUntil(s); },
     end() {
       flush(Infinity);
       return { elements: states.map(state => ({ ...state.element, ...samplesOf(state, drift.lead + drift.lag + 2 * SPREAD), alreadyShown: state.alreadyShown })) };

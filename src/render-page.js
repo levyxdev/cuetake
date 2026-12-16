@@ -1376,6 +1376,7 @@ async function followMasks(sourceUrls, tabs, elements, masks, { apps, until = In
         origin ??= frame.timestamp;
         const s = start + (frame.timestamp - origin) / 1e6;
         if (held && (wanted(s) || opens(held.s, s))) follow.push(held.s, gray.read(held.frame));
+        else if (held) follow.skip(held.s);
         held?.frame.close();
         held = null;
         if (s > until + 2) { frame.close(); break; }

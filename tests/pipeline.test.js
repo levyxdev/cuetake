@@ -3225,6 +3225,34 @@ test('a Mask over a still page is drawn where the frame its Source still shows p
   expect(elements[0].lost).toEqual([]);
 });
 
+test('a Mask made as the page last drew follows its element through a scroll, learned from the frame its Source holds until then', () => {
+  // The page draws its last frame at 0.6 s, and the Director first notes the email just after, at 0.61 s. Its
+  // Source shows nothing new until the page scrolls the email up from 1.7 s to 2.2 s, a box each frame,
+  // and nothing again until 5 s.
+  const y = s => Math.round(s < 1.7 ? 250 : s > 2.2 ? 50 : 250 - 200 * Math.sin((s - 1.7) / 0.5 * Math.PI / 2));
+  const scroll = Array.from({ length: 31 }, (_, i) => 1.7 + i / 60);
+  const boxes = [[0.61, [100, 250, 60, 12]], ...scroll.map(s => [s, [100, y(s), 60, 12]])];
+  const follow = follower([{ id: 0, tab: 0, name: "locator('.key')", boxes }], { width: 400, height: 300, drift: DRIFT.page, spans: new Map([[0, [[0, Infinity]]]]) });
+  for (const s of [...Array.from({ length: 37 }, (_, i) => i / 60), ...scroll, 5]) follow.push(s, grayPage(400, 300, [{ x: 100, y: y(s), w: 60, h: 12, seed: 7 }]));
+  const { elements } = follow.end();
+  expect(elements[0].lost).toEqual([]);
+  expect(scroll.map(s => followedAt(elements[0], s))).toEqual(scroll.map(s => [[100, y(s)]]));
+});
+
+test('a Mask follows its element as a scroll brings it into view, learned from the frame its Source holds once the page stops', () => {
+  // The email lies below the view until the page scrolls it up from 1.7 s to 2.2 s, a box each frame; then
+  // the page holds still and its Source shows nothing new until 5 s.
+  const y = s => Math.round(s < 1.7 ? 340 : s > 2.2 ? 100 : 340 - 240 * Math.sin((s - 1.7) / 0.5 * Math.PI / 2));
+  const scroll = Array.from({ length: 31 }, (_, i) => 1.7 + i / 60);
+  const boxes = [[0.61, [100, 340, 60, 12]], ...scroll.map(s => [s, [100, y(s), 60, 12]])];
+  const follow = follower([{ id: 0, tab: 0, name: "locator('.guest')", boxes }], { width: 400, height: 300, drift: DRIFT.page, spans: new Map([[0, [[0, Infinity]]]]) });
+  for (const s of [...Array.from({ length: 37 }, (_, i) => i / 60), ...scroll, 5]) follow.push(s, grayPage(400, 300, [{ x: 100, y: y(s), w: 60, h: 12, seed: 7 }]));
+  const { elements } = follow.end();
+  expect(elements[0].lost).toEqual([]);
+  const shown = scroll.filter(s => y(s) <= 288);
+  expect(shown.map(s => followedAt(elements[0], s))).toEqual(shown.map(s => [[100, y(s)]]));
+});
+
 test('a Mask follows its element where the Source shows it, though an App\'s Timeline notes the move late', () => {
   // The App draws the email at its new place at 1 s; Accessibility reports it there only at 1.3 s.
   const email = { w: 60, h: 12, seed: 7 }, at = s => [{ ...email, ...(s < 1 ? { x: 100, y: 120 } : { x: 220, y: 200 }) }];
