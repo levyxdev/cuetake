@@ -326,7 +326,7 @@ const pages = { '/': app, '/board': app, '/settings': settings, '/docs': docs, '
 const delays = { '/settings': 2500 };
 
 /** The box around several boxes, with `pad` CSS px on every side. */
-export function around(boxes, pad = 12) {
+function around(boxes, pad = 12) {
   const x = Math.min(...boxes.map(b => b.x)) - pad, y = Math.min(...boxes.map(b => b.y)) - pad;
   const right = Math.max(...boxes.map(b => b.x + b.width)) + pad, bottom = Math.max(...boxes.map(b => b.y + b.height)) + pad;
   return { x, y, width: right - x, height: bottom - y };

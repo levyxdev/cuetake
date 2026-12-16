@@ -37,10 +37,10 @@ bun run doctor
 # Only if doctor reports Chromium missing (about 150 MB):
 bun src/cli.js install-browser
 
-bun src/cli.js record examples/basic.mjs --out ./recordings/first-take
+bun src/cli.js record examples/showcase.mjs --out ./recordings/first-take
 ```
 
-The example opens `https://example.com` only for a stable HTTPS origin, then replaces the page with a small invite form, types an email and sends it, so it works without a local application server. For your own product, write a scenario using the [scenario API](skills/cuetake/scenarios.md).
+The example opens `https://example.com` only for a stable HTTPS origin, then answers each of its pages with Orbit, a made-up SaaS, and tours CueTake's effects and transitions on it in about a minute and a half, so it works without a network or a local application server. For your own product, write a scenario using the [scenario API](skills/cuetake/scenarios.md).
 
 Playwright is a local package dependency. Browser binaries use Playwright's normal OS cache. CueTake does not install global packages or start your application server.
 
