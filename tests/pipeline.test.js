@@ -3449,6 +3449,22 @@ test('a Mask follows its element as a scroll brings it into view, learned from t
   expect(shown.map(s => followedAt(elements[0], s))).toEqual(shown.map(s => [[100, y(s)]]));
 });
 
+test('a Mask over a Tab whose Source lags the Timeline past its drift follows its element or is lost', () => {
+  // The Timeline notes a scroll from 1 s to 1.3 s; a busy machine's Source shows each move 0.3 s later. A
+  // still page adds no frame, so its Source has one each 60th of a second while a spinner turns until 0.5 s,
+  // then one each 60th of a second it shows the scroll. A row like the key's lies just above it.
+  const y = t => Math.round(t < 1 ? 250 : t > 1.3 ? 50 : 250 - 200 * Math.sin((t - 1) / 0.3 * Math.PI / 2));
+  const boxes = [[0, [100, 250, 60, 12]], ...Array.from({ length: 19 }, (_, i) => 1 + i / 60).map(t => [t, [100, y(t), 60, 12]])];
+  const times = [...Array.from({ length: 31 }, (_, i) => i / 60), ...Array.from({ length: 19 }, (_, i) => 1.3 + 1 / 60 + i / 60), 3];
+  const follow = follower([{ id: 0, tab: 0, name: "locator('.key')", boxes }], { width: 400, height: 300, drift: DRIFT.page, spans: new Map([[0, [[0, Infinity]]]]) });
+  const page = s => [{ x: 100, y: y(s - 0.3), w: 60, h: 12, seed: 7 }, { x: 100, y: y(s - 0.3) - 18, w: 60, h: 12, seed: 7, tail: 9 }, { x: 300, y: 20, w: 20, h: 20, seed: s < 0.5 ? Math.round(s * 60) + 100 : 99 }];
+  for (const s of times) follow.push(s, grayPage(400, 300, page(s)));
+  const [element] = follow.end().elements;
+  const lost = s => element.lost.some(({ from, until }) => s >= from - 1e-9 && s <= until + 1e-9);
+  const off = times.filter(s => { const at = followedAt(element, s); return at.length !== 1 || Math.abs(at[0][1] - y(s - 0.3)) > 2; });
+  expect(off.filter(s => !lost(s))).toEqual([]);
+});
+
 test('a Mask follows its element where the Source shows it, though an App\'s Timeline notes the move late', () => {
   // The App draws the email at its new place at 1 s; Accessibility reports it there only at 1.3 s.
   const email = { w: 60, h: 12, seed: 7 }, at = s => [{ ...email, ...(s < 1 ? { x: 100, y: 120 } : { x: 220, y: 200 }) }];

@@ -44,6 +44,10 @@ const SEED = 0.7;
 const OFF = 4;
 /** Seconds past the drift either way whose Timeline boxes also say where to look. */
 const SPREAD = 0.1;
+/** Pixels a piece is from a place, and further, that it is not there: the Timeline moved it, or the frame shows it elsewhere. */
+const MOVED = 2;
+/** Seconds behind the Timeline a Source is looked at for showing a piece where the Timeline had it: one further behind is taken to be that far. */
+const BEHIND = 1;
 /** Seconds a moving element is carried along its motion past its last match, as it leaves or enters the frame. */
 const COAST = 0.3;
 /** Seconds before the Timeline first notes a piece whose frames are searched for it: Accessibility can note a passage after it shows. */
@@ -266,7 +270,7 @@ function samePicture(a, b, region) {
  */
 export function follower(elements, { width, height, drift, spans }) {
   const view = [0, 0, width, height], delay = drift.lead + drift.lag + 2 * SPREAD + COAST;
-  const states = elements.map(element => ({ element, spans: spans.get(element.id) ?? [], first: firstOf(element.boxes), templates: new Map(), passed: 0, rested: new Map(), last: new Map(), frames: [], alreadyShown: [] }));
+  const states = elements.map(element => ({ element, spans: spans.get(element.id) ?? [], first: firstOf(element.boxes), templates: new Map(), passed: 0, rested: new Map(), last: new Map(), frames: [], alreadyShown: [], moves: movesOf(element.boxes, drift), watched: [], lagging: [] }));
   // The frames yet to follow, and those followed within REST.
   const queue = [];
   let recent = [];
@@ -401,8 +405,31 @@ export function follower(elements, { width, height, drift, spans }) {
     }
   }
 
+  /**
+   * Watches each piece the Timeline moves from where it held still (movesOf) for frame `image` at Source
+   * second `s` to show it move, from the frame its Source held as the Timeline last held it there, `before`,
+   * one that shows it there. A Source that shows the place unchanged past `drift.lag` after the Timeline
+   * moved it lags the Timeline by as much (laggingFrom).
+   */
+  function watch(state, s, image, before) {
+    const { moves, watched } = state;
+    while (moves.length && moves[0].t - drift.lead < s) {
+      const move = moves.shift(), T = state.templates.get(move.key)?.findLast(T => T.s <= move.t);
+      const bounds = inset(move.clip ? within(move.clip, view) : view, 1), region = within(move.box, bounds);
+      if (before && T && !T.flat && !thin(region) && score(before.image, bounds, T, Math.round(move.box[0]) + T.ox, Math.round(move.box[1]) + T.oy, T.fine) >= MATCH) watched.push({ ...move, image: before.image, region });
+    }
+    state.watched = watched.filter(move => {
+      const behind = s - move.t, still = samePicture(move.image, image, move.region);
+      if (still ? behind <= BEHIND : behind <= drift.lag) return still;
+      state.lagging.push(laggingFrom(state.element.boxes, move.t, behind, drift));
+      return false;
+    });
+  }
+
   // The last frame pushed, while no other Source frame has come since: the Source holds it.
   let shown = null;
+  // The last frame pushed, while no frame was skipped since.
+  let last = null;
   /**
    * The Source held frame `shown` until Source second `next`, since a still page adds no frame: it shows
    * the page as it stood from `drift.lead` past it until `drift.lag` before `next`. Where that spans a
@@ -417,17 +444,20 @@ export function follower(elements, { width, height, drift, spans }) {
 
   return {
     push(s, image) {
+      const before = shown;
       heldUntil(s);
-      for (const state of states) learn(state, image, s - drift.lag, s + drift.lead);
-      shown = { s, image };
+      for (const state of states) { learn(state, image, s - drift.lag, s + drift.lead); watch(state, s, image, before ?? last); }
+      shown = last = { s, image };
       queue.push({ s, image });
       flush(s - delay);
     },
     /** A Source frame at second `s` that is not followed, which ends the hold of the one pushed before. */
-    skip(s) { heldUntil(s); },
+    skip(s) { heldUntil(s); last = null; for (const state of states) state.watched = []; },
     end() {
       flush(Infinity);
-      return { elements: states.map(state => ({ ...state.element, ...samplesOf(state, drift.lead + drift.lag + 2 * SPREAD), alreadyShown: state.alreadyShown })) };
+      // A Tab's Source lags as a whole: where it shows one piece late, it shows each late.
+      const lagging = states.flatMap(state => [...state.lagging, ...laggingOf(state, drift)]);
+      return { elements: states.map(state => ({ ...state.element, ...samplesOf(state, lagging, drift.lead + drift.lag + 2 * SPREAD), alreadyShown: state.alreadyShown })) };
     },
   };
 }
@@ -453,13 +483,18 @@ function regionOf(at, view) {
  * gives it or takes it out of view, or the Timeline drops it then; put where the Timeline settled on a
  * frame held while the page stood still; held where the Timeline gives it one place around then; or else,
  * while it moves, left at the Timeline's place, in a span of `lost`. A piece that showed for longer than
- * is searched before the Timeline noted it is `lost` before that. `stale` is how many seconds the
- * Timeline may still lag behind.
+ * is searched before the Timeline noted it is `lost` before that. So is every frame from where a frame
+ * shows its Tab's Source lagging the Timeline past `drift` until it has caught up, in a span of
+ * `lagging` (laggingFrom), with `behind`, the seconds it lagged by: there the Timeline says nothing of
+ * where it shows. `stale` is how many seconds the Timeline may still lag behind.
  */
-function samplesOf({ frames, spans }, stale) {
+function samplesOf({ frames, spans }, lagging, stale) {
   const keys = new Set(frames.flatMap(frame => [...frame.pieces.keys()]));
   const rectAt = frames.map(frame => new Map([...frame.pieces].map(([key, piece]) => [key, piece.rect ?? null])));
-  const lostAt = new Set();
+  const lostAt = new Set(), behindAt = new Map();
+  frames.forEach(({ s }, i) => {
+    for (const { from, until, behind } of lagging) if (s >= from && s <= until) { lostAt.add(i); behindAt.set(i, Math.max(behind, behindAt.get(i) ?? 0)); }
+  });
   for (const key of keys) {
     const matched = frames.map((frame, i) => rectAt[i].get(key) ? i : -1).filter(i => i >= 0);
     frames.forEach(({ pieces }, i) => {
@@ -499,7 +534,10 @@ function samplesOf({ frames, spans }, stale) {
   }
   const lost = [];
   for (const i of [...lostAt].sort((a, b) => a - b)) {
-    if (lostAt.has(i - 1)) lost.at(-1).until = frames[i].s; else lost.push({ from: frames[i].s, until: frames[i].s });
+    // A span its Source lagged in is told apart, for its own reason.
+    if (lostAt.has(i - 1) && behindAt.has(i - 1) === behindAt.has(i)) lost.at(-1).until = frames[i].s;
+    else lost.push({ from: frames[i].s, until: frames[i].s });
+    if (behindAt.has(i)) lost.at(-1).behind = Math.max(behindAt.get(i), lost.at(-1).behind ?? 0);
   }
   const boxes = frames.map((frame, i) => {
     const entries = new Map();
@@ -517,6 +555,57 @@ function samplesOf({ frames, spans }, stale) {
     return [frame.s, ...entries.values()];
   });
   return { boxes, lost };
+}
+
+/**
+ * Where a Source lags the Timeline past `drift`, as frames show while the follower finds a piece: where
+ * the Timeline last had it more than `drift.lag` before, up to BEHIND, and nowhere it has it within the
+ * drift (laggingFrom).
+ */
+function laggingOf({ element: { boxes = [] }, frames }, drift) {
+  const near = (box, rect) => Boolean(box) && apart(box, rect) < MOVED;
+  const until = k => boxes[k + 1]?.[0] ?? Infinity, lagging = [];
+  for (const { s, pieces } of frames) for (const [key, { rect }] of pieces) {
+    if (!rect || !boxes.length || boxes[0][0] > s) continue;
+    const boxAt = k => piecesOf(boxes[k]).find(piece => piece.key === key)?.box;
+    let held = heldAt(boxes, s + drift.lead);
+    for (const from = heldAt(boxes, s - drift.lag); held >= from && !near(boxAt(held), rect); held--);
+    if (held >= heldAt(boxes, s - drift.lag)) continue;
+    while (held >= 0 && until(held) >= s - BEHIND && !near(boxAt(held), rect)) held--;
+    if (held >= 0 && until(held) >= s - BEHIND) lagging.push(laggingFrom(boxes, until(held), s - until(held), drift));
+  }
+  return lagging;
+}
+
+/**
+ * The Source seconds in which a Source that shows a move the Timeline notes at second `t` `behind`
+ * seconds later shows each piece wherever it was then: from `drift.lag` after the move until the Timeline
+ * has held its pieces still for as long, and SPREAD past it.
+ */
+function laggingFrom(boxes, t, behind, drift) {
+  const until = k => boxes[k + 1]?.[0] ?? Infinity;
+  const rest = boxes.findIndex((sample, k) => sample[0] >= t && until(k) - sample[0] >= behind);
+  return { from: t + drift.lag, until: (rest < 0 ? Infinity : boxes[rest][0]) + behind + SPREAD, behind };
+}
+
+/**
+ * Each move of a piece the Timeline makes from where it held still long enough that a Source within
+ * `drift` shows it there before: `{ key, box, clip, t }`, `t` when the Timeline first has it MOVED pixels
+ * away, in order.
+ */
+function movesOf(boxes = [], { lead, lag }) {
+  const moves = [], held = new Map();
+  for (const sample of boxes) {
+    const pieces = new Map(piecesOf(sample).map(piece => [piece.key, piece]));
+    for (const key of held.keys()) if (!pieces.has(key)) held.delete(key);
+    for (const [key, { box, clip }] of pieces) {
+      const still = held.get(key);
+      if (still && apart(box, still.box) < MOVED) continue;
+      if (still && sample[0] - still.t >= lead + lag) moves.push({ key, box: still.box, clip: still.clip, t: sample[0] });
+      held.set(key, { box, clip, t: sample[0] });
+    }
+  }
+  return moves.sort((a, b) => a.t - b.t);
 }
 
 /** Box `carried`, moved back among the places `at` the Timeline gives it, where it has some. */

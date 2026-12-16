@@ -111,7 +111,8 @@ const nameOf = (mask, i) => `Mask ${i} (${mask.effect}${typeof mask.start === 'n
  * parameter its effect does not take, a mask with neither or both of a box and an element the
  * Timeline recorded (`elements`), a box on a Tab the Take does not show (`tabs`, their ids, when
  * given), an empty span, a parameter paramProblems refuses, or a blur or cover over a span where Render
- * lost its element (follow.js: `lost` on a followed element, in Source seconds). A mask Render cannot
+ * lost its element (follow.js: `lost` on a followed element, in Source seconds, with `behind` where its
+ * Source lagged the Timeline). A mask Render cannot
  * draw would show what it hides, or point at what the Scenario did not, so any of these stops it; a
  * cover drawn wider than its element in its place would hide more than the Scenario asked.
  */
@@ -127,7 +128,9 @@ export function maskProblems(masks = [], elements = [], tabs = null) {
       if (!element) problems.push(`${name} follows element ${mask.element}, which the Timeline does not record`);
       else for (const span of hides(mask.effect) ? element.lost ?? [] : []) {
         if (span.until < start || span.from > end) continue;
-        problems.push(`${name} lost ${element.name} in its Tab's Source from ${Math.max(span.from, start).toFixed(2)} s to ${Math.min(span.until, end).toFixed(2)} s of the Take: it moved while no frame showed it as it looked when it held still, and a blur or cover is never drawn wider than its element. Let the element hold still while it changes, such as typing before or after a scroll`);
+        const seconds = `from ${Math.max(span.from, start).toFixed(2)} s to ${Math.min(span.until, end).toFixed(2)} s of the Take`;
+        if (span.behind) problems.push(`${name} lost ${element.name} in its Tab's Source ${seconds}: the Source ran ${span.behind.toFixed(2)} s behind the Timeline, too late for the Timeline to say where it shows, as on a machine too busy as it recorded. Record the Take again while the machine is less busy`);
+        else problems.push(`${name} lost ${element.name} in its Tab's Source ${seconds}: it moved while no frame showed it as it looked when it held still, and a blur or cover is never drawn wider than its element. Let the element hold still while it changes, such as typing before or after a scroll`);
       }
     }
     else if (!isBox(mask.box)) problems.push(`${name} needs a box { x, y, width, height } in CSS pixels, or the element a Scenario masked`);

@@ -25,6 +25,8 @@ Where a frame does not show the element, Render falls back in this order:
 - **The Timeline gives it one place.** It stays there, as when a menu opens over it, or as it goes.
 - **None of these.** The element is lost there. A spotlight or highlight stays where the Timeline places it. A blur or cover over that span stops Render, as a Mask it cannot draw does: the error names the Mask, the element and the Take's seconds.
 
+A Source can also lag further than that, as on a machine too busy as it records: a Tab's Source ran 0.27 to 0.3 s behind its Timeline, past the 0.15 s Render allows. The Timeline then holds an element still at its next place while the frames still show it moving, so Render would take its pixels there as its own and draw a blur or cover where it is not. So Render measures it in two ways: where the Timeline moves an element from where it held still and its place in the Source stays unchanged past 0.15 s, and where a frame shows an element only where the Timeline had it more than 0.15 s before. Either way it is lost, with how far behind the Source ran, from the moment until the Timeline has held it still for as long, and so is every followed element of that Tab, since its whole Source lags. This applies to a Tab and an App alike, each with its own allowance. Render does not move the Masks by that delay, as the considered options below explain: a blur or cover there stops it, and the error says to record again while the machine is less busy.
+
 ## Considered options
 
 - **A margin in time around each box (ADR 0010's 0.2 s before and 0.25 s after).** Rejected for three reasons:
@@ -49,5 +51,6 @@ Where a frame does not show the element, Render falls back in this order:
 - **Each blur or cover is drawn the size of its element.** On a page, a Chromium App and TextEdit, none of the Final's frames showed what its Mask hid.
 - **Render decodes the Sources of masked Tabs twice.** The extra pass reads each frame in gray on the GPU and follows from 5 s before each Mask's span, and the frame a span starts on, however long before it came. On an Apple M4, following a 22 s page Take took about 1 s past the decoding. A Preview follows up to the moment it shows.
 - **A Scenario can make a Take Render refuses.** An element that changes while it moves, such as a field typed into as it scrolls, is lost, and a blur or cover on it stops Render. The Scenario then lets it hold still while it changes.
+- **A Take recorded on a busy machine can be one Render refuses.** Its Source can lag its Timeline past what Render allows, and a blur or cover over that span stops Render: the Take is recorded again while the machine is less busy.
 - **A Mask made late is told.** Where the frame a blur or cover starts on already shows its element, `render.json` says so (`alreadyShown`) and verification warns that the Final shows it uncovered before.
 - **A flat element, such as an empty field, has no pixels to follow.** It stays where the Timeline places it, until it is no longer flat.
