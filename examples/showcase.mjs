@@ -357,7 +357,7 @@ export async function run(d) {
   await d.wait(500);
 
   // Beat 2: hover reveals a tooltip; a shot at zoom 2 keeps the card around it in view while a spotlight
-  // lights the tooltip and the button that opened it, and the two end together.
+  // lights the tooltip and the button that opened it as one region, and the two end together.
   const info = page.getByRole('button', { name: 'About cycle time' });
   await d.hover(info);
   const tip = page.locator('#cycle .tip');

@@ -189,7 +189,8 @@ function swept(group, reached) {
  * pixels, where its element's boxes are at that moment: Render gives a mask that follows an element
  * the boxes it found the element at in each Source frame (follow.js). Its rects are the part it has
  * reached (a highlight's sweep), from their left edges, leaving out a box it has not reached yet: the line boxes of one match of a
- * passage one after another, each by its share of their widths, and the rest together. `spans` gives
+ * passage one after another, each by its share of their widths, and the rest together. A spotlight lights
+ * one region, so its rects are a single one around every box it is on. `spans` gives
  * each mask's `effect` and the Final span it lasts, `start` to `end`. `map` is the Take's time map
  * (time-map.js).
  */
@@ -209,7 +210,7 @@ export function maskTrack(masks = [], elements = [], map) {
       return placed.filter(mask => t >= mask.from && t < mask.until).map(({ index, tab, effect, drawn, params, groups, from, until }) => {
         const { opacity, reached } = MASK_EFFECTS[effect].at(params, from, until, t);
         const rects = groups(s).flatMap(group => swept(group.map(r => padded(r, params.padding)), reached));
-        return { index, tab, effect, drawn, opacity, rects, ...params };
+        return { index, tab, effect, drawn, opacity, rects: drawn === 'light' && rects.length > 1 ? [around(rects)] : rects, ...params };
       }).filter(mask => mask.rects.length);
     },
   };
@@ -222,9 +223,14 @@ export function maskTrack(masks = [], elements = [], map) {
 export function mergedPast(items, n) {
   if (items.length <= n) return items;
   const rest = items.slice(n - 1);
-  const left = Math.min(...rest.map(({ rect }) => rect.x)), top = Math.min(...rest.map(({ rect }) => rect.y));
-  const right = Math.max(...rest.map(({ rect }) => rect.x + rect.width)), bottom = Math.max(...rest.map(({ rect }) => rect.y + rect.height));
-  return [...items.slice(0, n - 1), { ...rest[0], rect: { x: left, y: top, width: right - left, height: bottom - top } }];
+  return [...items.slice(0, n - 1), { ...rest[0], rect: around(rest.map(({ rect }) => rect)) }];
+}
+
+/** The smallest rect around `rects`. */
+function around(rects) {
+  const left = Math.min(...rects.map(r => r.x)), top = Math.min(...rects.map(r => r.y));
+  const right = Math.max(...rects.map(r => r.x + r.width)), bottom = Math.max(...rects.map(r => r.y + r.height));
+  return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
 /**
