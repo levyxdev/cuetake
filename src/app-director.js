@@ -307,17 +307,20 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
       // The typing is noted on the field's box: the one the click just noted, or the focused field's own.
       const { box, fontSize } = focused ? await boxOf(target, 'type').then(({ box, text }) => ({ box, ...text })) : notes.events.at(-1);
       const chars = [...text], delays = typingDelays(text, msPerChar, rand);
+      // The typing starts at its Select All, so the Cursor hides before it covers the selected text.
+      let selected;
       if (replace) {
         const has = await helper.request({ focused: {} }) ?? {};
         if (!isField(has)) throw new Error(`d.type(${isAppLocator(target) ? target : `{ x: ${target.x}, y: ${target.y} }`}, { replace: true }) needs a text field, but ${focused ? '' : 'after the click '}${has.role ?? 'nothing'} has focus`);
         await pause('beforeKey');
+        selected = now();
         await key('Meta+A', pauseMs('press', speed, rand));
         await pause('afterKey');
         if (!chars.length) await key('Backspace', 0);
       }
       // A new line typed into a field of one line submits it, a Shortcut, as when pressed (shortcuts.js).
       const into = chars.includes('\n') ? fieldOf(await helper.request({ focused: {} }) ?? {}) : null;
-      const t = now();
+      const t = selected ?? now();
       for (let i = 0; i < chars.length; i++) {
         if (i) await wait(delays[i - 1]);
         if (chars[i] === '\n' && shortcutKeys({ ...macKeys('Enter').down, ...into })) notes.events.push({ type: 'shortcut', t: now(), keys: ['Enter'] });

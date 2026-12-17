@@ -197,6 +197,15 @@ export function timelineOf(take, stopped, observed, notes, startedAtMs) {
   // The Select All d.type pressed to replace a field's text is typing, not a Shortcut. The page timed it by its own clock.
   const selectedAll = event => event.type === 'shortcut' && isSelectAll(event.keys)
     && (notes.replaced ?? []).some(({ t, end, tab }) => tab === event.tab && event.t >= t - CLOCK_SLACK_S && event.t <= end + CLOCK_SLACK_S);
+  // The typing after such a Select All starts at it, within the second that joins keys into one typing burst (probe.js).
+  const fromSelectAll = events => {
+    const selects = events.filter(selectedAll);
+    return events.filter(event => !selectedAll(event)).map(event => {
+      if (event.type !== 'type') return event;
+      const select = selects.findLast(s => s.tab === event.tab && s.t <= event.t && event.t - s.t <= 1);
+      return select && !events.some(other => other.type === 'type' && other.tab === event.tab && other.t >= select.t && other.t < event.t) ? { ...event, t: select.t } : event;
+    });
+  };
   // A Shortcut d.press pressed with a name carries it. The page timed the key by its own clock.
   const nameOf = event => event.type === 'shortcut'
     && (notes.named ?? []).find(({ t, end, tab }) => tab === event.tab && event.t >= t - CLOCK_SLACK_S && event.t <= end + CLOCK_SLACK_S)?.name;
@@ -214,7 +223,7 @@ export function timelineOf(take, stopped, observed, notes, startedAtMs) {
     tabs: stopped.tabs.map(({ id, opener, opened, closed, viewport, url, start }) => ({ id, opener, opened, closed, viewport, url, start })),
     pointer: pointer.sort((a, b) => a[0] - b[0]), shapes, ...(favicons.length && { favicons }), ...((frameInput.turned.length || frameInput.unplaced.length) && { frameInput }), ...(elements.length && { elements }),
     events: [
-      ...setOff([...observed].flatMap(([tab, seen]) => inTab(seen.events, tab)).filter(event => !selectedAll(event)).map(named), notes.aims ?? []),
+      ...setOff(fromSelectAll([...observed].flatMap(([tab, seen]) => inTab(seen.events, tab))).map(named), notes.aims ?? []),
       ...(notes.aims ?? []).filter(aim => aim.type === 'glide'),
       ...notes.focus.map(f => ({ type: 'focus', ...f })), ...notes.said.map(line => ({ type: 'say', ...line })), ...notes.forwarded.map(span => ({ type: 'fastForward', ...span })), ...(notes.masks ?? []).map(mask => ({ type: 'mask', ...mask })),
       ...(notes.scrolls ?? []).map(span => ({ type: 'scroll', ...span })), ...(notes.hidden ?? []).map(span => ({ type: 'cursorHidden', ...span })),

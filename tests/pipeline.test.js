@@ -546,6 +546,19 @@ test('the Timeline notes when the Cursor set off for each click and drag the Dir
   expect(cameraTargets(timeline, [])).toContainEqual({ t: 4.4, box: small(10, 20), tab: 0, setOff: 4, glide: true });
 });
 
+test('the Select All d.type pressed to replace a field starts the typing after it, so the Cursor hides from it', () => {
+  const stopped = { durationSeconds: 5, fronts: [], tabs: [{ id: 0, opener: null, opened: 0, closed: null, viewport: main, url: 'https://app.test/', start: 0, navigations: [] }] };
+  const box = small(10, 20), observed = new Map([[0, { pointer: [[1, 15, 25]], shapes: [], turned: [], unplaced: [], events: [
+    { type: 'click', t: 1, end: 1.1, x: 15, y: 25, box }, { type: 'shortcut', t: 1.5, keys: ['Meta', 'A'] }, { type: 'type', t: 1.9, end: 2.4, box },
+    { type: 'shortcut', t: 3.5, keys: ['Meta', 'A'] }, { type: 'type', t: 3.9, end: 4.2, box },
+  ] }]]);
+  const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], replaced: [{ t: 1.48, end: 1.6, tab: 0 }] };
+  const timeline = timelineOf({ url: 'https://app.test/', viewport: main, scale: 2 }, stopped, observed, notes, 50_000);
+  // A Select All the Scenario pressed itself stays a Shortcut, and the typing after it starts at its first key.
+  expect(timeline.events.map(({ type, t }) => [type, t])).toEqual([['click', 1], ['type', 1.5], ['shortcut', 3.5], ['type', 3.9]]);
+  expect(hiddenWhileTyping(timeline, {})[0].start).toBeLessThan(1.6);
+});
+
 test('the Edit keeps every click beside the shots the Scenario focused, so Render can replace them as each shot is retimed', () => {
   const timeline = { events: [{ type: 'click', t: 1, x: 0, y: 0, box }, { type: 'click', t: 8, x: 0, y: 0, box }] };
   const focus = [{ t: 1.2, box: small(100, 100), until: 9 }];
@@ -5180,6 +5193,9 @@ test('the App Director types over what a field holds after Select All, which is 
   expect(typed()).toEqual([{ keyCode: 0, modifiers: ['command'], down: true }, { keyCode: 0, modifiers: ['command'], down: false }, { keyCode: 51, modifiers: [], down: true }, { keyCode: 51, modifiers: [], down: false }]);
   expect(notes.events.filter(e => e.type === 'shortcut')).toEqual([]);
   expect(notes.events.filter(e => e.type === 'type').length).toBe(2);
+  // The typing starts at its Select All, so the Cursor hides before it covers the selected text.
+  const [first] = notes.events.filter(e => e.type === 'type');
+  expect(first.end - first.t).toBeGreaterThan(0.03);
   const onButton = appDirector(fakeHelper(textEdit(), { focused: { role: 'AXButton' } }));
   await expect(onButton.type(onButton.page.getByRole('button', { name: 'Bold' }), 'x', { replace: true })).rejects.toThrow("d.type(d.page.getByRole('button', { name: 'Bold' }), { replace: true }) needs a text field, but after the click AXButton has focus");
 });

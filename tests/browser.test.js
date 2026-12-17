@@ -1606,6 +1606,8 @@ test('the Director types over what a field holds, never emptying it, and its Sel
     const timeline = timelineOf({ url: 'about:blank', viewport: { width: 640, height: 480 }, scale: 1 }, stopped, new Map([[0, await collectTimeline(page, startedAtMs)]]), notes, startedAtMs);
     const meta = process.platform === 'darwin' ? 'Meta' : 'Control';
     expect(timeline.events.filter(e => e.type === 'shortcut').map(e => e.keys)).toEqual([[meta, 'A']]);
+    // The typing starts at its Select All, so the Cursor hides before it covers the selected text.
+    expect(Math.abs(timeline.events.find(e => e.type === 'type').t - notes.replaced[0].t)).toBeLessThan(0.05);
   } finally { await browser.close(); }
 }, 30_000);
 
