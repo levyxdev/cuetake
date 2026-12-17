@@ -1,7 +1,8 @@
 /**
  * What an action changed, as the Timeline's `change` events (`{ t, box, tab, after }`): the boxes the
- * camera can frame from the elements that changed. A page's probe (probe.js) and an App's capture
- * share this rule; each finds its own changed elements and what to leave out before it.
+ * camera can frame from the elements that changed. Kept apart from the page's probe (probe.js), which
+ * finds what changed on a page and what to leave out before it, so that a Take of Apps can frame what
+ * Accessibility finds changed by the same rule.
  */
 
 /**
@@ -9,7 +10,7 @@
  * CSS pixels of `view`, `{ width, height }`): each clipped to the view, those over half of it left out,
  * which are the page changing whole, as a route does, not a part of it, and the rest merged into the
  * smallest boxes covering those that overlap or nearly touch. A merged box too small or too large to
- * frame is left out. Self-contained, since it also runs in the page.
+ * frame is left out.
  */
 export function changedBoxes(boxes, view) {
   // CSS px between two changed boxes that still makes them one change.

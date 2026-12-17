@@ -17,21 +17,21 @@ import { changedBoxes } from './changes.js';
  * placed as if it were only scaled, and noted. Each document also measures the elements a mask follows
  * (`watch`), once per animation frame, and sends their boxes whenever they change.
  * Times are epoch milliseconds until collectTimeline rebases them. `contentOf` is frames.js's, and
- * `textField`, `passagePattern` and `passageLines` this module's, and `changedBoxes` changes.js's, passed in
- * because the probe runs as page source.
+ * `textField`, `passagePattern` and `passageLines` this module's, passed in because the probe runs as page source.
  */
-function probe(contentOf, textField, passagePattern, passageLines, changedBoxes) {
+function probe(contentOf, textField, passagePattern, passageLines) {
   window.__cuetakeProbe?.dispose();
   const abort = new AbortController();
   const send = record => { try { window.__cuetakeRecord?.(record)?.catch?.(() => {}); } catch {} };
   const on = (type, fn) => document.addEventListener(type, fn, { capture: true, passive: true, signal: abort.signal });
   const at = event => performance.timeOrigin + event.timeStamp;
   const interactive = 'a,button,input,textarea,select,label,summary,[role],[tabindex],[contenteditable]';
+  const boxOf = r => ({ x: r.x, y: r.y, width: r.width, height: r.height });
   // What the camera frames for an element: the control holding it, with the size of that control's text.
   const framed = element => {
     const target = element?.closest?.(interactive) || element;
     const r = target?.getBoundingClientRect?.(), size = target?.nodeType === Node.ELEMENT_NODE ? parseFloat(getComputedStyle(target).fontSize) : NaN;
-    return { box: r ? { x: r.x, y: r.y, width: r.width, height: r.height } : null, ...(size > 0 && { fontSize: size }) };
+    return { box: r ? boxOf(r) : null, ...(size > 0 && { fontSize: size }) };
   };
   const BUTTONS = { 0: 'left', 2: 'right' };
   const where = e => ({ x: e.clientX, y: e.clientY });
@@ -83,7 +83,7 @@ function probe(contentOf, textField, passagePattern, passageLines, changedBoxes)
   // where the release lies outside them all, as outside this frame.
   const boxesUp = element => {
     const boxes = [];
-    for (; element; element = parentOf(element)) { const r = element.getBoundingClientRect(); boxes.push({ x: r.x, y: r.y, width: r.width, height: r.height }); }
+    for (; element; element = parentOf(element)) boxes.push(boxOf(element.getBoundingClientRect()));
     return boxes;
   };
   const holding = (boxes, x, y) => boxes.find(b => x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height);
@@ -238,14 +238,22 @@ function probe(contentOf, textField, passagePattern, passageLines, changedBoxes)
     const r = e.getBoundingClientRect();
     return r.width > 0 && r.height > 0;
   };
-  const sameBox = (a, b) => !!a && ['x', 'y', 'width', 'height'].every(key => Math.abs(a[key] - b[key]) < 0.5);
   const animating = e => document.getAnimations().some(a => a.playState === 'running' && a.effect?.target?.contains?.(e));
+  // Whether what `entry` waits on has settled: its `layout`, a string of its boxes to the half pixel, held
+  // still SETTLED_FRAMES frames while `moving()` is false, or SETTLE_MAX_MS have passed since `entry.since`.
+  const layoutOf = boxes => boxes.map(b => [b.x, b.y, b.width, b.height].map(v => Math.round(v * 2) / 2).join()).join(';');
+  const settles = (entry, layout, ms, moving) => {
+    entry.still = layout === entry.layout ? entry.still + 1 : 0;
+    entry.layout = layout;
+    return (entry.still >= SETTLED_FRAMES && !moving()) || ms - entry.since > SETTLE_MAX_MS;
+  };
+  const OPENS = `${DIALOG}, ${MENU}`;
   const lookForOpenings = () => {
     const ms = now();
-    for (const e of document.querySelectorAll(`${DIALOG}, ${MENU}`)) {
+    for (const e of document.querySelectorAll(OPENS)) {
       if (opened.has(e) || !showing(e)) continue;
       const kind = e.matches(DIALOG) ? 'dialog' : ms - lastPress <= OPENS_AFTER_PRESS_MS ? 'menu' : null, id = openings++;
-      opened.set(e, { kind, id, since: ms, box: null, still: 0, sent: false });
+      opened.set(e, { kind, id, since: ms, layout: null, still: 0, sent: false });
       // The Director waits for a Dialog coming in to settle before the next action the camera follows.
       if (kind === 'dialog') send({ kind: 'dialogSeen', ms, id });
     }
@@ -256,10 +264,8 @@ function probe(contentOf, textField, passagePattern, passageLines, changedBoxes)
         continue;
       }
       if (entry.sent || !entry.kind) continue;
-      const r = e.getBoundingClientRect(), box = { x: r.x, y: r.y, width: r.width, height: r.height };
-      entry.still = sameBox(entry.box, box) ? entry.still + 1 : 0;
-      entry.box = box;
-      if ((entry.still >= SETTLED_FRAMES && !animating(e)) || ms - entry.since > SETTLE_MAX_MS) { entry.sent = true; send({ kind: entry.kind, ms, id: entry.id, box }); }
+      const box = boxOf(e.getBoundingClientRect());
+      if (settles(entry, layoutOf([box]), ms, () => animating(e))) { entry.sent = true; send({ kind: entry.kind, ms, id: entry.id, box }); }
     }
   };
   const lookLoop = () => {
@@ -268,90 +274,119 @@ function probe(contentOf, textField, passagePattern, passageLines, changedBoxes)
   };
   const look = () => { lookUntil = now() + LOOK_MS; if (!looking) { looking = true; requestAnimationFrame(lookLoop); } };
   // What an action changed: for CHANGE_WATCH_MS after each press, key and drop, the elements the page
-  // adds, or whose attributes or text it changes, are gathered, and once their boxes have settled
-  // (as a Dialog's, with no button held) they are sent as the boxes covering them (changedBoxes), with
-  // the time of the action they followed (`after`). A later action takes what changes after it. Left
-  // out: the element acted on and what it holds, which the camera already has; a Dialog or menu the
-  // action opened, and what it holds; what a Mask follows; what no longer shows; and what the page was
-  // changing on its own in the CHANGE_CHURN_MS before the action, as no earlier action's change, such
-  // as a clock or something that follows the pointer, which changes whatever the action does. What the
-  // page only removes is no change. A navigation within the top document, as a router changing pages
-  // makes (the same that tab-capture.js notes as `sameDocument`), ends the watch: what it changes is the
-  // page changing whole.
-  const CHANGE_WATCH_MS = 10000, CHANGE_CHURN_MS = 1500;
+  // adds, or whose attributes or text it changes, are gathered, and once their boxes have settled (as a
+  // Dialog's, and with no button held) they are sent, each clipped to the frame, with the time of the
+  // action they followed (`after`); Node merges them into the boxes covering them (changeEvents). A later
+  // action takes what changes after it. Left out: the control acted on and what it holds, which the camera
+  // already has; a Dialog or menu the action opened, and what it holds; what a Mask follows; what no
+  // longer shows; and what the page changes on its own. That is what it changes as it handles the pointer
+  // moving with no button held, as a tooltip or something that follows the pointer, and what it changed
+  // CHURN_CHANGES times on its own in the CHANGE_CHURN_MS before the action, as a clock, which changes
+  // whatever the action does. What the page only removes is no change. A navigation within the top
+  // document, as a router changing pages makes (as tab-capture.js notes `sameDocument` ones), ends the
+  // watch: what it changes is the page changing whole.
+  const CHANGE_WATCH_MS = 10000, CHANGE_CHURN_MS = 3000, CHURN_CHANGES = 2;
   // What counts as the element acted on: the control holding it, never a region holding much else.
   const CONTROL = 'a,button,input,textarea,select,label,summary,[contenteditable],[role=button],[role=link],[role=checkbox],[role=radio],[role=switch],[role=tab],[role=menuitem],[role=option],[role=combobox],[role=textbox],[role=slider]';
-  // When each element last changed, and whether as an action's change.
-  const touched = new WeakMap(), actions = [];
-  let held = false, changing = false;
-  const act = (ms, element) => {
-    for (let i = actions.length - 1; i >= 0; i--) if (!actions[i].changed.size) actions.splice(i, 1);
-    actions.push({ after: ms, until: ms + CHANGE_WATCH_MS, acted: element?.closest?.(CONTROL) ?? null, churn: new WeakSet(), changed: new Set(), since: 0, key: null, still: 0, sent: [] });
+  const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'Fn']);
+  // The last few times each element changed on its own, and each action watched, latest last.
+  const ownChanges = new WeakMap(), actions = [];
+  // `held`: the action of the press held down; `hovering`: while the page handles the pointer moving.
+  let held = null, dragging = false, hovering = false, changing = false;
+  const watchFrom = (ms, element) => {
+    for (let i = actions.length - 1; i >= 0; i--) if (!actions[i].changed.size && actions[i] !== held) actions.splice(i, 1);
+    const action = { after: ms, until: ms + CHANGE_WATCH_MS, acted: element?.closest?.(CONTROL) ?? null, churn: new WeakSet(), changed: new Set(), since: 0, layout: null, still: 0 };
+    actions.push(action);
+    return action;
   };
-  // A press ending, as a drop does, keeps watching the action it ended.
-  const released = ms => { held = false; const last = actions.at(-1); if (last) last.until = Math.max(last.until, ms + CHANGE_WATCH_MS); };
+  // A press ending, as a drop does, keeps watching the action it began, and what it changed settles from then.
+  const released = ms => {
+    const action = held;
+    held = null; dragging = false;
+    if (!action) return;
+    action.until = Math.max(action.until, ms + CHANGE_WATCH_MS);
+    if (action.changed.size) Object.assign(action, { since: now(), layout: null, still: 0 });
+  };
+  const changedOnItsOwn = (target, ms) => ownChanges.set(target, [...(ownChanges.get(target) ?? []).slice(-3), ms]);
   const noteChanges = records => {
-    const ms = now(), action = actions.at(-1), live = action && ms <= action.until;
+    const ms = now(), action = actions.at(-1), live = !hovering && action && ms <= action.until;
     for (const record of records) {
       const target = record.target.nodeType === Node.ELEMENT_NODE ? record.target : record.target.parentElement;
       if (!target) continue;
-      const before = touched.get(target);
-      touched.set(target, { ms, change: false });
-      if (!live || action.churn.has(target)) continue;
-      if (before && !before.change && before.ms >= action.after - CHANGE_CHURN_MS && before.ms < action.after) { action.churn.add(target); continue; }
-      touched.get(target).change = true;
+      if (!live || action.churn.has(target)) { changedOnItsOwn(target, ms); continue; }
+      if ((ownChanges.get(target) ?? []).filter(t => t >= action.after - CHANGE_CHURN_MS && t < action.after).length >= CHURN_CHANGES) {
+        action.churn.add(target);
+        changedOnItsOwn(target, ms);
+        continue;
+      }
       const elements = record.type === 'childList' ? [...record.addedNodes].map(node => node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement) : [target];
       for (const element of elements) if (element) action.changed.add(element);
       if (action.changed.size && !action.since) action.since = ms;
     }
     if (live && action.changed.size && !changing) { changing = true; requestAnimationFrame(changeLoop); }
   };
-  const OPENS = `${DIALOG}, ${MENU}`;
   // Whether a Dialog or menu `e` showed with `action` or after it, rather than being open before it.
   const openedBy = (e, action) => !(opened.get(e)?.since < action.after);
-  const kept = (e, action, masked) => {
-    if (!e.isConnected || !showing(e) || (action.acted && action.acted.contains(e))) return false;
+  const isChange = (e, action, masked) => {
+    if (!showing(e) || (action.acted && action.acted.contains(e))) return false;
     const around = e.closest(OPENS);
     if (around && openedBy(around, action)) return false;
     if ([...e.querySelectorAll(OPENS)].some(inner => showing(inner) && openedBy(inner, action))) return false;
     for (let up = e; up; up = parentOf(up)) if (masked.has(up)) return false;
     return true;
   };
-  const settleChanges = (action, ms, masked) => {
+  // `box` clipped to the frame's window, or none where it lies outside it.
+  const inWindow = ({ x, y, width, height }) => {
+    const left = Math.max(0, x), top = Math.max(0, y), right = Math.min(innerWidth, x + width), bottom = Math.min(innerHeight, y + height);
+    return right > left && bottom > top ? [{ x: left, y: top, width: right - left, height: bottom - top }] : [];
+  };
+  const settleChanges = (action, ms) => {
     if (!action.changed.size || held) return;
-    const shown = [...action.changed].filter(e => kept(e, action, masked));
-    const boxes = shown.map(e => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; });
-    const key = JSON.stringify(boxes.map(b => [b.x, b.y, b.width, b.height].map(v => v.toFixed(1))));
-    action.still = key === action.key ? action.still + 1 : 0;
-    action.key = key;
-    const running = action.still < SETTLED_FRAMES ? [] : document.getAnimations().filter(a => a.playState === 'running' && a.effect?.target).map(a => a.effect.target);
-    const moving = e => running.some(target => target.contains?.(e) || e.contains(target));
-    if ((action.still < SETTLED_FRAMES || shown.some(moving)) && ms - action.since <= SETTLE_MAX_MS) return;
-    const settled = changedBoxes(boxes, { width: innerWidth, height: innerHeight }).filter(box => !action.sent.some(sent => sameBox(sent, box)));
-    action.sent.push(...settled);
-    Object.assign(action, { since: 0, key: null, still: 0 });
+    const present = [...action.changed].filter(e => e.isConnected), boxes = present.map(e => boxOf(e.getBoundingClientRect()));
+    const moving = () => {
+      const targets = document.getAnimations().filter(a => a.playState === 'running' && a.effect?.target).map(a => a.effect.target);
+      return present.some(e => targets.some(target => target.contains?.(e) || e.contains(target)));
+    };
+    if (!settles(action, layoutOf(boxes), ms, moving)) return;
+    const masked = new Set([...watches.values()].flatMap(entry => entry.elements));
+    const changed = present.flatMap((e, i) => isChange(e, action, masked) ? inWindow(boxes[i]) : []);
+    Object.assign(action, { since: 0, layout: null, still: 0 });
     action.changed.clear();
-    if (settled.length) send({ kind: 'change', ms, after: action.after, boxes: settled });
+    if (changed.length) send({ kind: 'change', ms, after: action.after, boxes: changed });
   };
   const changeLoop = () => {
     if (abort.signal.aborted) { changing = false; return; }
     try {
-      const ms = now(), masked = new Set([...watches.values()].flatMap(entry => entry.elements));
-      for (const action of actions) settleChanges(action, ms, masked);
+      const ms = now();
+      for (const action of actions) settleChanges(action, ms);
     } finally {
       if (actions.some(action => action.changed.size)) requestAnimationFrame(changeLoop); else changing = false;
     }
   };
-  const changes = new MutationObserver(records => { look(); noteChanges(records); });
+  // Text changing alone opens no Dialog or menu, so it does not look for one.
+  const changes = new MutationObserver(records => { if (records.some(record => record.type !== 'characterData')) look(); noteChanges(records); });
   changes.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
   abort.signal.addEventListener('abort', () => { changes.disconnect(); opened.clear(); actions.length = 0; });
+  // What the page does as it handles the pointer moving, or coming over another element as the page
+  // moves under it, with no button held, in the same task, is the hover's. The boundary events come first.
+  const hover = e => { if (!e.buttons) { hovering = true; setTimeout(() => { hovering = false; }); } };
+  for (const type of ['pointerout', 'pointerover', 'pointermove']) on(type, hover);
   // A menu may open as a button goes down, as a context menu does, or as it comes up.
-  on('pointerdown', e => { lastPress = now(); look(); if (BUTTONS[e.button]) { held = true; act(at(e), e.target); } });
+  on('pointerdown', e => { lastPress = now(); look(); hovering = false; if (BUTTONS[e.button]) held = watchFrom(at(e), e.target); });
   on('pointerup', e => { lastPress = now(); look(); released(at(e)); });
-  on('pointercancel', e => released(at(e)));
+  // A drag the page handles itself cancels the pointer as it starts, and ends with its drop.
+  on('dragstart', () => { dragging = true; });
+  on('pointercancel', e => { if (!dragging) released(at(e)); });
   on('drop', e => released(at(e)));
   on('dragend', e => released(at(e)));
-  on('keydown', e => { look(); act(at(e), focused()); });
+  // A modifier on its own acts on nothing, and a key repeating goes on with the action it began.
+  on('keydown', e => {
+    look();
+    hovering = false;
+    if (MODIFIER_KEYS.has(e.key)) return;
+    if (e.repeat) { const last = actions.at(-1); if (last) last.until = Math.max(last.until, at(e) + CHANGE_WATCH_MS); return; }
+    watchFrom(at(e), focused());
+  });
   if (window === window.top) window.navigation?.addEventListener('currententrychange', event => {
     if (event.navigationType === 'replace') return;
     for (const action of actions) { action.until = 0; action.changed.clear(); }
@@ -448,7 +483,7 @@ export function passageLines(element, pattern, cache) {
   return matches;
 }
 
-const collectors = new WeakMap(), script = `(${probe})(${contentOf}, ${textField}, ${passagePattern}, ${passageLines}, ${changedBoxes})`;
+const collectors = new WeakMap(), script = `(${probe})(${contentOf}, ${textField}, ${passagePattern}, ${passageLines})`;
 
 /**
  * The page's frames that hold a document now. One that has not loaded one yet, such as a lazy iframe
@@ -617,17 +652,30 @@ function openedEvents({ seen, openings, closings }, t, startedAtMs) {
 /** The kinds of event a change can follow. */
 const ACTIONS = new Set(['click', 'drag', 'type', 'shortcut']);
 
+const overlap = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
 /**
- * What the probe saw actions change (placeRecords `changes`) from `startedAtMs` until `finishedAtMs`, as
- * the Timeline's `change` events, `{ type, t, box, after }`, one per box, timed by `t` (epoch ms to
- * seconds of the Take) once settled, `after` the `t` of the click, drag, typing or Shortcut in `actions`
- * it followed.
+ * What the probe saw actions change (placeRecords `changes`) from `startedAtMs`, as the Timeline's
+ * `change` events, `{ type, t, box, after }`, timed by `t` (epoch ms to seconds of the Take) once settled:
+ * each a box covering what changed together in `view`, the Tab's viewport (changedBoxes), and `after` the
+ * `t` of the click, drag, typing or Shortcut among `events` it followed: the one pressed then, else the
+ * typing under way then, else the last before it. What changed again after the same action, overlapping, as results drawn again for each
+ * key typed, is only its latest. Changes settled after `finishedAtMs`, when the Scenario finished, are left
+ * out: the Take ends before they could be seen, and CueTake's own poster screenshot changes the page then.
  */
-function changeEvents(changes, actions, t, startedAtMs, finishedAtMs) {
-  return changes.filter(change => change.after >= startedAtMs && change.ms <= finishedAtMs).flatMap(change => {
-    const after = t(change.after), action = actions.find(event => ACTIONS.has(event.type) && event.t <= after && after <= (event.end ?? event.t));
-    return change.boxes.map(box => ({ type: 'change', t: t(change.ms), box, after: action?.t ?? after }));
-  });
+function changeEvents(changes, events, t, { startedAtMs, finishedAtMs, view }) {
+  const actions = events.filter(event => ACTIONS.has(event.type)).sort((a, b) => a.t - b.t);
+  const actionAt = after => actions.find(event => event.t === after)
+    ?? actions.find(event => event.t <= after && after <= (event.end ?? event.t)) ?? actions.findLast(event => event.t <= after);
+  const found = [];
+  for (const change of changes.filter(change => change.after >= startedAtMs && change.ms <= finishedAtMs).sort((a, b) => a.ms - b.ms)) {
+    const after = actionAt(t(change.after))?.t ?? t(change.after);
+    for (const box of changedBoxes(change.boxes, view)) {
+      for (let i = found.length - 1; i >= 0; i--) if (found[i].after === after && overlap(found[i].box, box)) found.splice(i, 1);
+      found.push({ type: 'change', t: t(change.ms), box, after });
+    }
+  }
+  return found;
 }
 
 /** The records that place a Dialog or a menu: what links each frame to its parent and where each iframe sat, and the openings and closings themselves. */
@@ -658,9 +706,8 @@ export function openedSoFar(page, startedAtMs) {
  * locator matched, or for a passage, each match with its line boxes in reading order. Each Dialog the
  * page showed is a `dialog` event from when it settled until it closed, and each menu or list a press
  * opened beside it a `menu` event (openedEvents). What each click, drag, typing and Shortcut changed on
- * the page is a `change` event per box, once settled (changeEvents), until `finishedAtMs`, when the
- * Scenario finished: what CueTake does to the page after, as its poster's screenshot hiding the caret
- * of a field, is no action's.
+ * the page is a `change` event per box, once settled, until `finishedAtMs`, when the Scenario finished
+ * (changeEvents).
  */
 export async function collectTimeline(page, startedAtMs, finishedAtMs = Infinity) {
   const collector = collectors.get(page);
@@ -692,7 +739,9 @@ export async function collectTimeline(page, startedAtMs, finishedAtMs = Infinity
     if (last && t(key.ms) - last.end <= 1 && JSON.stringify(last.box) === JSON.stringify(key.box)) last.end = t(key.ms);
     else typing.push({ type: 'type', t: t(key.ms), end: t(key.ms), box: key.box, ...(key.fontSize !== undefined && { fontSize: key.fontSize }) });
   }
-  events.push(...typing, ...openedEvents(raw, t, startedAtMs), ...changeEvents(raw.changes, events, t, startedAtMs, finishedAtMs));
+  const view = page.viewportSize() ?? await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+  events.push(...typing, ...openedEvents(raw, t, startedAtMs));
+  events.push(...changeEvents(raw.changes, events, t, { startedAtMs, finishedAtMs, view }));
   const before = raw.shapes.filter(([ms]) => ms < startedAtMs).at(-1);
   const shapes = [...(before ? [[0, before[1]]] : []), ...raw.shapes.filter(([ms]) => ms >= startedAtMs).map(([ms, shape]) => [t(ms), shape])];
   const times = list => [...new Set(list.filter(ms => ms >= startedAtMs).map(t))];

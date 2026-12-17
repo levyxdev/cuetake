@@ -191,7 +191,7 @@ test('probe records each Dialog from when it shows until it closes, boxed once i
   } finally { await browser.close(); }
 }, 30_000);
 
-test('probe records what a click changed as `change` events boxed once settled, but not the Dialog or menu it opened, a Mask, the Cursor, nor changes too small or too large to frame', async () => {
+test('probe records what a click changed as `change` events boxed once settled, but not the Dialog or menu it opened, a Mask, what follows the pointer, nor changes too small or too large to frame', async () => {
   const browser = testBrowser();
   try {
     const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
@@ -235,7 +235,7 @@ test('probe records what a click changed as `change` events boxed once settled, 
     await page.mouse.move(60, 35, { steps: 8 });
     await page.mouse.click(60, 35);
     await page.waitForTimeout(1000);
-    // The page moves what follows the pointer as it moved before the click too: the Cursor, not a change.
+    // The page moves what follows the pointer as the pointer moves, before the click as after it: no change of the click's.
     await page.mouse.move(200, 300, { steps: 8 });
     await page.waitForTimeout(400);
     const timeline = await collectTimeline(page, startedAtMs);
@@ -248,6 +248,95 @@ test('probe records what a click changed as `change` events boxed once settled, 
       expect(change.t).toBeGreaterThanOrEqual(click.t + 0.55);
       expect(change.t).toBeLessThan(click.t + 1);
     }
+  } finally { await browser.close(); }
+}, 30_000);
+
+test('probe records what typing, a Shortcut and a drop changed, each after its action: one change for a whole typing burst, and a drop once it has settled', async () => {
+  const browser = testBrowser();
+  try {
+    const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
+    await page.setContent(`<style>
+      body { margin: 0 } .fixed { position: fixed }
+      .slid { animation: slide .3s ease-out } @keyframes slide { from { transform: translateX(-40px) } }
+    </style>
+    <input id="q" class="fixed" style="left:20px;top:20px;width:200px;height:30px">
+    <div id="results" class="fixed" style="left:20px;top:60px;width:200px"></div>
+    <div id="palette" class="fixed" style="display:none;left:300px;top:20px;width:200px;height:100px"></div>
+    <div id="card" class="fixed" style="left:300px;top:300px;width:100px;height:40px">Card</div>
+    <script>
+      const $ = id => document.getElementById(id);
+      // Search as you type: the results are drawn again for each key.
+      $('q').oninput = () => $('results').innerHTML = $('q').value.split('').map(c => '<div style="height:20px">' + c + '</div>').join('');
+      document.addEventListener('keydown', e => { if (e.ctrlKey && e.key === 'k') $('palette').style.display = 'block'; });
+      // A tooltip on hover, added to the body as the pointer comes to the card; a ghost follows the pointer while the card is dragged.
+      $('card').onmouseenter = () => document.body.insertAdjacentHTML('beforeend', '<div id="tip" class="fixed" style="left:300px;top:260px;width:100px;height:30px">Drag me</div>');
+      let ghost = null;
+      $('card').onmousedown = () => { $('tip')?.remove(); ghost = document.createElement('div'); ghost.className = 'fixed'; ghost.style.cssText = 'width:100px;height:40px;pointer-events:none'; document.body.append(ghost); };
+      document.addEventListener('mousemove', e => { if (ghost) { ghost.style.left = e.clientX + 'px'; ghost.style.top = e.clientY + 'px'; } });
+      document.addEventListener('mouseup', () => {
+        if (!ghost) return;
+        ghost.remove(); ghost = null;
+        Object.assign($('card').style, { left: '480px', top: '300px' }); $('card').className = 'fixed slid';
+        document.body.insertAdjacentHTML('beforeend', '<div class="fixed" style="left:20px;top:400px;width:180px;height:40px">Moved</div>');
+      });
+    </script>`);
+    const startedAtMs = Date.now();
+    await installProbe(page);
+    await page.mouse.click(120, 35);
+    // A Shortcut in the middle of typing, which the typing's span then holds.
+    await page.keyboard.type('abc', { delay: 120 });
+    await page.keyboard.press('Control+k');
+    await page.waitForTimeout(150);
+    await page.keyboard.type('d');
+    await page.waitForTimeout(400);
+    await page.mouse.move(350, 320, { steps: 4 });
+    await page.waitForTimeout(150);
+    // A drag held long past the time a change may take to settle.
+    await page.mouse.down();
+    await page.mouse.move(530, 320, { steps: 10 });
+    await page.waitForTimeout(2300);
+    await page.mouse.up();
+    await page.waitForTimeout(800);
+    const timeline = await collectTimeline(page, startedAtMs);
+    const [typing] = timeline.events.filter(e => e.type === 'type'), [shortcut] = timeline.events.filter(e => e.type === 'shortcut');
+    const [drag] = timeline.events.filter(e => e.type === 'drag'), changes = timeline.events.filter(e => e.type === 'change');
+    expect(typing.end).toBeGreaterThan(shortcut.t);
+    expect(changes.map(({ box, after }) => ({ box, after }))).toEqual([
+      { box: { x: 300, y: 20, width: 200, height: 100 }, after: shortcut.t },
+      { box: { x: 20, y: 60, width: 200, height: 80 }, after: typing.t },
+      { box: { x: 480, y: 300, width: 100, height: 40 }, after: drag.t },
+      { box: { x: 20, y: 400, width: 180, height: 40 }, after: drag.t },
+    ]);
+    // The card has slid into place before its change is recorded.
+    expect(changes[2].t).toBeGreaterThanOrEqual(drag.end + 0.25);
+  } finally { await browser.close(); }
+}, 30_000);
+
+test('probe records what a drag the page handles itself changed only once it is dropped, never while it is under way', async () => {
+  const browser = testBrowser();
+  try {
+    const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
+    await page.setContent(`<body style="margin:0">
+      <div id="card" draggable="true" style="position:fixed;left:20px;top:20px;width:100px;height:40px">Card</div>
+      <div id="zone" style="position:fixed;left:300px;top:200px;width:200px;height:150px"></div>
+      <script>
+        zone.ondragover = e => { e.preventDefault(); zone.dataset.over = ''; };
+        zone.ondrop = e => { e.preventDefault(); delete zone.dataset.over; document.body.insertAdjacentHTML('beforeend', '<div style="position:fixed;left:20px;top:400px;width:180px;height:40px">Dropped</div>'); };
+      </script></body>`);
+    const startedAtMs = Date.now();
+    await installProbe(page);
+    await page.mouse.move(70, 40);
+    await page.mouse.down();
+    await page.mouse.move(400, 275, { steps: 10 });
+    // Held past the time a change may take to settle.
+    await page.waitForTimeout(2300);
+    const droppedAt = (Date.now() - startedAtMs) / 1000;
+    await page.mouse.up();
+    await page.waitForTimeout(400);
+    const changes = (await collectTimeline(page, startedAtMs)).events.filter(e => e.type === 'change');
+    // The drop zone the drag lit up and the line the drop added, both seen once dropped.
+    expect(changes.map(e => e.box)).toEqual([{ x: 300, y: 200, width: 200, height: 150 }, { x: 20, y: 400, width: 180, height: 40 }]);
+    for (const change of changes) expect(change.t).toBeGreaterThanOrEqual(droppedAt);
   } finally { await browser.close(); }
 }, 30_000);
 
