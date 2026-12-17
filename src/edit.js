@@ -140,7 +140,9 @@ const FOCUS_AFTER_CLICK = 1;
  * or drag with `setOff`, when the Cursor set off for it, where the Timeline has one, and each menu or
  * list that opened beside a click (`menu`), `beside` it, a Target to read from as it opened (final-camera.js),
  * and what an action changed on the page (`change`), a `change` read `after` that action (final-camera.js),
- * except those made inside a `wide` window ({ start, end } seconds) or changed by an action with `focus: false`, and
+ * and the end of each glide of the Cursor with no press after it, a hover or a move (`glide`, its `box`
+ * the hovered element's or the point it came to, at `t` when it came to rest, with its `setOff`), a `glide`
+ * the View is to show (final-camera.js), except those made inside a `wide` window ({ start, end } seconds) or changed by an action with `focus: false`, and
  * focus a click gave to what holds its target. A popup window is a Dialog, not a target (cameraOf). Each target the Scenario focused (`d.focus`) is `still`, with its
  * `until` when it has an end: Render's plan must meet it (final-camera.js), so retiming it here needs no
  * new recording.
@@ -163,6 +165,7 @@ export function cameraTargets(timeline, focus, wide = []) {
       const view = tabs.get(event.tab)?.viewport ?? timeline.viewport;
       return [{ t: event.t, box: event.box ? within(event.box, view) : path, until: event.end, ...text, ...tab, ...setOff }];
     }
+    if (event.type === 'glide') return [{ t: event.t, box: event.box, ...tab, ...setOff, glide: true }];
     if (event.type === 'menu' && event.box) return [{ t: event.t, box: event.box, ...tab, beside: true }];
     if (event.type === 'change' && event.box) return [{ t: event.t, box: event.box, after: event.after, ...tab, change: true }];
     return [];

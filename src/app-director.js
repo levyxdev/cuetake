@@ -118,18 +118,17 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     }
     cursor = { x: to.x, y: to.y };
   }
-  // `targeted` is false for an action the camera never takes as a target, as a hover. An action the camera
-  // follows first waits until the camera may take it after a Dialog (cameraFree): one the Cursor glides to
-  // sets off once the camera is free (`ahead` 0), any other comes `lead` later. `following` tells the glide
-  // inside whether the camera follows the action it is for.
+  // An action the camera follows first waits until the camera may take it after a Dialog (cameraFree): one
+  // the Cursor glides to sets off once the camera is free (`ahead` 0), any other comes `lead` later.
+  // `following` tells the glide inside whether the camera follows the action it is for.
   let following = false;
-  async function act({ focus: follow = true }, action, { targeted = true, ahead } = {}) {
-    if (follow !== false && targeted) await clock.cameraFree(ahead);
+  async function act({ focus: follow = true }, action, { ahead } = {}) {
+    if (follow !== false) await clock.cameraFree(ahead);
     const start = time(), was = following;
-    following = follow !== false && targeted;
+    following = follow !== false;
     try {
       const result = await action();
-      if (follow !== false && targeted) clock.actionEnded();
+      if (follow !== false) clock.actionEnded();
       return result;
     } finally {
       following = was;
@@ -190,12 +189,12 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     }
   }
   /** Moves onto a target, landing a little off its center; returns its box, the size of its text (boxOf), where it landed and when the Cursor set off (`setOff`). */
-  async function approach(target, duration, action) {
+  async function approach(target, duration, action, type = 'click') {
     if (await windowShown(target) && following) await clock.cameraFree(0);
     const { box, text } = await boxOf(target, action);
     const land = box.width && box.height ? landing(box, rand) : box, at = { x: round(land.x), y: round(land.y) };
     const size = Math.min(box.width, box.height) || undefined, setOff = now();
-    await glide(at, { size, duration: duration ?? paced(at, size, { type: 'click', box, ...text }) });
+    await glide(at, { size, duration: duration ?? paced(at, size, { type, box, ...text }) });
     return { box, text, at, setOff };
   }
   /** Presses at `at`, refused when another app's window, or nothing, lies there: the App would never get the press. */
@@ -273,7 +272,10 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
   /** Rests the pointer on a target without pressing, so the App shows its hover state. */
   async function hover(target, opts) {
     const { duration, ...rest } = options(opts, 'duration');
-    await act(rest, () => approach(target, duration, 'hover'), { targeted: false });
+    await act(rest, async () => {
+      const { box, setOff } = await approach(target, duration, 'hover', 'glide');
+      notes.events.push({ type: 'glide', t: now(), box, setOff });
+    });
   }
   /**
    * Whether the element an App locator names has focus, or holds the one that has, so typing goes there
@@ -601,7 +603,11 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     get page() { return locators.page('front'); },
     app: locators.app,
     wait: clock.holdFor, time, at: clock.holdUntil, focus: (box, opts) => clock.focus(box, opts), say: clock.say, fastForward: clock.fastForward, hideCursor: clock.hideCursor, showCursor: clock.showCursor,
-    move: (x, y, duration) => glide({ x, y }, { duration }), hover, click, press, type, drag, scroll, mask, switchTo,
+    move: (x, y, duration) => act({}, async () => {
+      const box = { x, y, width: 0, height: 0 }, setOff = now();
+      await glide({ x, y }, { duration: duration ?? paced({ x, y }, undefined, { type: 'glide', box }) });
+      notes.events.push({ type: 'glide', t: now(), box, setOff });
+    }), hover, click, press, type, drag, scroll, mask, switchTo,
     unmute() { if (!sound) throw new Error(`d.unmute ${NO_SOUND}`); clock.unmute(); },
     mute() { if (!sound) throw new Error(`d.mute ${NO_SOUND}`); clock.mute(); },
     [FINISH]: clock.ending,

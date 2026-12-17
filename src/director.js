@@ -446,9 +446,9 @@ export function pressPace({ clock, edit, stage, speed, rand, focus, wide, timeli
   return {
     /**
      * How long the Cursor's glide from `from` to `to`, onto a target `size` across, takes, in ms: a
-     * person's (motion.js reachMs), or, for a click or drag the camera follows whose move as Render
-     * will move it takes longer (final-camera.js cameraMove), as long as that, so both have come to rest
-     * by the press. One the camera reaches through the wide shot, far from the last, glides at a
+     * person's (motion.js reachMs), or, for a click, drag, hover or move the camera follows whose move as
+     * Render will move it takes longer (final-camera.js cameraMove), as long as that, so both have come to
+     * rest by the press, or, for a hover or a move (`glide`), as the Cursor comes to rest. One the camera reaches through the wide shot, far from the last, glides at a
      * person's pace, and the press waits until the camera has zoomed in on it (cameraIn). `aim` is the
      * click or drag as the Timeline will hold it, without its times: its press is taken a typical pause
      * after the glide.
@@ -457,7 +457,8 @@ export function pressPace({ clock, edit, stage, speed, rand, focus, wide, timeli
       const own = reachMs(Math.hypot(to.x - from.x, to.y - from.y), size, { speed });
       zoomedIn = null;
       if (!following()) return own;
-      const setOff = clock.time(), press = setOff + own / 1000 + beforePress, sofar = timelineSoFar(), map = clock.finalSoFar();
+      // A glide with no press after it, a hover or a move, ends where the Cursor comes to rest.
+      const setOff = clock.time(), press = setOff + own / 1000 + (aim.type === 'glide' ? 0 : beforePress), sofar = timelineSoFar(), map = clock.finalSoFar();
       const target = { ...aim, t: press, end: press, setOff }, timeline = { ...sofar, events: [...sofar.events, target] };
       const move = cameraMove(timeline, { ...edit, camera: cameraOf(edit.camera, timeline, focus, wide) }, map, stage, target);
       if (move.wide) { zoomedIn = map.outputAt(setOff) + move.seconds; return own; }
@@ -607,7 +608,12 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
     cursor = { x: to.x, y: to.y, tab: front.id };
     placed = true;
   }
-  const move = (x, y, duration) => glide({ x, y }, { duration });
+  /** Glides to (x, y) in the front Tab's CSS pixels, its end a `glide` the camera shows (edit.js cameraTargets). */
+  const move = (x, y, duration) => act({}, async () => {
+    const aim = { type: 'glide', box: { x, y, width: 0, height: 0 }, tab: tabs.front.id }, setOff = time();
+    await glide({ x, y }, { duration: duration ?? paced({ x, y }, undefined, aim) });
+    aims.push({ ...aim, t: time(), setOff });
+  });
   // Clicks, typing, drags and cursor shapes are recorded by the in-page probe; only deliberate camera choices live here.
   // An action the camera follows first waits until the camera may take it after a page change (cameraFree):
   // one the Cursor glides to sets off once the camera is free (`ahead` 0), any other comes `lead` later.
@@ -658,14 +664,14 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
    * Playwright's box is off, it would also check the wrong spot for what the press hits, so `share`,
    * where it landed as a share of the box, is returned for the Director to check instead.
    */
-  async function approach(locator, duration, action) {
+  async function approach(locator, duration, action, type = 'click') {
     const target = await located(locator, action);
     const [box, seen, style] = await Promise.all([
       boxOnPage(target), target.boundingBox(),
       target.evaluate(e => { const style = getComputedStyle(e); return { left: parseInt(style.borderLeftWidth, 10) || 0, top: parseInt(style.borderTopWidth, 10) || 0, fontSize: parseFloat(style.fontSize) }; }),
     ]);
     if (!box || !seen) throw new Error(`${action} target has no visible bounding box`);
-    const point = landing(box, rand), size = Math.min(box.width, box.height), tab = tabs.front.id, aim = { type: 'click', box, tab, ...(style.fontSize > 0 && { fontSize: style.fontSize }) };
+    const point = landing(box, rand), size = Math.min(box.width, box.height), tab = tabs.front.id, aim = { type, box, tab, ...(style.fontSize > 0 && { fontSize: style.fontSize }) };
     const setOff = time();
     await glide(point, { size, duration: duration ?? paced(point, size, aim) });
     const placed = ['x', 'y', 'width', 'height'].every(key => Math.abs(seen[key] - box[key]) < 0.5);
@@ -720,9 +726,12 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
     });
   }
   /** Rests the cursor on a target without pressing, so the page shows its hover state. */
-  async function hover(locator, opts) {
-    const { duration } = options(opts, 'duration');
-    await approach(locator, duration, 'Hover');
+  function hover(locator, opts) {
+    const { duration, ...rest } = options(opts, 'duration');
+    return act(rest, async () => {
+      const { aim, setOff } = await approach(locator, duration, 'Hover', 'glide');
+      aims.push({ ...aim, t: time(), setOff });
+    });
   }
   /**
    * Types into a field, clicking it first unless it has focus already, or holds what has, as a person

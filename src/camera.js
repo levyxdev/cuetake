@@ -203,6 +203,8 @@ export const wideFor = ({ start, end }, camera) => ({ start, end: Math.max(start
 export const READ_FOR = 1;
 /** The share of the zoom a Target reads at that a View may fall short by and still read it: the springs come to rest just short of their aim. */
 export const READ_WITHIN = 0.95;
+/** Seconds after the Cursor's glide ends that its end is to show: a short Target, since nothing is pressed there. */
+export const GLIDE_READ = READ_FOR / 2;
 /** CSS px a box may pass the View's edge by and still count as in it. */
 const EDGE = 1;
 
@@ -239,7 +241,7 @@ const PRICE_STEPS = 14, MAX_PRICE = COST.move / 4;
  * box. One below `minZoom` is the wide shot, 1.
  */
 export function targetZoom(target, bounds, camera, textScale) {
-  const asked = target.zoom ?? (target.need === 'read' && !target.must ? actionZoom(target, bounds, camera, textScale) : fitZoom(target.box, bounds, camera));
+  const asked = target.zoom ?? (target.need !== 'whole' && !target.must ? actionZoom(target, bounds, camera, textScale) : fitZoom(target.box, bounds, camera));
   const zoom = Math.min(camera.maxZoom, asked);
   return zoom < camera.minZoom ? 1 : zoom;
 }
@@ -274,12 +276,14 @@ const shows = (rect, box, inset, window) => [['x', 'w', 'width'], ['y', 'h', 'he
 export const holdsWhole = (rect, box) => box.x >= rect.x - EDGE && box.y >= rect.y - EDGE && box.x + box.width <= rect.x + rect.w + EDGE && box.y + box.height <= rect.y + rect.h + EDGE;
 
 /**
- * Whether `view` shows `target` as it asks: whole, all of its box; a `d.focus` shot, at its own zoom
+ * Whether `view` shows `target` as it asks: whole, all of its box; the end of a glide (`show`), its box
+ * in view `margin` from the edges inside the `window`, at any zoom; a `d.focus` shot, at its own zoom
  * with its box in view; to read, with its box in view, `inset` from the edges inside the `window`, at its
  * own zoom or more.
  */
-function sees(view, target, inset, window) {
+function sees(view, target, inset, window, margin) {
   if (target.need === 'whole') return holdsWhole(view.rect, target.box);
+  if (target.need === 'show') return shows(view.rect, target.box, margin, window);
   if (target.must) return Math.abs(Math.log(view.zoom / target.own.zoom)) < 0.05 && shows(view.rect, target.box, 0, window);
   return view.zoom >= target.own.zoom * READ_WITHIN && shows(view.rect, target.box, inset, window);
 }
@@ -316,7 +320,7 @@ const moveCost = (a, b, bounds, camera) => a.key === b.key ? 0 : far(a, b, bound
 
 /**
  * The plan of the camera over a Take (ADR 0022): from its `targets`, each `{ start, end, box, need: 'read' |
- * 'whole', zoom?, fontSize?, must? }` in Final seconds (`start` when the camera sets off for it, so it is
+ * 'whole' | 'show', zoom?, fontSize?, must? }` in Final seconds (`start` when the camera sets off for it, so it is
  * there as the Target happens), the bounds of the View, the Edit's camera and the stage's `textScale`, the
  * Views the camera rests on and when it moves between them: `{ targets, rests }`, each Target with its
  * own View (`own`), and each rest `{ from, start, end, view: { x, y, zoom }, targets }`, the camera
@@ -325,8 +329,8 @@ const moveCost = (a, b, bounds, camera) => a.key === b.key ? 0 : far(a, b, bound
  * made through the wide shot, a rest of its own (`through`), left once the camera has come back wide.
  *
  * The plan is found by dynamic programming over the moments between the Targets' starts and ends, and
- * over candidate Views: each Target's own (targetZoom), each View holding a Target with its next
- * neighbors that still reads them all, and the wide shot. It costs (COST) each second a Target goes
+ * over candidate Views: each Target's own (targetZoom), each View holding a Target to read with its next
+ * neighbors that still reads them all, the end of a glide never among them, and the wide shot. It costs (COST) each second a Target goes
  * unseen as it asks, each move (staying costs nothing, a pan less than going wide and back in), and each
  * second zoomed, priced, by a search, just high enough that the camera is zoomed no more than
  * `zoomedShare` of the Take, from `start` (a Start card's end) until `duration`, as its springs move it,
@@ -343,9 +347,10 @@ export function planViews(targets, bounds, camera, { start = 0, duration, textSc
   add(wide, -1);
   ordered.forEach((target, i) => {
     add(target.own, i);
-    if (target.need !== 'read' || target.must) return;
+    const grouped = other => other.need === 'read' && !other.must && other.kind !== 'glide';
+    if (!grouped(target)) return;
     for (let j = i + 1, group = [target]; j < ordered.length && j <= i + NEIGHBORS; j++) {
-      if (ordered[j].need !== 'read' || ordered[j].must) continue;
+      if (!grouped(ordered[j])) continue;
       group.push(ordered[j]);
       const box = union(group.map(t => t.box)), zoom = Math.max(...group.map(t => t.own.zoom));
       if (zoom <= 1) continue;
@@ -369,7 +374,7 @@ export function planViews(targets, bounds, camera, { start = 0, duration, textSc
     let cost = view.zoom > 1 ? price * zoomedFor(moment) : 0;
     const seconds = moment.end - moment.start;
     for (const target of moment.active) {
-      if (!sees(view, target, inset, bounds.window)) cost += target.must ? UNMET : (target.need === 'whole' ? COST.whole : COST.read) * seconds;
+      if (!sees(view, target, inset, bounds.window, camera.margin)) cost += target.must ? UNMET : (target.need === 'whole' ? COST.whole : COST.read) * seconds;
       else if (target.need === 'whole' && view.zoom < target.own.zoom) cost += COST.loose * (1 - view.zoom / target.own.zoom) * seconds;
     }
     return cost;
@@ -443,7 +448,7 @@ export function planViews(targets, bounds, camera, { start = 0, duration, textSc
 
   const rests = restsOf(chosen);
   for (const rest of rests) {
-    rest.targets = ordered.filter(target => target.start < rest.end && target.end > rest.from && sees(rest.view, target, inset, bounds.window));
+    rest.targets = ordered.filter(target => target.start < rest.end && target.end > rest.from && sees(rest.view, target, inset, bounds.window, camera.margin));
     rest.view = { x: rest.view.x, y: rest.view.y, zoom: rest.view.zoom };
   }
   return { targets: ordered, rests };

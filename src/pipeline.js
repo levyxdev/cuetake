@@ -214,6 +214,7 @@ export function timelineOf(take, stopped, observed, notes, startedAtMs) {
     pointer: pointer.sort((a, b) => a[0] - b[0]), shapes, ...(favicons.length && { favicons }), ...((frameInput.turned.length || frameInput.unplaced.length) && { frameInput }), ...(elements.length && { elements }),
     events: [
       ...setOff([...observed].flatMap(([tab, seen]) => inTab(seen.events, tab)).filter(event => !selectedAll(event)).map(named), notes.aims ?? []),
+      ...(notes.aims ?? []).filter(aim => aim.type === 'glide'),
       ...notes.focus.map(f => ({ type: 'focus', ...f })), ...notes.said.map(line => ({ type: 'say', ...line })), ...notes.forwarded.map(span => ({ type: 'fastForward', ...span })), ...(notes.masks ?? []).map(mask => ({ type: 'mask', ...mask })),
       ...(notes.scrolls ?? []).map(span => ({ type: 'scroll', ...span })), ...(notes.hidden ?? []).map(span => ({ type: 'cursorHidden', ...span })),
       ...(notes.heard ?? []).map(span => ({ type: 'soundHeard', ...span })), ...(notes.held ?? []).map(span => ({ type: 'hold', ...span })),
@@ -235,7 +236,7 @@ const PRESS_MATCH_S = 0.5;
  */
 function setOff(events, aims) {
   const pressed = events.filter(event => event.type === 'click' || event.type === 'drag'), found = new Map();
-  for (const aim of aims.filter(aim => aim.setOff !== undefined)) {
+  for (const aim of aims.filter(aim => aim.setOff !== undefined && aim.type !== 'glide')) {
     const match = pressed.filter(event => event.tab === aim.tab && !found.has(event) && Math.abs(event.t - aim.t) <= PRESS_MATCH_S)
       .toSorted((a, b) => Math.abs(a.t - aim.t) - Math.abs(b.t - aim.t))[0];
     if (match) found.set(match, aim.setOff);

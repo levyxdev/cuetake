@@ -3,7 +3,7 @@
  * numbers as well as by eye (ADR 0022). Measured from the Views Render draws (final-camera.js), so Node
  * and the render page agree, and from the Timeline, the Edit, the time map and the stage alone (ADR 0002).
  */
-import { READ_FOR, READ_WITHIN, ZOOMED, dialogsSeen, holdsWhole, overlap, settleSeconds } from './camera.js';
+import { GLIDE_READ, READ_FOR, READ_WITHIN, ZOOMED, dialogsSeen, holdsWhole, overlap, settleSeconds } from './camera.js';
 import { finalCamera } from './final-camera.js';
 
 /** Seconds within which the camera going wide and coming back in on the same part of the page is an out-and-in. */
@@ -15,8 +15,8 @@ const EDGE = 1;
 
 const rounded = (value, places) => +value.toFixed(places);
 
-/** When a camera target is to be read, in Final seconds: from its `t` until READ_FOR after it is done, or a shot until its `until`. */
-const readSpan = target => ({ start: target.t, end: target.still && target.until !== undefined ? target.until : (target.until ?? target.t) + READ_FOR });
+/** When a camera target is to be read, in Final seconds: from its `t` until READ_FOR after it is done, a glide's end GLIDE_READ, or a shot until its `until`. */
+const readSpan = target => ({ start: target.t, end: target.still && target.until !== undefined ? target.until : (target.until ?? target.t) + (target.glide ? GLIDE_READ : READ_FOR) });
 
 /** Whether `box` shows in the View: as much of it as the View holds, across and down. */
 const shows = (view, box) => [['x', 'w', 'width'], ['y', 'h', 'height']].every(([axis, length, size]) =>

@@ -36,7 +36,7 @@ import { finalCamera, cameraFreeAt, cameraMove } from '../src/final-camera.js';
 import { cameraReport } from '../src/camera-report.js';
 import { windowsAt, drawnWindows, desktopWarnings, titleBarSpot, desktopFor, windowOpenings } from '../src/desktop.js';
 import { createAppDirector } from '../src/app-director.js';
-import { clockOf } from '../src/director.js';
+import { clockOf, pressPace } from '../src/director.js';
 import { macKeys } from '../src/mac-keys.js';
 import { treeLines, appLocators } from '../src/app-locators.js';
 import fs from 'node:fs/promises';
@@ -534,14 +534,16 @@ test('Capture tells when the camera, reaching a far click through the wide shot,
   expect(pan.seconds).toBeGreaterThan(0);
 });
 
-test('the Timeline notes when the Cursor set off for each click and drag the Director glided to', () => {
+test('the Timeline notes when the Cursor set off for each click and drag the Director glided to, and each hover and move as a glide', () => {
   const stopped = { durationSeconds: 5, fronts: [], tabs: [{ id: 0, opener: null, opened: 0, closed: null, viewport: main, url: 'https://app.test/', start: 0, navigations: [] }] };
   const observed = new Map([[0, { pointer: [], shapes: [], turned: [], unplaced: [], events: [
     { type: 'click', t: 1.02, end: 1.1, x: 1, y: 2 }, { type: 'drag', t: 3.01, end: 3.6, from: { x: 1, y: 2 }, to: { x: 30, y: 40 } }, { type: 'click', t: 4.5, end: 4.6, x: 1, y: 2 },
   ] }]]);
-  const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], aims: [{ type: 'click', t: 1, setOff: 0.4, tab: 0 }, { type: 'drag', t: 3, setOff: 2.2, tab: 0 }, { type: 'type', t: 3.5, end: 4, tab: 0 }] };
+  const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], aims: [{ type: 'click', t: 1, setOff: 0.4, tab: 0 }, { type: 'drag', t: 3, setOff: 2.2, tab: 0 }, { type: 'type', t: 3.5, end: 4, tab: 0 }, { type: 'glide', t: 4.4, setOff: 4, box: small(10, 20), tab: 0 }] };
   const timeline = timelineOf({ url: 'https://app.test/', viewport: main, scale: 2 }, stopped, observed, notes, 50_000);
-  expect(timeline.events.map(event => [event.type, event.setOff])).toEqual([['click', 0.4], ['drag', 2.2], ['click', undefined]]);
+  // The glide's setOff is its own, never given to the click pressed beside it.
+  expect(timeline.events.map(event => [event.type, event.setOff])).toEqual([['click', 0.4], ['drag', 2.2], ['glide', 4], ['click', undefined]]);
+  expect(cameraTargets(timeline, [])).toContainEqual({ t: 4.4, box: small(10, 20), tab: 0, setOff: 4, glide: true });
 });
 
 test('the Edit keeps every click beside the shots the Scenario focused, so Render can replace them as each shot is retimed', () => {
@@ -661,6 +663,62 @@ const filmed = (events, { duration = 20, camera = {}, focus = [], wide = [], tab
     report: () => cameraReport(timeline, full, map, stage, crops),
   };
 };
+
+/** The end of a hover or move at `t`, the Cursor setting off `glide` seconds before, onto `box` or the point (x, y). */
+const glideTo = (box, t, glide = 0.6) => ({ type: 'glide', t, box: { width: 0, height: 0, ...box }, tab: 0, setOff: t - glide });
+/** Whether two crops are one View, to a hundredth of a CSS px. */
+const sameView = (a, b) => ['x', 'y', 'w', 'h'].every(key => Math.abs(a[key] - b[key]) < 0.01);
+
+test('a glide whose end shows away from the View\'s edges moves nothing', () => {
+  const take = filmed([clickOn(reportButton, 3), glideTo({ x: 300, y: 200 }, 5.5), clickOn(reportButton, 9)], { duration: 14 });
+  const held = take.crop(4.6);
+  expect(take.zoom(4.6)).toBeGreaterThan(2.4);
+  for (let t = 4.6; t <= 6.5; t += 0.1) expect(sameView(take.crop(t), held)).toBe(true);
+  expect(take.move(glideTo({ x: 300, y: 200 }, 5.5)).seconds).toBe(0);
+  expect(take.report().unseen.read).toBe(0);
+});
+
+test('a glide to the View\'s edge or past it moves the camera, setting off as the Cursor does and resting as it does', () => {
+  // Zoomed on the button at 2.5, the View is 576 x 360 CSS px; (560, 330) lies inside it, but within `margin` of its edge.
+  for (const end of [{ x: 560, y: 330 }, { x: 700, y: 360 }]) {
+    const glide = glideTo(end, 5.5), take = filmed([clickOn(reportButton, 3), glide, clickOn(reportButton, 9)], { duration: 14 });
+    const before = take.crop(glide.setOff - 0.05), margin = withDefaults({}).camera.margin;
+    expect(sameView(take.crop(4.6), before)).toBe(true);
+    expect(sameView(take.crop(glide.setOff + 0.1), before)).toBe(false);
+    // At rest with the Cursor, at the zoom of the click before, the end `margin` from the View's edges.
+    const move = take.move(glide);
+    expect(move.wide).toBe(false);
+    expect(move.seconds).toBeGreaterThan(0);
+    const rest = take.crop(glide.setOff + move.seconds + 0.05);
+    expect(take.zoom(glide.setOff + move.seconds + 0.05)).toBeGreaterThan(2.4);
+    expect(end.x - rest.x).toBeGreaterThan(margin - 2);
+    expect(rest.x + rest.w - end.x).toBeGreaterThan(margin - 2);
+    expect(take.report().unseen.read).toBe(0);
+  }
+});
+
+test('the Director\'s glide for a hover or move takes as long as the camera\'s move, as a click\'s does', () => {
+  const sofar = { viewport: main, tabs: [{ id: 0, opener: null, viewport: main }], events: [clickOn(reportButton, 3)] };
+  const stage = { textScale: 1, ...pageBounds(main) }, edit = withDefaults({}), from = { x: 240, y: 165 };
+  const pace = pressPace({ clock: { time: () => 4.9, finalSoFar: () => timeMap([], 60) }, edit, stage, speed: 1, rand: random(1), focus: [], wide: [], timelineSoFar: () => sofar, following: () => true });
+  const aim = end => ({ type: 'glide', box: { width: 0, height: 0, ...end }, tab: 0 });
+  // Within the View, away from its edges, the Cursor glides at a person's pace; past its edge, as long as the camera's move.
+  const inside = { x: 300, y: 200 }, outside = { x: 700, y: 360 };
+  expect(pace.glideMs(from, inside, undefined, aim(inside))).toBe(reachMs(Math.hypot(inside.x - from.x, inside.y - from.y), undefined, { speed: 1 }));
+  const own = reachMs(Math.hypot(outside.x - from.x, outside.y - from.y), undefined, { speed: 1 }), ms = pace.glideMs(from, outside, undefined, aim(outside));
+  const glide = { ...aim(outside), t: 4.9 + own / 1000, setOff: 4.9 }, timeline = { ...sofar, events: [...sofar.events, glide] };
+  const move = cameraMove(timeline, { ...edit, camera: cameraOf(edit.camera, timeline, []) }, timeMap([], 60), stage, glide);
+  expect(move.seconds).toBeGreaterThan(0);
+  expect(ms).toBeGreaterThanOrEqual(Math.max(own, move.seconds * 1000) - 1);
+});
+
+test('a glide more than farPan Views away goes wide, never panning across the page with the Cursor', () => {
+  // Back on the button by 12, the camera rests in the wide shot rather than pan far there and back.
+  const glide = glideTo({ x: 1300, y: 800 }, 5.5), take = filmed([clickOn(reportButton, 3), glide, clickOn(reportButton, 12)], { duration: 16 });
+  for (let t = 4.6; t <= 5.5; t += 0.05) expect(take.center(t).x).toBeLessThan(800);
+  expect(take.zoom(5.5)).toBeLessThan(1.05);
+  expect(take.report().unseen.read).toBe(0);
+});
 
 test('two clicks in one place 8 s apart keep the zoom through the wait between', () => {
   const take = filmed([clickOn(reportButton, 4), clickOn(reportButton, 12)], { duration: 24 });

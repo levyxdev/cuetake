@@ -4,7 +4,7 @@
  * the window's CSS pixels (tabs.js) and into Final time (time-map.js), gathered into Targets, and the
  * plan camera.js makes of them (ADR 0022).
  */
-import { READ_FOR, READ_WITHIN, aimOf, cameraTrack, dialogsSeen, fitZoom, holdsWhole, moveSeconds, ownView, pageBounds, planViews, pressedUntil, readTogether, union, wideFor } from './camera.js';
+import { GLIDE_READ, READ_FOR, READ_WITHIN, aimOf, cameraTrack, dialogsSeen, fitZoom, holdsWhole, moveSeconds, ownView, pageBounds, planViews, pressedUntil, readTogether, union, wideFor } from './camera.js';
 import { PRESS_OUT, heldSpans } from './cursor.js';
 import { inWindow, tabTrack, windowMaps } from './tabs.js';
 import { retimed } from './time-map.js';
@@ -32,6 +32,10 @@ const OPENING = 0.01;
  *   action is no longer read, so the camera moves to it after the action, for READ_FOR once it can be
  *   there, either way no longer than until the next action starts or the page changes whole, and a far
  *   one left out where that leaves less than FAR_READ to read it;
+ * - to show: the end of each glide of the Cursor nothing is pressed after (`glide`, a hover or a move),
+ *   from when the Cursor set off for it until GLIDE_READ after it, or until the next action starts,
+ *   `margin` from the View's edges at any zoom, so the camera holds where it shows so and otherwise
+ *   moves with the Cursor, at the zoom of the action read before it, and rests with it;
  * - a `d.focus` shot (`still`) must be met: from `lead` before it, though not before the actions before
  *   it are done and seen done (`response` after) nor before an earlier shot was called, until its
  *   `until`, or, open, for READ_FOR and then to read until the next Target, so it stays until something
@@ -65,7 +69,7 @@ function targetsOf({ targets, dialogs, pressed, shownTabs, scrolls }, bounds, ca
   const whole = (kind, start, end, box = page) => ({ kind, need: 'whole', start, end, box });
   const own = ({ tab, fontSize, zoom }) => ({ ...(tab !== undefined && { tab }), ...(fontSize !== undefined && { fontSize }), ...(zoom !== undefined && { zoom }) });
 
-  const actions = targets.filter(target => !target.still && !target.change).map(target => ({
+  const actions = targets.filter(target => !target.still && !target.change && !target.glide).map(target => ({
     kind: target.beside ? 'menu' : 'action', need: 'read', t: target.t, done: target.until ?? target.t, box: target.box, ...own(target),
     start: Math.max(target.beside ? target.t : target.setOff ?? target.t - lead, pressedBefore(target.t)),
     end: Math.min((target.until ?? target.t) + READ_FOR, hiddenAt(target.tab, target.t)),
@@ -134,10 +138,22 @@ function targetsOf({ targets, dialogs, pressed, shownTabs, scrolls }, bounds, ca
     return [{ ...hold, zoom: to.zoom, end: moveIn }, { kind: 'dialog', need: 'read', start: moveIn, end, box, ...tab, zoom }];
   });
 
+  // The end of each glide of the Cursor with nothing pressed there, a hover or a move: from as the Cursor
+  // sets off until GLIDE_READ after it comes to rest, or until the next action takes over, to show `margin`
+  // from the View's edges at any zoom. Where the View shows it so, the camera holds; where not, it moves
+  // with the Cursor onto its own View, at the zoom of the action read before it, and rests with it.
+  const glides = targets.filter(target => target.glide).map(glide => {
+    const before = actions.findLast(action => action.kind === 'action' && action.t <= glide.t);
+    const start = Math.max(glide.setOff ?? glide.t, pressedBefore(glide.t));
+    const next = Math.min(Infinity, ...actions.filter(action => action.kind === 'action' && action.t > glide.t).map(action => action.start));
+    const end = Math.min(glide.t + GLIDE_READ, Math.max(next, glide.t), changedAfter(glide.t), hiddenAt(glide.tab, glide.t));
+    return { kind: 'glide', need: glide.asked ? 'read' : 'show', t: glide.t, box: glide.box, ...own(glide), zoom: before ? viewOf(before).zoom : 1, start, end: Math.max(start, end) };
+  });
+
   const stills = targets.filter(target => target.still).toSorted((a, b) => a.t - b.t);
   const starts = stills.map((shot, i) => Math.max(shot.t - lead, pressedBefore(shot.t), stills[i - 1]?.t ?? -Infinity,
-    ...targets.filter(action => !action.still && !action.change && action.t < shot.t).map(action => (action.until ?? action.t) + response)));
-  const others = [...actions, ...results, ...dialogTargets, ...changes];
+    ...targets.filter(action => !action.still && !action.change && !action.glide && action.t < shot.t).map(action => (action.until ?? action.t) + response)));
+  const others = [...actions, ...results, ...glides, ...dialogTargets, ...changes];
   const shots = stills.flatMap((shot, i) => {
     const start = starts[i], end = Math.min(shot.until ?? Infinity, starts[i + 1] ?? Infinity, changedAfter(start), hiddenAt(shot.tab, shot.t), last);
     const met = { kind: 'shot', need: 'read', must: true, t: shot.t, box: shot.box, ...own(shot), start, end: shot.until === undefined ? Math.min(end, Math.max(start, shot.t) + READ_FOR) : end };
@@ -220,11 +236,16 @@ const AIM_STEP = 1 / 60;
  * as the plan makes, or 0 when it is already at rest there as the Cursor sets off. A near action is panned
  * or zoomed to, in as long as the move's size asks (camera.js moveSeconds). A far one, more than `farPan` Views away, is reached
  * through the wide shot: the camera heads back wide as the Cursor sets off, then zooms in on it, and the
- * Cursor, gliding at its own pace, waits on it (ADR 0019). Targets that come later, which Capture cannot
+ * Cursor, gliding at its own pace, waits on it (ADR 0019). A hover or move (`glide`) is answered as the
+ * same move, of the camera that holds the zoom of the action before it. Targets that come later, which Capture cannot
  * know yet, may still change the plan in the Final.
  */
 export function cameraMove(timeline, edit, map, stage, { setOff, t }) {
-  const { rests } = finalCamera({ pointer: [], ...timeline }, edit, map, stage).plan;
+  // Nothing after a hover or move is known yet, so the end of its glide, which the wide shot shows, would
+  // send the camera wide for want of anything to read; it is asked about as an end to read instead, at the
+  // zoom of the action before it, as Render reads it when another action follows near it.
+  const asked = edit.camera.targets.map(target => target.glide && target.setOff === setOff ? { ...target, asked: true } : target);
+  const { rests } = finalCamera({ pointer: [], ...timeline }, { ...edit, camera: { ...edit.camera, targets: asked } }, map, stage).plan;
   const off = map.outputAt(setOff), restAt = u => rests.findLast(rest => rest.from <= u) ?? rests[0];
   const before = restAt(off - AIM_STEP), after = restAt(map.outputAt(t));
   const wide = rests.slice(rests.indexOf(before) + 1, rests.indexOf(after)).some(rest => rest.through);
