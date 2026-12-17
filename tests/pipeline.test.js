@@ -2467,6 +2467,42 @@ test('the camera rests on a Dialog dialogRest before the next action zooms in, a
   for (let t = 9; t <= 12.5; t += 0.05) expect(take.zoom(t)).toBeGreaterThan(2.4);
 });
 
+test('a Dialog takes at most two moves: once to show it whole, once more in where what is used in it does not read there', () => {
+  const stage = defaultBounds(), { camera } = withDefaults({}), sheet = { x: 480, y: 220, width: 480, height: 365 };
+  const textAt = zoom => 40 / (zoom * stage.textScale), whole = fitZoom(sheet, stage, camera);
+  const button = clickOn({ x: 1200, y: 100, width: 120, height: 40 }, 2, textAt(3)), shown = 2.1 + PRESS_OUT;
+  const take = zoom => {
+    const free = filmed([button, { type: 'dialog', t: 2.1, box: sheet, tab: 0 }], { stage }).freeAt();
+    const name = { type: 'type', t: free + camera.lead, end: free + 1.5, box: { x: 520, y: 260, width: 200, height: 30 }, fontSize: textAt(zoom), tab: 0 };
+    const kind = clickOn({ x: 760, y: 420, width: 160, height: 30 }, free + 3, textAt(zoom));
+    const save = clickOn({ x: 820, y: 530, width: 100, height: 30 }, free + 5, textAt(zoom));
+    return filmed([button, { type: 'dialog', t: 2.1, end: save.t, box: sheet, tab: 0 }, name, kind, save], { stage, duration: 20 });
+  };
+  const movesWhileShown = film => film.final.plan.rests.filter(rest => rest.from > shown - 1e-6 && rest.from < film.final.dialogs[0].end).length;
+  // Fields that read when the sheet shows whole: one move, then the camera stays until the sheet closes.
+  const reads = take(whole * 0.9);
+  expect(movesWhileShown(reads)).toBe(1);
+  for (let t = shown + 1; t < reads.final.dialogs[0].end; t += 0.1) expect(reads.zoom(t)).toBeCloseTo(whole, 1);
+  // Fields too small to read there: once in more, on a View that reads them all, and no more while it shows.
+  const small = take(3);
+  expect(movesWhileShown(small)).toBe(2);
+  const inner = small.final.plan.rests.findLast(rest => rest.from < small.final.dialogs[0].end);
+  expect(inner.view.zoom).toBeGreaterThan(whole);
+  expect(small.report().outAndIn).toBe(0);
+});
+
+test('a focus the App moves into a Dialog just after it shows does not cut short the rest on the whole Dialog', () => {
+  const stage = defaultBounds(), { camera } = withDefaults({}), sheet = { x: 480, y: 220, width: 480, height: 365 };
+  const textAt = zoom => 40 / (zoom * stage.textScale), whole = fitZoom(sheet, stage, camera);
+  const button = clickOn({ x: 1200, y: 100, width: 120, height: 40 }, 2, textAt(3)), shown = 2.1 + PRESS_OUT;
+  const focused = { type: 'focused', t: 2.2, box: { x: 520, y: 260, width: 200, height: 30 }, fontSize: textAt(3), tab: 0 };
+  const take = filmed([button, { type: 'dialog', t: 2.1, end: 9, box: sheet, tab: 0 }, focused, clickOn({ x: 820, y: 530, width: 100, height: 30 }, 9, textAt(2.5))], { stage });
+  const rested = take.final.plan.rests.find(rest => rest.from >= shown - 1e-6);
+  expect(rested.view.zoom).toBeCloseTo(whole, 2);
+  expect(rested.end - rested.start).toBeGreaterThanOrEqual(camera.dialogRest - 1e-6);
+  for (let t = rested.start; t < rested.start + camera.dialogRest; t += 0.05) expect(holdsWhole(take.crop(t), sheet)).toBe(true);
+});
+
 test('a menu that opens beside a click is read with it, in one View when one reads both', () => {
   const stage = defaultBounds();
   // At zoom 3 the View is about 595 by 335; the menu opens under the button.

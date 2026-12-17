@@ -4,13 +4,16 @@
  * the window's CSS pixels (tabs.js) and into Final time (time-map.js), gathered into Targets, and the
  * plan camera.js makes of them (ADR 0022).
  */
-import { READ_FOR, aimOf, cameraTrack, dialogsSeen, fitZoom, holdsWhole, moveSeconds, ownView, pageBounds, planViews, pressedUntil, readTogether, wideFor } from './camera.js';
+import { READ_FOR, READ_WITHIN, aimOf, cameraTrack, dialogsSeen, fitZoom, holdsWhole, moveSeconds, ownView, pageBounds, planViews, pressedUntil, readTogether, union, wideFor } from './camera.js';
 import { PRESS_OUT, heldSpans } from './cursor.js';
 import { inWindow, tabTrack, windowMaps } from './tabs.js';
 import { retimed } from './time-map.js';
 
 /** Each click and drag in `events`, in Final time from its press until the Cursor has sprung back from it (cursor.js afterPress): nothing takes the camera from it then. */
 const pressedOf = (events, map) => heldSpans(events).map(span => ({ start: map.outputAt(span.t), end: map.outputAt(span.end + PRESS_OUT) }));
+
+/** Whether boxes `a` and `b` ({ x, y, width, height }) overlap. */
+const overlaps = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 
 /** Seconds the camera must be able to read a far change for, once there, for it to head there at all. */
 const FAR_READ = READ_FOR / 2;
@@ -35,9 +38,14 @@ const OPENING = 0.01;
  *   else takes the camera. It ends where the next shot starts, where the page changes whole, and where
  *   its Tab stops showing;
  * - to see whole: each Dialog (`dialogs`, dialogsSeen) from when the press that brought it is seen whole
- *   until the camera has moved to it, from the View of the action still read as it shows, else the wide
- *   shot, and rested `dialogRest`, framed at the zoom that holds it with `padding`, though never further
- *   in than that View, so a Dialog over the wide shot stays wide, or until it closes; each navigation of a page drawn (tabTrack) until it has
+ *   until it closes, framed from the View of the action still read as it shows, else the wide shot, at
+ *   the zoom that holds it with `padding`, though never further in than that View, so a Dialog over the
+ *   wide shot stays wide. Where the actions used in it, those pressed on it while it shows, read in that
+ *   View, the camera stays there; where not, from when the first of them starts, once the camera has
+ *   moved to the Dialog and rested `dialogRest`, a Target to read takes over until it closes, on all of
+ *   them at the highest zoom one asks for, or at the zoom that holds them all where none reads them all,
+ *   each then read at that zoom: two moves at most. Focus an App moves into it is one of them, so it
+ *   cuts the rest short no more than a click would; each navigation of a page drawn (tabTrack) until it has
  *   loaded and the camera rested (wideFor), each Tab switch as long or until the next action starts,
  *   since nothing waits on it, and each scroll and glide to the strip from `response` before it until it
  *   ends: these three the whole page (`page`). A Dialog that closes adds nothing: what is under it shows
@@ -46,7 +54,8 @@ const OPENING = 0.01;
  *   `endWide` seconds. Nothing else starts in the ending; what runs into it stops there.
  * Nothing takes the camera from a click or drag until the press is seen whole (`pressed`): a Target after
  * one starts no sooner. A Target on a Tab stops where the Tab stops showing (`hidden`). Also returns the
- * Final time until which each navigation and Dialog keeps the camera (`busy`), whether or not it falls
+ * Final time until which each navigation and Dialog keeps the camera (`busy`), a Dialog until the camera
+ * has moved to it and rested `dialogRest`, whether or not it falls
  * in the ending.
  */
 function targetsOf({ targets, dialogs, pressed, shownTabs, scrolls }, bounds, camera, map, textScale) {
@@ -89,15 +98,40 @@ function targetsOf({ targets, dialogs, pressed, shownTabs, scrolls }, bounds, ca
     const end = Math.min(start + travel + READ_FOR, next, changedAfter(change.t), hiddenAt(change.tab, change.t));
     return { kind: 'change', need: 'read', t: change.t, box: change.box, ...own(change), start, end: far && end - start - travel < FAR_READ ? start : Math.max(start, end) };
   });
-  // Each Dialog, framed from the View of the action still read as it shows, or else the wide shot, at the
-  // zoom that holds it whole with `padding`, never further in than that View.
+  // Each Dialog takes at most two moves (dialogHold): framed from the View of the action still read as it
+  // shows, or else the wide shot, at the zoom that holds it whole with `padding`, never further in than
+  // that View; then, where what is used in it does not read there, in once more on all of it.
   const viewOf = target => ownView(target, bounds, camera, textScale);
-  const framing = t => viewOf(actions.findLast(action => action.start < t && action.end >= t) ?? { need: 'whole', box: bounds.zoomBox, zoom: 1 });
-  const dialogTargets = seen.map(dialog => {
-    const from = framing(dialog.t), fit = Math.min(from.zoom, fitZoom(dialog.box, bounds, camera));
-    const to = holdsWhole(from.rect, dialog.box) ? from : viewOf({ need: 'whole', box: dialog.box, zoom: fit });
+  const dialogTargets = seen.flatMap((dialog, i) => {
+    const inside = actions.filter(action => action.t >= dialogs[i].start && action.t <= (dialog.closed ?? Infinity) && (action.tab ?? 0) === (dialog.tab ?? 0) && overlaps(action.box, dialog.box));
+    const read = actions.findLast(action => action.start < dialog.t && action.end >= dialog.t && !inside.includes(action));
+    // The zoom that holds the Dialog whole and reads the actions in it as nearly as one may: no further out
+    // than it fits with `padding`, no further in than it fits at all.
+    const asks = action => action.kind === 'action' ? viewOf(action).zoom : 1, most = Math.max(1, ...inside.map(asks));
+    const want = Math.max(fitZoom(dialog.box, bounds, camera), Math.min(most, fitZoom(dialog.box, bounds, { ...camera, padding: 0 })));
+    // Whether `view` reads an action in the Dialog: at its zoom, or a menu beside one held whole, read at
+    // the zoom the camera stays at.
+    const readIn = (view, action) => view.zoom >= asks(action) * READ_WITHIN && holdsWhole(view.rect, action.box);
+    const readAt = zoom => { for (const action of inside) if (viewOf(action).zoom > zoom) action.zoom = zoom; };
+    const closer = viewOf({ need: 'whole', box: dialog.box, zoom: want });
+    const near = inside.every(action => action.kind !== 'action' || readIn(closer, action));
+    const from = viewOf(read ?? { need: 'whole', box: bounds.zoomBox, zoom: 1 });
+    const to = holdsWhole(from.rect, dialog.box) ? from : viewOf({ need: 'whole', box: dialog.box, zoom: Math.min(from.zoom, near ? want : fitZoom(dialog.box, bounds, camera)) });
     const rested = dialog.t + (from === to ? 0 : moveSeconds(camera, aimOf(from, bounds), aimOf(to, bounds), bounds)) + dialogRest;
-    return { ...whole('dialog', dialog.t, Math.min(rested, dialog.closed ?? Infinity, hiddenAt(dialog.tab, dialog.t)), dialog.box), ...(dialog.tab !== undefined && { tab: dialog.tab }), zoom: to.zoom, rested };
+    const end = Math.min(dialog.closed ?? Infinity, hiddenAt(dialog.tab, dialog.t), changedAfter(dialog.t));
+    const tab = dialog.tab !== undefined && { tab: dialog.tab };
+    const hold = { ...whole('dialog', dialog.t, end, dialog.box), ...tab, zoom: to.zoom, busy: Math.min(rested, end) };
+    const unread = inside.filter(action => !readIn(to, action));
+    if (!unread.length) return readAt(to.zoom), [hold];
+    // The camera moves in as the first action it does not read there starts, or the click a menu opened beside.
+    const opener = menu => inside.findLast(action => action.kind === 'action' && action.t <= menu.t + 1e-6) ?? menu;
+    const moveIn = Math.min(end, Math.max(rested, Math.min(...unread.map(action => (action.kind === 'action' ? action : opener(action)).start))));
+    // In once more, on a View that reads everything used in the Dialog, or, where none does, holds it all,
+    // each action then read at its zoom.
+    const box = union(inside.map(action => action.box));
+    const zoom = Math.min(Math.max(most, to.zoom), fitZoom(box, bounds, { ...camera, padding: Math.min(camera.padding, camera.margin) }));
+    readAt(zoom);
+    return [{ ...hold, zoom: to.zoom, end: moveIn }, { kind: 'dialog', need: 'read', start: moveIn, end, box, ...tab, zoom }];
   });
 
   const stills = targets.filter(target => target.still).toSorted((a, b) => a.t - b.t);
@@ -118,7 +152,7 @@ function targetsOf({ targets, dialogs, pressed, shownTabs, scrolls }, bounds, ca
     const start = Math.max(target.start, opening.end), end = Math.min(target.end, last);
     return start < last && end > start ? [{ ...target, start, end }] : [];
   });
-  const busy = [...changes.filter(change => change.kind === 'navigation').map(change => change.end), ...dialogTargets.map(dialog => dialog.end)];
+  const busy = [...changes.filter(change => change.kind === 'navigation').map(change => change.end), ...dialogTargets.filter(dialog => dialog.busy !== undefined).map(dialog => dialog.busy)];
   return { targets: [opening, ...kept, ...(last > 0 ? [ending] : [])], busy };
 }
 
