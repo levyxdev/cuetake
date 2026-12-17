@@ -1181,11 +1181,11 @@ test('d.focus on a locator of a Tab behind fails naming the fix, and a shot on a
     expect(notes.focus.map(target => target.tab)).toEqual([1, 0]);
     const timeline = { viewport: { width: 640, height: 400 }, tabs: stopped.tabs, pointer: [], events: stopped.fronts.filter(front => front.t > 0).map(front => ({ type: 'front', ...front })) };
     const shots = finalCamera(timeline, withDefaults({ camera: { targets: notes.focus.map(target => ({ ...target, still: true })) } }), timeMap([], stopped.durationSeconds), { textScale: 1 })
-      .segments.filter(segment => segment.still);
+      .plan.rests.filter(rest => rest.targets.some(target => target.kind === 'shot'));
     // The shot on the popup ends as the popup closes, and the camera is wide until the next shot heads in.
     expect(shots).toHaveLength(2);
     expect(shots[0].end).toBeCloseTo(stopped.tabs[1].closed, 2);
-    expect(shots[1].start).toBeGreaterThan(shots[0].end + 0.5);
+    expect(shots[1].from).toBeGreaterThan(shots[0].end + 0.5);
   } finally { await cleanup(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 60_000);
 
@@ -1195,7 +1195,7 @@ test('Render maps CSS camera targets onto the 2× Source and holds the last fram
   try {
     const sourcePath = join(dir, 'source.webm'), outputPath = join(dir, 'final.mp4');
     await fs.writeFile(sourcePath, await syntheticSource(browser, 0.6));
-    const edit = bare({ camera: { maxZoom: 2, padding: 0, lead: 0.1, response: 0.1, hold: 2, endWide: 0, follow: false, targets: [{ t: 0.2, box: { x: 240, y: 100, width: 20, height: 20 } }] } });
+    const edit = bare({ camera: { maxZoom: 2, padding: 0, lead: 0.1, response: 0.1, endWide: 0, targets: [{ t: 0.2, box: { x: 240, y: 100, width: 20, height: 20 } }] } });
     await renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline: { viewport: { width: 320, height: 240 }, duration: 1.5 }, ...forRender(edit, dir) });
     expect(await inspectFinal(outputPath)).toMatchObject({ width: 320, height: 240, fps: 30, packets: 45, decodedFrames: 45 });
     const pixel = await pixelsAt(browser, await extractFrame(outputPath, 0.5), [[180, 120], [250, 110]]);
@@ -1213,7 +1213,7 @@ test('Render with camera.inWindow zooms inside the window\'s box and leaves the 
     await fs.writeFile(sourcePath, await syntheticSource(browser, 0.6));
     await fs.writeFile(join(dir, 'solid.glsl'), 'void main() { color = vec4(0.1, 0.3, 0.9, 1.0); }');
     // A portrait Final with the 320×240 window across its width, 120 px from the top; a blue Background.
-    const zooming = { maxZoom: 2, padding: 0, lead: 0.1, response: 0.1, hold: 2, endWide: 0, follow: false, targets: [{ t: 0.2, box: { x: 240, y: 100, width: 20, height: 20 } }] };
+    const zooming = { maxZoom: 2, padding: 0, lead: 0.1, response: 0.1, endWide: 0, targets: [{ t: 0.2, box: { x: 240, y: 100, width: 20, height: 20 } }] };
     const edit = bare({ output: { width: 320, height: 480 }, frame: { padding: [0.375, 0, 0.375, 0], align: 'top', background: [{ shader: 'solid.glsl' }] }, camera: { ...zooming, inWindow: true } });
     await renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline: { viewport: { width: 320, height: 240 }, duration: 1.5 }, ...forRender(edit, dir) });
     // Zoomed 2× on the red square, kept inside the box: it shows at 160–200 across, 220–260 down.
@@ -2203,7 +2203,7 @@ test('Render blurs the window while the camera moves and the Cursor while it mov
     await fs.writeFile(sourcePath, await syntheticSource(browser, 0.6));
     // The Cursor sweeps across the page in a tenth of a second, then the camera zooms quickly onto the red square, as far in as it goes.
     const timeline = { viewport: { width: 320, height: 240 }, duration: 3, pointer: [[0, 20, 200], [0.3, 20, 200], [0.4, 300, 200]], events: [] };
-    const camera = { response: 0.15, padding: 0, follow: false, hold: 0.5, endWide: 1, targets: [{ t: 1, box: { x: 230, y: 90, width: 40, height: 40 } }] };
+    const camera = { response: 0.15, padding: 0, endWide: 1, targets: [{ t: 1, box: { x: 230, y: 90, width: 40, height: 40 } }] };
     const finals = {};
     for (const shutter of [0.5, 0]) {
       const finalPath = join(dir, `final-${shutter}.mp4`);
@@ -2243,7 +2243,7 @@ test('Render shows keycaps for each Shortcut outside the camera, fading in and o
     // An opaque red cap shows where the built-in draws; zoomed in, it must stay put.
     const edit = bare({
       keycaps: { cap: '#ff0000' }, shortcuts: [{ t: 0.5, keys: ['Meta', 'K'] }],
-      camera: { maxZoom: 2, padding: 0, lead: 0.1, response: 0.1, hold: 2, endWide: 0, follow: false, targets: [{ t: 0.2, box: { x: 240, y: 100, width: 20, height: 20 } }] },
+      camera: { maxZoom: 2, padding: 0, lead: 0.1, response: 0.1, endWide: 0, targets: [{ t: 0.2, box: { x: 240, y: 100, width: 20, height: 20 } }] },
     });
     const render = await renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline: { viewport: { width: 320, height: 240 }, duration: 2.4 }, ...forRender(edit, dir) });
     // The Source is black but for a small square, so the Final behind the keycaps is dark.
@@ -2402,7 +2402,7 @@ test('Render draws the Title from the Edit\'s words outside the camera, rising i
     const sourcePath = join(dir, 'source.webm'), outputPath = join(dir, 'final.mp4');
     await fs.writeFile(sourcePath, await syntheticSource(browser, 0.6));
     const timeline = { viewport: { width: 320, height: 240 }, duration: 1.4 };
-    const zooming = { maxZoom: 2, padding: 0, lead: 0.1, response: 0.1, hold: 2, endWide: 0, follow: false, targets: [{ t: 0.6, box: { x: 240, y: 100, width: 20, height: 20 } }] };
+    const zooming = { maxZoom: 2, padding: 0, lead: 0.1, response: 0.1, endWide: 0, targets: [{ t: 0.6, box: { x: 240, y: 100, width: 20, height: 20 } }] };
     // The built-in centers the words between 240 1080p pixels down and the window, 480 down: 180 output px. Sample the row through them.
     const row = Array.from({ length: 220 }, (_, i) => [160 + i, 180]);
     const inkAt = async t => (await pixelsAt(browser, await extractFrame(outputPath, t), row)).map(rgb => Math.min(...rgb) > 200);
@@ -2525,7 +2525,7 @@ test('Render mixes each Line in at its start, as long as the video, and burns in
       { id: 'b', start: 1.4, text: 'Done.', volume: 0.5, path: join(dir, 'b.wav') },
     ], 'en') };
     // An opaque red band shows where the built-in draws; zoomed in, it must stay put.
-    const edit = bare({ subtitles: { band: '#ff0000', padding: 60 }, camera: { maxZoom: 2, padding: 0, lead: 0.1, response: 0.1, hold: 2, endWide: 0, follow: false, targets: [{ t: 0.2, box: { x: 240, y: 100, width: 20, height: 20 } }] } });
+    const edit = bare({ subtitles: { band: '#ff0000', padding: 60 }, camera: { maxZoom: 2, padding: 0, lead: 0.1, response: 0.1, endWide: 0, targets: [{ t: 0.2, box: { x: 240, y: 100, width: 20, height: 20 } }] } });
     const render = await renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline: { viewport: { width: 320, height: 240 }, duration: 2 }, ...forRender(edit, dir), narration });
     expect(render.lines).toEqual([{ id: 'a', start: 0.3, duration: 0.5 }, { id: 'b', start: 1.4, duration: 0.4 }]);
     expect(render.subtitles.map(({ id, start, end, rows, frames, top }) => ({ id, start, end, rows, frames, top }))).toEqual([
@@ -2842,7 +2842,7 @@ test('Render burns in Subtitles below the window where the Look places them, at 
     const edit = bare({
       output: { width: 240, height: 320 }, frame: { padding: [0.25, 0, 1 / 3, 0], align: 'top' },
       subtitles: { band: '#0000ff', below: 40 }, keycaps: { draw: 'above.js' }, shortcuts: [{ t: 0.5, keys: ['Meta', 'K'] }],
-      camera: { maxZoom: 2, padding: 0, lead: 0.1, response: 0.1, hold: 2, endWide: 0, follow: false, targets: [{ t: 0.2, box: { x: 200, y: 210, width: 40, height: 20 } }] },
+      camera: { maxZoom: 2, padding: 0, lead: 0.1, response: 0.1, endWide: 0, targets: [{ t: 0.2, box: { x: 200, y: 210, width: 40, height: 20 } }] },
     });
     const render = await renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline: { viewport: { width: 320, height: 240 }, duration: 2 }, ...forRender(edit, dir), narration });
     // A cue below the window covers no target, so it stays below even with the field zoomed in under it.
@@ -2870,8 +2870,8 @@ test('Render moves a cue to the top of the Final while it would cover a target t
       { id: 'a', start: 0.2, text: 'Type here.', path: join(dir, 'a.wav') },
       { id: 'b', start: 1.6, text: 'Done.', path: join(dir, 'b.wav') },
     ], 'en') };
-    // A field at the bottom of the page, typed into while the first cue shows; the camera stays wide.
-    const edit = bare({ subtitles: { band: '#ff0000', padding: 60 }, camera: { maxZoom: 1, hold: 0.2, lead: 0.2, endWide: 0, follow: false, targets: [{ t: 0.4, box: { x: 100, y: 215, width: 120, height: 20 }, until: 0.8 }] } });
+    // A field at the bottom of the page, typed into while the first cue shows, and read a second after; the camera stays wide.
+    const edit = bare({ subtitles: { band: '#ff0000', padding: 60 }, camera: { maxZoom: 1, lead: 0.2, endWide: 0, targets: [{ t: 0.4, box: { x: 100, y: 215, width: 120, height: 20 }, until: 0.5 }] } });
     const render = await renderFinal({ sources: [sourcePath], finalPath: outputPath, timeline: { viewport: { width: 320, height: 240 }, duration: 2.2 }, ...forRender(edit, dir), narration });
     expect(render.subtitles.map(({ id, top }) => ({ id, top }))).toEqual([{ id: 'a', top: true }, { id: 'b', top: false }]);
     // The band spans about 188 to 231 px down at the bottom, and as far from the top, 9 to 52 px down, when raised.

@@ -51,7 +51,7 @@ export function deadTime(timeline, edit, map, lines, stage = {}) {
     ...shortcuts.map(({ t }) => ({ start: t, end: t })),
     ...keycapTrack(shortcuts, edit.keycaps).shows.map(({ t, end }) => ({ start: t, end })),
     ...cameraMoves(camera.crops(fps), fps, camera.bounds.zoomBox),
-    ...camera.segments.flatMap(segment => segment.targets).filter(target => target.still),
+    ...camera.plan.targets.filter(target => target.kind === 'shot'),
     ...maskTrack(edit.masks, timeline.elements, map).spans.filter(mask => !hides(mask.effect)),
     ...map.spans,
   ];

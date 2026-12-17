@@ -254,8 +254,8 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAU
    * Waits until the camera may head for a target `ahead` seconds from now: after a press, the camera
    * heads for nothing sooner in the Final than the press is seen whole, and after a page change, than it
    * is eased out to wide, the page loaded and rested (final-camera.js cameraFreeAt, the code Render's
-   * camera follows), and after a Dialog shows, than the camera has eased out to it and rested there, or
-   * once it closes, than the camera is wide and rested; a Dialog still coming in is waited for. A click or drag sets off
+   * camera follows), and after a Dialog shows, than the camera has moved to it and rested there, or it
+   * has closed; a Dialog still coming in is waited for. A click or drag sets off
    * then (`ahead` 0); any other target comes `lead` later, the time the camera heads in before it.
    * Capture knows the camera as the first Edit will hold it (`edit`), and places the Timeline so far in
    * the Final by the fast-forwards noted, so a load inside `d.fastForward` waits only for what the Final

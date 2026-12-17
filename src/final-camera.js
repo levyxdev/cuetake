@@ -1,30 +1,115 @@
 /**
  * The camera through a Take's Final, shared by Node and the render page, so whatever asks how the
  * camera moves sees what Render draws: the Timeline's input and the Edit's camera targets moved into
- * the window's CSS pixels (tabs.js) and into Final time (time-map.js), and what camera.js makes of them.
+ * the window's CSS pixels (tabs.js) and into Final time (time-map.js), gathered into Targets, and the
+ * plan camera.js makes of them (ADR 0022).
  */
-import { aimOf, cameraTrack, dialogsSeen, intents, moveSeconds, pageBounds, wideAim, wideFor, zoomSegments } from './camera.js';
-import { PRESS_OUT, heldSpans, pointerAt } from './cursor.js';
+import { READ_FOR, aimOf, cameraTrack, dialogsSeen, fitZoom, holdsWhole, moveSeconds, ownView, pageBounds, planViews, pressedUntil, wideFor } from './camera.js';
+import { PRESS_OUT, heldSpans } from './cursor.js';
 import { inWindow, tabTrack, windowMaps } from './tabs.js';
 import { retimed } from './time-map.js';
 
 /** Each click and drag in `events`, in Final time from its press until the Cursor has sprung back from it (cursor.js afterPress): nothing takes the camera from it then. */
 const pressedOf = (events, map) => heldSpans(events).map(span => ({ start: map.outputAt(span.t), end: map.outputAt(span.end + PRESS_OUT) }));
 
+/** Seconds of the opening the camera is wide for, whatever follows: its first frame. */
+const OPENING = 0.01;
+
 /**
- * The camera of a Take from its Timeline's `viewport`, `tabs`, `pointer` and `events`, its Edit and its
- * time map, and the stage's `textScale`, `zoomBox` and `window` (stage.js cameraStage): where each Tab sits in the
- * window (`maps`), the input placed there (`placed`), the camera's `targets` and the zoom segments made of
- * them, both in Final time, the Tabs shown (`shownTabs`), and `crops(fps)`, the camera's crop for every
- * output frame. It follows the pointer at each moment's Source
- * time, holds what it framed through a tab's transition and leaves once the window shows the new tab
- * whole, steps back where a page it shows navigates, leaves what it framed on a Tab as the Tab stops
- * showing, is wide for each switch's glide to the strip (tabTrack), and lets nothing take it from a
- * click or drag until the press is seen whole, and frames each Dialog whole, a popup window's chrome, `chrome` CSS px high
- * at zoom 1, included. An action zooms only until
- * its text shows at the camera's `textSize`, from `textScale`, 1080p pixels a window CSS pixel at zoom 1
- * (stage.js textScale); in a Take of Apps (`windows`), an action whose element gave no font size is
- * taken to hold `appTextSize` points of text. It frames and follows against the View (camera.js), which
+ * The Targets of a Take (camera.js planViews), in Final seconds and window CSS pixels, gathered from every
+ * kind of event, none with a camera rule of its own:
+ * - to read: each click, typing, drag and focus an App moved (`targets`, the Edit's camera targets),
+ *   from when the Cursor set off for it, or `lead` before it, until READ_FOR after it is done, or, once
+ *   it is done, until the next such action starts; each menu that opened beside a click from as it opened;
+ * - a `d.focus` shot (`still`) must be met: from `lead` before it, though not before the actions before
+ *   it are done and seen done (`response` after) nor before an earlier shot was called, until its
+ *   `until`, or, open, for READ_FOR and then to read until the next Target, so it stays until something
+ *   else takes the camera. It ends where the next shot starts, where the page changes whole, and where
+ *   its Tab stops showing;
+ * - to see whole: each Dialog (`dialogs`, dialogsSeen) from when the press that brought it is seen whole
+ *   until the camera has moved to it, from the View of the action still read as it shows, else the wide
+ *   shot, and rested `dialogRest`, framed at the zoom that holds it with `padding`, though never further
+ *   in than that View, so a Dialog over the wide shot stays wide, or until it closes; each navigation of a page drawn (tabTrack) until it has
+ *   loaded and the camera rested (wideFor), each Tab switch as long or until the next action starts,
+ *   since nothing waits on it, and each scroll and glide to the strip from `response` before it until it
+ *   ends: these three the whole page (`page`). A Dialog that closes adds nothing: what is under it shows
+ *   again where the camera is;
+ * - the opening and the ending, wide, which must be met: the first frame of the Take, and its last
+ *   `endWide` seconds. Nothing else starts in the ending; what runs into it stops there.
+ * Nothing takes the camera from a click or drag until the press is seen whole (`pressed`): a Target after
+ * one starts no sooner. A Target on a Tab stops where the Tab stops showing (`hidden`). Also returns the
+ * Final time until which each navigation and Dialog keeps the camera (`busy`), whether or not it falls
+ * in the ending.
+ */
+function targetsOf({ targets, dialogs, pressed, shownTabs, scrolls }, bounds, camera, map, textScale) {
+  const { lead, response, endWide, dialogRest } = camera, duration = map.duration, last = duration - endWide;
+  const page = bounds.window, pressedBefore = t => pressedUntil(pressed, t);
+  const hiddenAt = (tab, t) => Math.min(Infinity, ...shownTabs.hidden.filter(h => h.tab === (tab ?? 0) && h.t > t).map(h => h.t));
+  const whole = (kind, start, end, box = page) => ({ kind, need: 'whole', start, end, box });
+  const own = ({ tab, fontSize, zoom }) => ({ ...(tab !== undefined && { tab }), ...(fontSize !== undefined && { fontSize }), ...(zoom !== undefined && { zoom }) });
+
+  const actions = targets.filter(target => !target.still).map(target => ({
+    kind: target.beside ? 'menu' : 'action', need: 'read', t: target.t, done: target.until ?? target.t, box: target.box, ...own(target),
+    start: Math.max(target.beside ? target.t : target.setOff ?? target.t - lead, pressedBefore(target.t)),
+    end: Math.min((target.until ?? target.t) + READ_FOR, hiddenAt(target.tab, target.t)),
+  }));
+  // An action is read until the next one takes over, as the Cursor sets off for it, once it is done.
+  for (const [i, action] of actions.entries()) {
+    const next = actions.slice(i + 1).find(other => other.kind === 'action' && other.start > action.start);
+    if (next) action.end = Math.min(action.end, Math.max(next.start, action.done));
+  }
+  const seen = dialogsSeen(dialogs, pressed);
+  const changes = [
+    ...shownTabs.navigations.map(navigation => whole('navigation', navigation.start, wideFor(navigation, camera).end)),
+    ...shownTabs.switched.map(t => whole('switch', t, Math.min(wideFor({ start: t, end: t }, camera).end, ...actions.filter(action => action.start > t).map(action => action.start)))),
+    ...[...scrolls, ...shownTabs.glides].map(scroll => whole('scroll', scroll.start - response, scroll.end)),
+  ];
+  const changedAfter = t => Math.min(Infinity, ...changes.filter(change => change.start > t).map(change => change.start));
+
+  // Each Dialog, framed from the View of the action still read as it shows, or else the wide shot, at the
+  // zoom that holds it whole with `padding`, never further in than that View.
+  const viewOf = target => ownView(target, bounds, camera, textScale);
+  const framing = t => viewOf(actions.findLast(action => action.start < t && action.end >= t) ?? { need: 'whole', box: bounds.zoomBox, zoom: 1 });
+  const dialogTargets = seen.map(dialog => {
+    const from = framing(dialog.t), fit = Math.min(from.zoom, fitZoom(dialog.box, bounds, camera));
+    const to = holdsWhole(from.rect, dialog.box) ? from : viewOf({ need: 'whole', box: dialog.box, zoom: fit });
+    const rested = dialog.t + (from === to ? 0 : moveSeconds(camera, aimOf(from, bounds), aimOf(to, bounds), bounds)) + dialogRest;
+    return { ...whole('dialog', dialog.t, Math.min(rested, dialog.closed ?? Infinity, hiddenAt(dialog.tab, dialog.t)), dialog.box), ...(dialog.tab !== undefined && { tab: dialog.tab }), zoom: to.zoom, rested };
+  });
+
+  const stills = targets.filter(target => target.still).toSorted((a, b) => a.t - b.t);
+  const starts = stills.map((shot, i) => Math.max(shot.t - lead, pressedBefore(shot.t), stills[i - 1]?.t ?? -Infinity,
+    ...targets.filter(action => !action.still && action.t < shot.t).map(action => (action.until ?? action.t) + response)));
+  const others = [...actions, ...dialogTargets, ...changes];
+  const shots = stills.flatMap((shot, i) => {
+    const start = starts[i], end = Math.min(shot.until ?? Infinity, starts[i + 1] ?? Infinity, changedAfter(start), hiddenAt(shot.tab, shot.t), last);
+    const met = { kind: 'shot', need: 'read', must: true, t: shot.t, box: shot.box, ...own(shot), start, end: shot.until === undefined ? Math.min(end, Math.max(start, shot.t) + READ_FOR) : end };
+    if (shot.until !== undefined || met.end >= end) return [met];
+    const next = Math.min(end, ...others.filter(other => other.start >= met.end).map(other => other.start));
+    return [met, { ...met, must: false, start: met.end, end: next }];
+  });
+
+  const opening = { kind: 'opening', need: 'whole', must: true, start: 0, end: map.start + OPENING, box: page };
+  const ending = { kind: 'ending', need: 'whole', must: true, start: last, end: duration, box: page };
+  const kept = [...others, ...shots].flatMap(target => {
+    const start = Math.max(target.start, opening.end), end = Math.min(target.end, last);
+    return start < last && end > start ? [{ ...target, start, end }] : [];
+  });
+  const busy = [...changes.filter(change => change.kind === 'navigation').map(change => change.end), ...dialogTargets.map(dialog => dialog.end)];
+  return { targets: [opening, ...kept, ...(last > 0 ? [ending] : [])], busy };
+}
+
+/**
+ * The camera of a Take from its Timeline's `viewport`, `tabs` and `events` (its `pointer` is not
+ * followed), its Edit and its time map, and the stage's `textScale`, `zoomBox` and `window` (stage.js
+ * cameraStage): where each Tab sits in the window (`maps`), the input placed there (`placed`), the
+ * camera targets of the Edit in Final time (`targets`), the Tabs shown (`shownTabs`), the press of each
+ * click and drag (`pressed`), each Dialog (`dialogs`), the `plan` of the camera (camera.js planViews) from
+ * the Targets gathered from all of them (targetsOf), until when each navigation and Dialog keeps the
+ * camera (`busy`), and `crops(fps)`, the camera's crop for every output frame. A Dialog that is a popup window takes in its chrome, `chrome` CSS px high at zoom 1. An action
+ * zooms only until its text shows at the camera's `textSize`, from `textScale`, 1080p pixels a window CSS
+ * pixel at zoom 1 (stage.js textScale); in a Take of Apps (`windows`), an action whose element gave no
+ * font size is taken to hold `appTextSize` points of text. It frames against the View (camera.js), which
  * keeps within the `bounds`: the stage's `zoomBox` and `window` in window CSS pixels (stage.js zoomArea,
  * windowArea), or the viewport's without a stage (camera.js pageBounds).
  */
@@ -38,70 +123,53 @@ export function finalCamera({ viewport, tabs, pointer, events, windows }, edit, 
     const bar = dialog.window ? chrome * (maps.get(dialog.tab)?.scale ?? 1) : 0;
     return bar ? { ...dialog, box: { ...dialog.box, y: dialog.box.y - bar, height: dialog.box.height + bar } } : dialog;
   }), map, ['start', 'end']);
-  // The camera is wide for a switch's glide to the strip as for a scroll: from `response` before it.
-  const pressed = pressedOf(events, map);
-  const shownTabs = tabTrack({ tabs, events, viewport }, edit.tabs, map), around = { switched: shownTabs.switched, navigations: shownTabs.navigations, hidden: shownTabs.hidden, scrolls: [...scrolls, ...shownTabs.glides], pressed, dialogs, textScale };
+  const pressed = pressedOf(events, map), shownTabs = tabTrack({ tabs, events, viewport }, edit.tabs, map);
+  const gathered = targetsOf({ targets, dialogs, pressed, shownTabs, scrolls }, bounds, camera, map, textScale);
+  const plan = planViews(gathered.targets, bounds, camera, { start: map.start, duration: map.duration, textScale });
   return {
-    maps, placed, targets, shownTabs, bounds, dialogs, pressed,
-    segments: zoomSegments(targets, bounds, camera, map.duration, around),
-    crops: fps => cameraTrack({ targets, bounds, camera, duration: map.duration, fps, pointerAt: t => pointerAt(placed.pointer, map.sourceAt(t)), ...around }),
+    maps, placed, targets, shownTabs, bounds, dialogs, pressed, plan, busy: gathered.busy,
+    crops: fps => cameraTrack({ rests: plan.rests, bounds, camera, duration: map.duration, fps }),
   };
 }
 
 /**
  * The Final time from which the camera may head for a target after what a Take's Timeline holds
  * (`viewport`, `tabs` and `events`), so it never cuts short a press, the rest after a navigation or the
- * rest on a Dialog: each click or drag holds it until the Cursor has sprung back from the press (camera.js
- * zoomSegments `pressed`), each navigation of a page drawn as it starts (tabTrack), placed in the Final by
- * the time map, keeps the camera wide until it has eased out, the page has loaded and it has rested
- * (camera.js wideFor), each Dialog holds it until it has eased out to the whole Dialog and rested there
- * `dialogRest` (zoomSegments `rested`), and each Dialog that closes keeps it wide as a navigation does.
- * The Edit's camera holds the targets and Dialogs of the Timeline so far (edit.js cameraOf), and the
- * stage (stage.js cameraStage) the View they are framed in. -Infinity when nothing holds the camera.
- * Capture asks this before each action that takes the camera, so Render, which reads the same code,
- * finds the camera free there: a click or drag sets off from then, any other target comes `lead` after it.
+ * rest on a Dialog: each click or drag holds it until the Cursor has sprung back from the press, each
+ * navigation of a page drawn as it starts (tabTrack), placed in the Final by the time map, keeps the
+ * camera wide until it has eased out, the page has loaded and it has rested (camera.js wideFor), and
+ * each Dialog holds it until the camera has moved to the whole Dialog and rested there `dialogRest`, or
+ * until it closes (finalCamera `busy`). The Edit's camera holds the
+ * targets and Dialogs of the Timeline so far (edit.js cameraOf), and the stage (stage.js cameraStage) the
+ * View they are framed in. -Infinity when nothing holds the camera. Capture asks this before each action
+ * that takes the camera, so Render, which reads the same code, finds the camera free there: a click or
+ * drag sets off from then, any other target comes `lead` after it.
  */
 export function cameraFreeAt({ viewport, tabs, events, windows }, edit, map, stage) {
-  const { shownTabs, segments, dialogs, pressed } = finalCamera({ viewport, tabs, pointer: [], events, windows }, edit, map, stage);
-  return Math.max(-Infinity, ...pressed.map(span => span.end), ...shownTabs.navigations.map(navigation => wideFor(navigation, edit.camera).end),
-    ...segments.filter(segment => segment.dialog).map(segment => segment.rested),
-    ...dialogsSeen(dialogs, pressed).filter(dialog => dialog.closed !== undefined).map(dialog => wideFor({ start: dialog.closed, end: dialog.closed }, edit.camera).end));
+  const { pressed, busy } = finalCamera({ viewport, tabs, pointer: [], events, windows }, edit, map, stage);
+  return Math.max(-Infinity, ...pressed.map(span => span.end), ...busy);
 }
 
-/** Seconds between the moments cameraMove follows the camera's aim at. */
+/** Seconds before the Cursor sets off at which cameraMove reads where the camera rests. */
 const AIM_STEP = 1 / 60;
-/** How far the camera's aim may differ, in window CSS px and in log-zoom, and still count as unmoved. */
-const STILL_PX = 1, STILL_ZOOM = 0.01;
 
 /**
  * How the camera moves for the action a Director is about to take, as Render will move it, from the
  * Timeline so far (`viewport`, `tabs`, `events`, and `windows` in a Take of Apps), the Edit, whose camera
  * targets hold the action's own, with its `setOff` and its press at `t` (Source seconds), and the stage
  * (stage.js cameraStage): `{ seconds, wide }`, how long after the Cursor sets off the camera has come to
- * rest on it, in Final seconds, and whether it gets there through the wide shot. A near action is panned
- * or zoomed to straight away, in as long as the move's size asks (camera.js moveSeconds), or not moved
- * for at all (0) when the camera already frames an earlier action whose zoom segment this one joins, and
- * shows this box with `margin`. A far one, more than `farPan` Views away, is reached through the wide shot
- * (camera.js zoomSegments `fromWide`): the camera heads back wide as the Cursor sets off, then zooms in on
- * it, and the Cursor, gliding at its own pace, waits on it (ADR 0021). Camera targets that come later,
- * which Capture cannot know yet, may still move it in the Final.
+ * rest on it, in Final seconds, and whether it gets there through the wide shot, from the plan (camera.js
+ * planViews): when the camera comes to rest on the View it rests on at the press, through as many moves
+ * as the plan makes, or 0 when it is already at rest there as the Cursor sets off. A near action is panned
+ * or zoomed to, in as long as the move's size asks (camera.js moveSeconds). A far one, more than `farPan` Views away, is reached
+ * through the wide shot: the camera heads back wide as the Cursor sets off, then zooms in on it, and the
+ * Cursor, gliding at its own pace, waits on it (ADR 0019). Targets that come later, which Capture cannot
+ * know yet, may still change the plan in the Final.
  */
 export function cameraMove(timeline, edit, map, stage, { setOff, t }) {
-  const { segments, bounds } = finalCamera({ pointer: [], ...timeline }, edit, map, stage);
-  const intentAt = intents(segments, bounds, edit.camera, null), aimAt = u => aimOf(intentAt(u), bounds);
-  const before = map.outputAt(setOff) - AIM_STEP, press = map.outputAt(t);
-  const wide = wideAim(bounds);
-  const far = segments.find(segment => segment.fromWide !== undefined && segment.targets[0].t === press);
-  if (far) {
-    let to = aimAt(far.start);
-    for (let u = far.start + AIM_STEP; u <= press; u += AIM_STEP) to = aimAt(u);
-    return { seconds: far.start - map.outputAt(setOff) + moveSeconds(edit.camera, wide, to, bounds), wide: true };
-  }
-  // The aim is followed in time order from the start of the segment the camera is in before the Cursor sets off.
-  const first = Math.max(0, segments.find(segment => before >= segment.start && before < segment.end)?.start ?? before);
-  let from = wide;
-  for (let u = first; u <= before; u += AIM_STEP) from = aimAt(u);
-  for (let u = Math.max(first, before + AIM_STEP); u < press; u += AIM_STEP) aimAt(u);
-  const to = aimAt(press);
-  return { seconds: Math.abs(to.z - from.z) > STILL_ZOOM || Math.hypot(to.x - from.x, to.y - from.y) > STILL_PX ? moveSeconds(edit.camera, from, to, bounds) : 0, wide: false };
+  const { rests } = finalCamera({ pointer: [], ...timeline }, edit, map, stage).plan;
+  const off = map.outputAt(setOff), restAt = u => rests.findLast(rest => rest.from <= u) ?? rests[0];
+  const before = restAt(off - AIM_STEP), after = restAt(map.outputAt(t));
+  const wide = rests.slice(rests.indexOf(before) + 1, rests.indexOf(after)).some(rest => rest.through);
+  return { seconds: Math.max(0, after.start - off), wide };
 }

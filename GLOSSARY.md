@@ -105,7 +105,7 @@ What fills the Final around the window: a list of image and shader layers, each 
 _Avoid_: backdrop, wallpaper, gradient
 
 **View**:
-What the camera shows at a moment: at zoom 1, the wide shot, the whole Final, or the window's box under a Look that zooms inside it; zoomed N times, a part of that 1/N as wide and as tall, kept to the window wherever the window can fill it. A Target is framed, and the Cursor followed, against the View, not against the page.
+What the camera shows at a moment: at zoom 1, the wide shot, the whole Final, or the window's box under a Look that zooms inside it; zoomed N times, a part of that 1/N as wide and as tall, kept to the window wherever the window can fill it. A Target is framed against the View, not against the page.
 _Avoid_: crop, visible area
 
 **Title**:

@@ -30,21 +30,24 @@ export const DEFAULT_STYLE = {
   // padding is a fraction of the short side, one number or [top, right, bottom, left]; radius is in 1080p pixels.
   // The window is centered inside the padding, or at its top with `align: 'top'`.
   frame: { padding: 0.03, radius: 12, chrome: { draw: 'browser' }, background: [{ shader: 'fluted' }], effects: [{ shader: 'shadow' }] },
-  // See camera.js. Each target is framed with `padding` CSS px around it, to the edges of what the camera shows, zooming at most `maxZoom`;
-  // a click, typing or drag zooms no further than shows its text at `textSize`, in 1080p pixels (the
-  // frame's short side counted as 1080), an App's element whose font size Accessibility does not give
-  // taken to hold `appTextSize` points of text. Zooms below `minZoom` stay wide. The camera sets off for
-  // a click or drag as the Cursor sets off for it, and for any other action or a focus `lead` before it,
-  // and does not leave a click or drag until the Cursor has sprung back from it (ADR 0019). An action
-  // within `chainGap` of the end of the last one shares its segment, unless it lies more than `farPan`
-  // Views away, when the camera heads wide before zooming in on it; after a segment's last action it holds
-  // `hold`, while a focus holds no longer than it lasts. Within a segment it pans to each later target as
-  // far as shows it with `margin` CSS px to the view's edge, and follows the cursor, within a central dead
-  // zone, once the cursor comes within `margin` of the target (ADR 0021). A Dialog ends the segment: the
-  // camera eases out to show it whole and rests `dialogRest` before heading in again. Its largest move, a zoom in from wide, settles in about 1.5 × `response`, a smaller one sooner (camera.js moveSeconds), and it returns wide `endWide` before the Take ends, before any End card.
+  // See camera.js. The camera plans its Views over the whole Take from its Targets (ADR 0022). Each is
+  // framed with `padding` CSS px around it, to the edges of what the camera shows, zooming at most
+  // `maxZoom`; a click, typing or drag zooms no further than shows its text at `textSize`, in 1080p pixels
+  // (the frame's short side counted as 1080), an App's element whose font size Accessibility does not give
+  // taken to hold `appTextSize` points of text, and reads in any View that shows it with the lesser of
+  // `padding` and `margin` to its edges at that zoom or more. Zooms below `minZoom` stay wide. The camera
+  // sets off for a click or drag as the Cursor sets off for it, and for any other action or a focus
+  // `lead` before it, and does not leave a click or drag until the Cursor has sprung back from it (ADR
+  // 0019). It stays in one View however long the wait, and goes wide for what is to be seen whole (a
+  // Dialog, a page that changed, a scroll, a Tab switch), for a Target more than `farPan` Views away, or
+  // once it has been zoomed `zoomedShare` of the Take. `zoomedShare` is a soft budget: the camera keeps
+  // within it only by going wide in waits between two places, never in one place, never leaving a Target
+  // unread or a Dialog unframed for it, so a Take busy with Targets to read stays zoomed longer (camera.js
+  // MAX_PRICE). It rests on a Dialog `dialogRest` once it shows it whole. Its largest move, a zoom in from wide, settles in about 1.5 × `response`, a smaller one sooner
+  // (camera.js moveSeconds), and it returns wide `endWide` before the Take ends, before any End card.
   // After a page change it rests wide `rest` once it is wide and the page has loaded.
   // With `inWindow` the camera zooms inside the window's box at zoom 1 instead of across the Final (stage.js).
-  camera: { maxZoom: 3, minZoom: 1.2, textSize: 40, appTextSize: 13, padding: 36, margin: 48, lead: 0.6, hold: 1.5, chainGap: 3, farPan: 1, dialogRest: 0.8, response: 0.6, rest: 0.3, follow: true, endWide: 1.5, inWindow: false },
+  camera: { maxZoom: 3, minZoom: 1.2, textSize: 40, appTextSize: 13, padding: 36, margin: 48, lead: 0.6, farPan: 1, dialogRest: 0.8, response: 0.6, rest: 0.3, zoomedShare: 2 / 3, endWide: 1.5, inWindow: false },
   // Shortcuts show as keycaps over the Final, outside the camera, for `duration` seconds after each
   // press; presses of the same keys meanwhile count up. `singleKeys: false` hides a key pressed without
   // Control, Alt, Shift or Meta; a Shortcut's own `show` overrides it. `false` shows none.
@@ -133,14 +136,13 @@ const FOCUS_AFTER_CLICK = 1;
 /**
  * Camera targets: observed clicks, typing and drags, and each element an App focused, each in the CSS
  * pixels of its Tab (a drag's box is the part inside its Tab of the smallest element holding both its
- * ends, with the pointer's `path`, which the cursor reaches before the camera follows it, or the
- * pointer's path alone where Capture found none) with the font size of its text (`fontSize`, CSS px) where Capture read one, a click
+ * ends, or the box the pointer's path spans where Capture found none) with the font size of its text (`fontSize`, CSS px) where Capture read one, a click
  * or drag with `setOff`, when the Cursor set off for it, where the Timeline has one, and each menu or
- * list that opened beside a click (`menu`), `beside` it, which only joins the click's zoom (camera.js),
+ * list that opened beside a click (`menu`), `beside` it, a Target to read from as it opened (final-camera.js),
  * except those inside a `wide` window ({ start, end } seconds) from an action with `focus: false`, and
  * focus a click gave to what holds its target. A popup window is a Dialog, not a target (cameraOf). Each target the Scenario focused (`d.focus`) is `still`, with its
- * `until` when it has an end: Render replaces the automatic targets inside it and keeps the camera
- * on its box without following the cursor (camera.js), so retiming it here needs no new recording.
+ * `until` when it has an end: Render's plan must meet it (final-camera.js), so retiming it here needs no
+ * new recording.
  */
 export function cameraTargets(timeline, focus, wide = []) {
   const inside = (t, windows) => windows.some(w => t >= w.start && t <= w.end);
@@ -158,7 +160,7 @@ export function cameraTargets(timeline, focus, wide = []) {
       const x = Math.min(event.from.x, event.to.x), y = Math.min(event.from.y, event.to.y);
       const path = { x, y, width: Math.abs(event.to.x - event.from.x), height: Math.abs(event.to.y - event.from.y) };
       const view = tabs.get(event.tab)?.viewport ?? timeline.viewport;
-      return [{ t: event.t, box: event.box ? within(event.box, view) : path, ...(event.box && { path }), until: event.end, ...text, ...tab, ...setOff }];
+      return [{ t: event.t, box: event.box ? within(event.box, view) : path, until: event.end, ...text, ...tab, ...setOff }];
     }
     if (event.type === 'menu' && event.box) return [{ t: event.t, box: event.box, ...tab, beside: true }];
     return [];
@@ -169,7 +171,7 @@ export function cameraTargets(timeline, focus, wide = []) {
 /**
  * The Edit's `camera`: its settings with the camera targets of the Timeline (cameraTargets), its
  * scrolls, which Render keeps wide, and its Dialogs ({ start, end, box, tab, window }), each of which
- * Render frames whole (camera.js zoomSegments).
+ * Render frames whole (final-camera.js).
  */
 export function cameraOf(camera, timeline, focus, wide = []) {
   return {

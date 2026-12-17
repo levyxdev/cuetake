@@ -36,7 +36,8 @@ A Take whose Edit names a `loop` also gets a Loop (`loop.js`): once the Final is
 - `desktop.js`: which App windows show at each moment, where Render draws them, the warnings about the Desktop, and where on a title bar `d.switchTo` clicks; shared by Node and the render page.
 - `tabs.js`: where popup windows sit, which Tabs the Final shows at each moment, the tab strip and each switch's glide onto it, and moving input between Tabs and the window; shared by Node and the render page.
 - `cursor.js`: the Cursor's position, press, fade and shape over time, and click-effect timing; shared by Node and the render page.
-- `camera.js`: camera chains and the crop at any time; shared by Node and the render page.
+- `camera.js`: the plan of the camera's Views over a Take from its Targets (ADR 0022), the View geometry, the springs and each move's time; shared by Node and the render page.
+- `final-camera.js`: the camera through a Take's Final: every kind of event gathered into Targets in Final time, the plan, each frame's crop, and what the Director asks of it (`cameraMove`, `cameraFreeAt`); shared by Node and the render page.
 - `camera-report.js`: how the camera of a Final did (out-and-ins, the share zoomed, Targets unseen as they ask, the smallest text), which Render writes into `render.json` and verify prints; shared by Node and the render page.
 - `shutter.js`: motion blur: each frame's exposure, the moments it averages, and the camera between frames; shared by Node and the render page.
 - `stage.js`: output size, window and page layout, camera view and brand color; shared by Node and the render page.

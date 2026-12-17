@@ -6,7 +6,7 @@ import { scenarioSchema, summarizeFrames, captureWarnings, timelineWarnings, cap
 import { placeRecords } from '../src/probe.js';
 import { captureSeconds } from '../src/tab-capture.js';
 import { drawsWithGpu } from '../src/environment.js';
-import { fitZoom, viewAt, zoomSegments, cameraTrack, headsAt, intents, settleSeconds, moveSeconds, pageBounds, aimOf, wideFor } from '../src/camera.js';
+import { fitZoom, viewAt, settleSeconds, moveSeconds, pageBounds, aimOf, wideFor, easeOutSeconds } from '../src/camera.js';
 import { cameraTargets, cameraOf, createEdit, DEFAULT_STYLE, withDefaults, addressBar, addressOf, merge } from '../src/edit.js';
 import { pointerAt, presses, sparksAt, heldSpans, pressScale, shapeAt, drawnShape, cursorTrack, cursorHiddenSpans, cursorHiddenAt, hiddenWhileTyping, afterPress, PRESS_OUT } from '../src/cursor.js';
 import { random, reachMs, reach, landing, pauseMs, typingDelays, scrollMs } from '../src/motion.js';
@@ -331,13 +331,13 @@ test('a drag frames the smallest element holding both its ends, or the pointer\'
     { type: 'drag', t: 7, end: 8, from: { x: 300, y: 500 }, to: { x: 300, y: 800 }, box: { x: 260, y: 400, width: 300, height: 2000 } },
   ] };
   expect(cameraTargets(timeline, [])).toEqual([
-    { t: 1, box: board, path: { x: 454, y: 178, width: 382, height: 216 }, until: 2, fontSize: 15 },
+    { t: 1, box: board, until: 2, fontSize: 15 },
     { t: 4, box: { x: 10, y: 10, width: 40, height: 30 }, until: 5 },
-    { t: 7, box: { x: 260, y: 400, width: 300, height: 500 }, path: { x: 300, y: 500, width: 0, height: 300 }, until: 8 },
+    { t: 7, box: { x: 260, y: 400, width: 300, height: 500 }, until: 8 },
   ]);
 });
 
-test('the camera follows observed clicks, typing and drags, except during focus: false actions', () => {
+test('the camera\'s targets are the observed clicks, typing and drags, except during focus: false actions', () => {
   const timeline = { events: [
     { type: 'click', t: 1, x: 2, y: 3, box, fontSize: 14 },
     { type: 'type', t: 2, end: 3, box, fontSize: 16 },
@@ -352,7 +352,8 @@ test('the camera follows observed clicks, typing and drags, except during focus:
   expect(cameraTargets(timeline, [], [{ start: 1.5, end: 4.5 }]).map(target => target.t)).toEqual([1, 6]);
   const edit = createEdit(scenarioSchema.parse({ name: 'demo', url: 'https://example.com' }), timeline, []);
   expect(edit.schemaVersion).toBe(4);
-  expect(edit.camera).toMatchObject({ maxZoom: 3, follow: true, targets: expect.any(Array) });
+  expect(edit.camera).toMatchObject({ maxZoom: 3, zoomedShare: 2 / 3, targets: expect.any(Array) });
+  for (const gone of ['hold', 'chainGap', 'follow']) expect(edit.camera).not.toHaveProperty(gone);
 });
 
 test('what an action changed (`change` events) does not move the camera yet', () => {
@@ -397,12 +398,14 @@ test('Render frames a popup window whole as a Dialog, its chrome included, where
   const tabs = [{ id: 0, opener: null, opened: 0, closed: null, viewport: main, start: 0 }, { id: 1, opener: 0, opened: 2.1, closed: 8, viewport: { width: 460, height: 520 }, start: 2.1 }];
   const events = [{ type: 'click', t: 2, end: 2.1, x: 700, y: 400, box: { x: 650, y: 380, width: 120, height: 40 }, tab: 0, setOff: 1.4 }, { type: 'front', t: 2.15, tab: 1 }, { type: 'front', t: 8, tab: 0 }];
   const edit = withDefaults({ camera: { targets: [{ t: 2, box: events[0].box, tab: 0, setOff: 1.4 }], dialogs: [{ start: 2.15, end: 8, box: { x: 0, y: 0, width: 460, height: 520 }, tab: 1, window: true }] } });
-  const { segments } = finalCamera({ viewport: main, tabs, pointer: [], events }, edit, timeMap([], 20), stage);
-  const dialog = segments.find(segment => segment.dialog);
+  const final = finalCamera({ viewport: main, tabs, pointer: [], events }, edit, timeMap([], 20), stage), crops = final.crops(60);
   // Centered over the 1440×900 page, the popup's page starts at (490, 190), its 44 px chrome above it.
-  expect(dialog.targets[0].box).toEqual({ x: 490, y: 146, width: 460, height: 564 });
-  expect(dialog.start).toBeCloseTo(2.1 + PRESS_OUT, 6);
-  expect(dialog.zoom).toBeCloseTo(Math.min(stage.zoomBox.width / (460 + 72), stage.zoomBox.height / (564 + 72)), 6);
+  const popup = { x: 490, y: 146, width: 460, height: 564 }, zoom = Math.min(stage.zoomBox.width / (460 + 72), stage.zoomBox.height / (564 + 72));
+  // On the click until it is seen whole, then on the whole popup, chrome included, at the zoom that frames it.
+  expect(final.plan.rests.find(rest => Math.abs(rest.view.zoom - zoom) < 1e-6).from).toBeCloseTo(2.1 + PRESS_OUT, 6);
+  const crop = crops[4 * 60];
+  expect(stage.zoomBox.width / crop.w).toBeCloseTo(zoom, 1);
+  expect([crop.x <= popup.x, crop.y <= popup.y, crop.x + crop.w >= popup.x + popup.width, crop.y + crop.h >= popup.y + popup.height]).toEqual([true, true, true, true]);
 });
 
 test('what a click or drag brings shows once the Cursor has sprung back from the press', () => {
@@ -438,32 +441,26 @@ test('Render shows a Tab, a page change and a closing popup a click brings once 
 });
 
 test('nothing takes the camera from a click until the press is seen whole, even something the App focused just after it', () => {
-  const click = { t: 3, box: small(100, 100), setOff: 2 }, focused = { t: 3.15, box: small(240, 180) };
-  const pressed = [{ start: 3, end: 3.4 }];
-  const headsFor = segments => { const aim = intents(segments, bounds, camera, null); return u => aim(u).heading?.box; };
-  // Without the press, the camera would head for what was focused `lead` before it, while the Cursor is still on its way.
-  expect(headsFor(zoomSegments([click, focused], bounds, camera, 10))(2.6)).toEqual(focused.box);
-  const held = headsFor(zoomSegments([click, focused], bounds, camera, 10, { pressed }));
-  expect([2, 2.6, 3.39].map(held)).toEqual([click.box, click.box, click.box]);
-  expect(held(3.4)).toEqual(focused.box);
-  // In a Take of Apps, the press is the Timeline's own click, held until the Cursor has sprung back.
-  const events = [{ type: 'click', t: 3, end: 3.1, x: 110, y: 110, box: small(100, 100), setOff: 2, tab: 0 }, { type: 'focused', t: 3.15, box: small(240, 180), tab: 0 }];
-  const timeline = { viewport, tabs: [{ id: 0, opener: null, viewport }], pointer: [], events, windows: true };
-  const { segments } = finalCamera(timeline, withDefaults({ camera: { ...camera, targets: cameraTargets(timeline, []) } }), timeMap([], 10), { textScale: 0 });
-  expect([3.39, 3.4].map(headsFor(segments))).toEqual([events[0].box, events[1].box]);
+  // In a Take of Apps, the App focuses a field beside it 0.15 s after the click.
+  const events = [{ type: 'click', t: 3, end: 3.1, x: 110, y: 110, box: { x: 100, y: 100, width: 80, height: 30 }, setOff: 2, tab: 0 }, { type: 'focused', t: 3.15, box: { x: 500, y: 300, width: 200, height: 24 }, tab: 0 }];
+  const take = filmed(events, { windows: true });
+  for (const t of [2.9, 3.2, 3.39]) expect(take.center(t).x).toBeLessThan(400);
+  // The camera sets off for the field only once the Cursor has sprung back from the press.
+  expect(take.final.plan.rests.find(rest => rest.from > 2.5).from).toBeCloseTo(3.1 + PRESS_OUT, 6);
+  expect(take.center(4).x).toBeGreaterThan(450);
 });
 
 test('the camera sets off for a click as the Cursor sets off for it, and for anything else lead before it', () => {
-  const click = { t: 3, box: small(100, 100), setOff: 2 }, typing = { t: 6, box: small(100, 100), until: 7 };
-  const [segment] = zoomSegments([click], bounds, camera, 10);
-  expect(segment.start).toBe(2);
-  expect(headsAt(click, camera)).toBe(2);
-  expect(headsAt(typing, camera)).toBe(6 - camera.lead);
-  // Within a segment, the camera heads for the next click only as the Cursor sets off for it.
-  const later = { t: 4, box: small(240, 180), setOff: 3.5 };
-  const aim = intents(zoomSegments([click, later], bounds, camera, 10), bounds, camera, null);
-  const before = [2, 2.5, 3, 3.4].map(t => aim(t)).at(-1), after = aim(3.5);
-  expect(before).not.toEqual(after);
+  const typing = { type: 'type', t: 8, end: 9, box: { x: 900, y: 600, width: 200, height: 30 }, fontSize: 16, tab: 0 };
+  const take = filmed([clickOn(reportButton, 3), typing]);
+  // Still wide as the Cursor sets off for the click, at 1.8 s, and on its way at once.
+  expect(take.zoom(1.79)).toBeLessThan(1.001);
+  expect(take.zoom(2.1)).toBeGreaterThan(1.02);
+  expect(take.zoom(3)).toBeGreaterThan(2.4);
+  // Typing, with no Cursor setting off for it, is headed for `lead` (0.6 s) before its first key.
+  expect(take.zoom(7.39)).toBeLessThan(1.001);
+  expect(take.zoom(7.7)).toBeGreaterThan(1.02);
+  expect(take.center(8.5).x).toBeGreaterThan(900);
 });
 
 test('the camera comes to rest about 0.9 s after it sets off at the default response, longer for a slower camera', () => {
@@ -488,11 +485,9 @@ test('a camera move takes as long as its size asks: a nudge quickly, a zoom in f
 });
 
 test('the camera rests on a short pan within a zoom sooner than on a zoom in from wide', () => {
-  const bounds = pageBounds({ width: 1440, height: 900 }), camera = { ...DEFAULT_STYLE.camera, follow: false, chainGap: 5 }, fps = 60;
-  const box = (x, y) => ({ x, y, width: 80, height: 30 });
-  const targets = [{ t: 2, setOff: 1, box: box(400, 300) }, { t: 4, setOff: 3, box: box(400, 520) }];
-  const track = cameraTrack({ targets, bounds, camera, duration: 8, fps, pointerAt: () => null, textScale: 1 });
-  const center = i => ({ x: track[i].x + track[i].w / 2, y: track[i].y + track[i].h / 2, w: track[i].w });
+  // At zoom 2.5 the View is 360 CSS px tall: a click 350 px below the first is panned to, never through the wide shot.
+  const take = filmed([clickOn({ x: 400, y: 300, width: 80, height: 30 }, 2.2), clickOn({ x: 400, y: 650, width: 80, height: 30 }, 4.2)], { duration: 8 }), fps = 60;
+  const center = i => ({ x: take.crops[i].x + take.crops[i].w / 2, y: take.crops[i].y + take.crops[i].h / 2, w: take.crops[i].w });
   // When the camera is within a CSS px of where it ends up, from the frame `from` on.
   const restsAt = (from, until) => {
     const end = center(until);
@@ -501,8 +496,9 @@ test('the camera rests on a short pan within a zoom sooner than on a zoom in fro
   };
   const zoomIn = restsAt(fps, 3 * fps - 1) - 1, pan = restsAt(3 * fps, 5 * fps) - 3;
   expect(center(3 * fps).y).not.toBeCloseTo(center(5 * fps).y, 0);
+  for (let t = 2.2; t < 4.5; t += 0.05) expect(take.zoom(t)).toBeGreaterThan(2.4);
   expect(zoomIn).toBeGreaterThan(0.75);
-  expect(pan).toBeLessThan(zoomIn - 0.2);
+  expect(pan).toBeLessThan(zoomIn - 0.05);
 });
 
 test('Capture tells how long the camera takes to rest for the next click as Render will move it', () => {
@@ -516,14 +512,15 @@ test('Capture tells how long the camera takes to rest for the next click as Rend
   const longest = settleSeconds(edit.camera);
   // From the wide shot it zooms in, nearly its largest move.
   expect(seconds([], button(2, 600, 400, 1))).toBeGreaterThan(0.8 * longest);
-  // Zoomed on a button, the next one beside it is in the View: it holds still.
+  // Zoomed on a button, the next one beside it reads in one View with it: the camera holds still, even ten seconds later.
   expect(seconds([button(2, 600, 400, 1)], button(3, 680, 400, 2.5))).toBe(0);
-  // One a little below slides the page a little, quickly; one across the page and one long after, once wide, take longer.
-  const near = seconds([button(2, 600, 400, 1)], button(3, 600, 560, 2.5));
+  expect(seconds([button(2, 600, 400, 1)], button(12, 690, 400, 11.5))).toBe(0);
+  // One just below what a View reading both holds slides the page by about a View, sooner than a zoom in
+  // from wide; one across the page takes longer.
+  const near = seconds([button(2, 600, 400, 1)], button(3, 600, 740, 2.5));
   expect(near).toBeGreaterThan(0);
-  expect(near).toBeLessThan(0.75 * longest);
+  expect(near).toBeLessThan(0.85 * longest);
   expect(seconds([button(2, 600, 400, 1)], button(3, 100, 680, 2.5))).toBeGreaterThan(near);
-  expect(seconds([button(2, 600, 400, 1)], button(12, 690, 400, 11.5))).toBeGreaterThan(0.8 * longest);
 });
 
 test('Capture tells when the camera, reaching a far click through the wide shot, has zoomed in on it, so the Cursor glides at its own pace and waits there', () => {
@@ -533,13 +530,13 @@ test('Capture tells when the camera, reaching a far click through the wide shot,
   const timeline = { viewport: main, tabs: [{ id: 0, opener: null, viewport: main }], events: [first, far] }, camera = { ...edit.camera, targets: cameraTargets(timeline, []) };
   const move = cameraMove(timeline, { ...edit, camera }, timeMap([], 60), stage, far);
   expect(move.wide).toBe(true);
-  // From the Cursor setting off: the camera heads back wide, then zooms in on the click.
-  const segment = finalCamera({ ...timeline, pointer: [] }, { ...edit, camera }, timeMap([], 60), stage).segments.find(s => s.fromWide !== undefined);
-  expect(segment.fromWide).toBe(3);
-  const aim = aimOf(intents([segment], pageBounds(main), camera, null)(segment.start), pageBounds(main)), wide = aimOf({ x: 720, y: 450, zoom: 1 }, pageBounds(main));
-  expect(move.seconds).toBeCloseTo(segment.start - 3 + moveSeconds(camera, wide, aim, pageBounds(main)), 6);
-  // A near one just below the View pans, as long as its size asks.
-  const near = button(4, 1000, 420, 3), panned = { ...timeline, events: [first, near] };
+  // From the Cursor setting off: the camera heads back wide, then zooms in on the click, longer than any one move takes.
+  const crops = finalCamera({ ...timeline, pointer: [] }, { ...edit, camera }, timeMap([], 60), stage).crops(60), zoomAt = t => main.width / crops[Math.round(t * 60)].w;
+  expect(Math.min(...[3.2, 3.4, 3.6, 3.8].map(zoomAt))).toBeLessThan(1.1);
+  expect(move.seconds).toBeGreaterThan(settleSeconds(edit.camera));
+  expect(zoomAt(3 + move.seconds)).toBeGreaterThan(2.4);
+  // A near one just below what a View reading both holds pans, as long as its size asks.
+  const near = button(4, 900, 560, 3), panned = { ...timeline, events: [first, near] };
   const pan = cameraMove(panned, { ...edit, camera: { ...edit.camera, targets: cameraTargets(panned, []) } }, timeMap([], 60), stage, near);
   expect(pan.wide).toBe(false);
   expect(pan.seconds).toBeGreaterThan(0);
@@ -585,14 +582,12 @@ test('a focus lasts the seconds it is given, or until its end(), keeping the cam
   notes.focus.pop();
   // A click inside the 6 s does not take the camera away from the box.
   const timeline = { events: [{ type: 'click', t: 4, x: 290, y: 20, box: small(280, 10) }] };
-  const targets = cameraTargets(timeline, [read]);
-  expect(targets).toEqual([{ ...read, still: true }, { t: 4, box: small(280, 10) }]);
-  const track = cameraTrack({ targets, bounds, camera, duration: 12, fps: 60 });
+  expect(cameraTargets(timeline, [read])).toEqual([{ ...read, still: true }, { t: 4, box: small(280, 10) }]);
+  const take = filmed([clickOn({ x: 1300, y: 20, width: 80, height: 30 }, 4)], { focus: [{ ...read, box: small(200, 300) }], duration: 12 });
   // The box stays in view; the click's, at the far right, never comes into it.
-  const view = t => track[Math.round(t * 60)];
-  for (const t of [2, 4, 6.5]) expect([view(t).x <= 20, view(t).x + view(t).w >= 40, view(t).x + view(t).w < 280]).toEqual([true, true, true]);
-  expect(zoomAt(track, 6.5)).toBeGreaterThan(1.5);
-  expect(zoomAt(track, 11)).toBeCloseTo(1, 2);
+  for (const t of [2, 4, 6.5]) expect([take.crop(t).x <= 200, take.crop(t).x + take.crop(t).w >= 220, take.crop(t).x + take.crop(t).w < 1300]).toEqual([true, true, true]);
+  expect(take.zoom(6.5)).toBeGreaterThan(2.9);
+  expect(take.zoom(11)).toBeCloseTo(1, 2);
 });
 
 test('the Cursor fades out over 0.3 s where it is hidden, back in before it shows, and out as the Final ends wide', () => {
@@ -655,24 +650,139 @@ test('the Edit hides the Cursor while typing by default; cursor.hideWhileTyping 
   expect(applyLook(withDefaults({}), look).cursor.hideWhileTyping).toBe(false);
 });
 
+// A page Take of one 1440×900 Tab, `duration` Source seconds long, filmed by the Final camera: the default
+// Edit with `camera` over it and the Targets cameraOf finds in `events`, `focus` and `wide`, on `stage`, by
+// default one 1080p pixel a CSS pixel with nothing around the page, or a Take of Apps with `windows`.
+// `crop(t)`, `zoom(t)` and `center(t)` read the Final's crop at Final time `t`; `move(click)` is what Capture asks before gliding to a click, `freeAt()` when the
+// camera may head for the next target, and `report` the camera report.
+const filmed = (events, { duration = 20, camera = {}, focus = [], wide = [], tabs = [tab(0, null, 1440, 900)], map = timeMap([], duration), stage = { textScale: 1, ...pageBounds(main) }, windows } = {}) => {
+  const timeline = { viewport: main, duration, tabs, pointer: [], events, ...(windows && { windows }) };
+  const edit = withDefaults({ camera }), full = { ...edit, camera: cameraOf(edit.camera, timeline, focus, wide) };
+  const final = finalCamera(timeline, full, map, stage), crops = final.crops(60);
+  const at = t => crops[Math.min(crops.length - 1, Math.round(t * 60))];
+  return {
+    final, timeline, edit: full, map, stage, crops, crop: at,
+    zoom: t => stage.zoomBox.width / at(t).w,
+    center: t => { const c = at(t); return { x: c.x + c.w / 2, y: c.y + c.h / 2 }; },
+    move: click => cameraMove(timeline, full, map, stage, click),
+    freeAt: () => cameraFreeAt(timeline, full, map, stage),
+    report: () => cameraReport(timeline, full, map, stage, crops),
+  };
+};
+
+test('two clicks in one place 8 s apart keep the zoom through the wait between', () => {
+  const take = filmed([clickOn(reportButton, 4), clickOn(reportButton, 12)], { duration: 24 });
+  // 16 CSS px text reads at zoom 2.5; the camera is there by the first press and stays until after the second.
+  for (let t = 4; t <= 13; t += 0.25) expect(take.zoom(t)).toBeGreaterThan(2.45);
+  expect(take.report().outAndIn).toBe(0);
+});
+
+test('with a page change between, two clicks in one place go wide for it and back in', () => {
+  // A router changes the page at 7 s: the camera eases out, rests wide once it is wide, and heads in again for the second click.
+  const route = { type: 'navigate', t: 7, end: 7, commit: 7, sameDocument: true, url: 'https://app.test/#next', tab: 0 };
+  const take = filmed([clickOn(reportButton, 4), route, clickOn(reportButton, 12)], { duration: 24 });
+  expect(take.zoom(4.9)).toBeGreaterThan(2.45);
+  const { end } = wideFor({ start: 7, end: 7 }, take.edit.camera);
+  for (let t = end - take.edit.camera.rest; t <= end; t += 0.05) expect(take.zoom(t)).toBeLessThan(1.01);
+  expect(take.zoom(12)).toBeGreaterThan(2.45);
+  // A scroll, and a Tab switch, are seen wide too.
+  const scrolled = filmed([clickOn(reportButton, 4), { type: 'scroll', t: 7, end: 8, tab: 0 }, clickOn(reportButton, 12)], { duration: 24 });
+  for (let t = 7; t <= 8; t += 0.1) expect(scrolled.zoom(t)).toBeLessThan(1.05);
+  expect(scrolled.zoom(12)).toBeGreaterThan(2.45);
+});
+
+test('a near click pans there zoomed; one more than farPan Views away goes through the wide shot', () => {
+  // At zoom 2.5 the View is 576 by 360 CSS px. A click 500 px right of the first is less than a View
+  // away, though no View that reads both holds them.
+  const first = clickOn(reportButton, 3), near = clickOn({ ...reportButton, x: 700 }, 6), far = clickOn({ x: 1200, y: 760, width: 80, height: 30 }, 5);
+  const panned = filmed([first, near]);
+  for (let t = 3; t <= 6.5; t += 0.05) expect(panned.zoom(t)).toBeGreaterThan(2.45);
+  expect(panned.center(6.5).x).toBeGreaterThan(650);
+  const pan = panned.move(near);
+  expect(pan.wide).toBe(false);
+  expect(pan.seconds).toBeGreaterThan(0);
+  expect(pan.seconds).toBeLessThan(settleSeconds(panned.edit.camera));
+  // Across and down the page, set off for while the first is still read: the camera heads back wide as the
+  // Cursor sets off, then zooms in on it.
+  const across = filmed([first, far]), move = across.move(far);
+  expect(move.wide).toBe(true);
+  expect(Math.min(...[3.8, 4, 4.2, 4.4, 4.6].map(across.zoom))).toBeLessThan(1.1);
+  expect(across.zoom(far.setOff + move.seconds)).toBeGreaterThan(2.45);
+  expect(across.center(far.setOff + move.seconds).x).toBeGreaterThan(1100);
+  // A click 300 px right of the first is framed with it in one View from the first: the camera moves nothing for it.
+  const beside = clickOn({ ...reportButton, x: 500 }, 6), both = filmed([first, beside]);
+  expect(both.move(beside)).toEqual({ seconds: 0, wide: false });
+  expect(both.center(3).x).toBeCloseTo(both.center(6.5).x, 0);
+});
+
+test('a d.focus shot is always met, at its zoom, over the clicks inside it; an open one stays until the next Target', () => {
+  const chart = { x: 900, y: 500, width: 300, height: 200 }, shot = { t: 4, until: 9, box: chart, tab: 0, zoom: 2 };
+  // Clicks across the page inside the shot weigh against nothing: the camera stays on the chart.
+  const take = filmed([clickOn(reportButton, 5), clickOn(reportButton, 7)], { focus: [shot] });
+  for (let t = 4.3; t <= 9; t += 0.1) {
+    expect(take.zoom(t)).toBeCloseTo(2, 1);
+    expect(take.center(t).x).toBeCloseTo(1050, -1);
+  }
+  // Open, it holds the camera until the next click takes it, however long that is.
+  const { until, ...open } = shot, later = filmed([clickOn(reportButton, 14)], { focus: [open] });
+  for (let t = 4.5; t <= 12; t += 0.25) expect(later.center(t).x).toBeCloseTo(1050, -1);
+  expect(later.center(14).x).toBeLessThan(400);
+});
+
+test('focus: false keeps the camera wide for an action', () => {
+  const take = filmed([clickOn(reportButton, 4)], { wide: [{ start: 3.5, end: 4.5 }] });
+  for (let t = 0; t < 20; t += 0.25) expect(take.zoom(t)).toBeLessThan(1.001);
+  expect(filmed([clickOn(reportButton, 4)]).zoom(4)).toBeGreaterThan(2.45);
+});
+
+test('the Final opens and ends on the wide shot, however close to them the actions are', () => {
+  const take = filmed([clickOn(reportButton, 0.4), clickOn({ ...reportButton, x: 260 }, 19.6)]);
+  expect(take.zoom(0)).toBeCloseTo(1, 6);
+  expect(take.zoom(0.4)).toBeGreaterThan(1.5);
+  // The camera heads back wide endWide, 1.5 s, before the end, and the last click, in that time, draws no zoom.
+  for (let t = 19.5; t < 20; t += 0.05) expect(take.zoom(t)).toBeLessThan(1.05);
+  // A Start card before the Take: the Take still opens wide.
+  const carded = filmed([clickOn(reportButton, 0.4)], { map: timeMap([], 20, 3) });
+  expect(carded.zoom(3)).toBeCloseTo(1, 6);
+});
+
+test('the camera stays zoomed no more than zoomedShare of the Take by going wide in long waits between two places, never in one place', () => {
+  // Clicks every 12 s, back and forth between two buttons 500 CSS px apart, a pan at zoom 2.5: zoomed
+  // throughout, the camera would be zoomed about 95% of the Take.
+  const times = [3, 15, 27, 39, 51, 63, 75], between = times.map((t, i) => clickOn({ ...reportButton, x: i % 2 ? 700 : 200 }, t));
+  const take = filmed(between, { duration: 80 });
+  expect(take.edit.camera.zoomedShare).toBeCloseTo(2 / 3, 6);
+  expect(take.report().zoomedShare).toBeLessThanOrEqual(0.67);
+  expect(take.report().zoomedShare).toBeGreaterThan(0.2);
+  // Every click is still read as it happens.
+  for (const click of between) expect(take.zoom(click.t + 0.2)).toBeGreaterThan(2.4);
+  // A share of 1 keeps the zoom through every wait.
+  const free = filmed(between, { duration: 80, camera: { zoomedShare: 1 } });
+  for (let t = 3; t <= 76; t += 0.25) expect(free.zoom(t)).toBeGreaterThan(2.45);
+  // On one button, going wide and back in on it costs more than the zoomed share saves: it keeps the zoom.
+  const here = filmed(times.map(t => clickOn(reportButton, t)), { duration: 80 });
+  for (let t = 3; t <= 76; t += 0.25) expect(here.zoom(t)).toBeGreaterThan(2.45);
+  expect(here.report().outAndIn).toBe(0);
+});
+
 test('each target zooms to fit its box with padding, capped, and boxes that would barely zoom stay wide', () => {
   const fit = { maxZoom: 2, padding: 10 };
   expect(fitZoom(small(0, 0), bounds, fit)).toBe(2);
   expect(fitZoom({ x: 0, y: 0, width: 180, height: 50 }, bounds, fit)).toBe(1.6);
   expect(fitZoom({ x: 0, y: 0, width: 400, height: 300 }, bounds, fit)).toBe(1);
-  expect(zoomSegments([{ t: 1, box: { x: 0, y: 0, width: 300, height: 220 } }], bounds, camera, 10)).toEqual([]);
-  expect(zoomSegments([{ t: 1, box: { x: 0, y: 0, width: 300, height: 220 }, zoom: 1.5 }], bounds, camera, 10)).toHaveLength(1);
+  // A click whose box is too large to reach minZoom (1.2) stays wide.
+  const large = { type: 'click', t: 4, end: 4.1, x: 700, y: 450, box: { x: 100, y: 100, width: 1200, height: 700 }, tab: 0, setOff: 3 };
+  for (let t = 0; t < 20; t += 0.5) expect(filmed([large]).zoom(t)).toBeCloseTo(1, 6);
   expect(viewAt(0, 0, 2, bounds)).toEqual({ x: 0, y: 0, w: 160, h: 120 });
 });
 
-test('the camera arrives as the action happens, holds, and returns wide', () => {
-  const track = cameraTrack({ targets: [{ t: 2, box: small(240, 100) }], bounds, camera, duration: 8, fps: 60 });
-  expect(zoomAt(track, 0)).toBe(1);
-  expect(zoomAt(track, 1.3)).toBeLessThan(1.05);           // still wide before the lead
-  expect(zoomAt(track, 2)).toBeGreaterThan(1.85);           // nearly arrived at the click
-  expect(zoomAt(track, 3.4)).toBeCloseTo(2, 2);             // holding
-  expect(zoomAt(track, 5)).toBeLessThan(1.02);              // back to wide after the hold
-  for (const crop of track) expect(crop.w).toBeLessThanOrEqual(viewport.width + 1e-9);
+test('the camera arrives as the action happens, holds while it is read, and returns wide', () => {
+  const take = filmed([clickOn(reportButton, 2)], { duration: 8 });
+  expect(take.zoom(0)).toBe(1);
+  expect(take.zoom(0.78)).toBeLessThan(1.001);            // wide until the Cursor sets off, at 0.8
+  expect(take.zoom(2)).toBeGreaterThan(2.4);               // arrived with the click
+  expect(take.zoom(2.9)).toBeCloseTo(2.5, 2);              // read for a second
+  expect(take.zoom(4.5)).toBeLessThan(1.02);               // then back to wide, nothing left to read
 });
 
 test('an action zooms only until its text shows at textSize; a shot frames its box, or holds the zoom it was given', () => {
@@ -683,7 +793,7 @@ test('an action zooms only until its text shows at textSize; a shot frames its b
   const zooms = (targets, windows) => {
     const edit = withDefaults({ camera: { targets } });
     const timeline = { viewport: wide, tabs: windows ? tabs.slice(0, 1) : tabs, pointer: [], events: [], ...(windows && { windows }) };
-    return finalCamera(timeline, edit, timeMap([], 40), { textScale: 1.5 }).segments.map(segment => +segment.zoom.toFixed(3));
+    return finalCamera(timeline, edit, timeMap([], 40), { textScale: 1.5 }).plan.rests.filter(rest => rest.view.zoom > 1).map(rest => +rest.view.zoom.toFixed(3));
   };
   expect(zooms([{ t: 1, box: button, fontSize: 16 }])).toEqual([1.667]);
   // Text already large stays wide; a box the text would overflow is framed whole, and maxZoom caps any.
@@ -701,16 +811,7 @@ test('an action zooms only until its text shows at textSize; a shot frames its b
   expect(zooms([{ t: 1, box: button, zoom: 1.5, still: true }])).toEqual([1.5]);
   // Any zoom stops at maxZoom, which Render rasterizes for; one below minZoom holds the wide shot.
   expect(zooms([{ t: 1, box: button, zoom: 8, still: true }])).toEqual([3]);
-  expect(zooms([{ t: 1, box: button, zoom: 1.1, still: true }])).toEqual([1]);
-});
-
-test('actions close together share one zoom; far apart ones zoom out between', () => {
-  // At 2× the View on the first, from 0 to 160, does not show the second, from 170 to 190: it pans there zoomed.
-  const near = cameraTrack({ targets: [{ t: 1, box: small(0, 100) }, { t: 3, box: small(170, 100) }], bounds, camera, duration: 8, fps: 60 });
-  expect(zoomAt(near, 2.4)).toBeGreaterThan(1.9);
-  expect(centerAt(near, 3).x).toBeGreaterThan(100);
-  const far = cameraTrack({ targets: [{ t: 1, box: small(0, 100) }, { t: 7, box: small(300, 100) }], bounds, camera, duration: 12, fps: 60 });
-  expect(zoomAt(far, 4.5)).toBeLessThan(1.05);
+  expect(zooms([{ t: 1, box: button, zoom: 1.1, still: true }])).toEqual([]);
 });
 
 // A page Take's Timeline so far, as the Director gives it to the clock, with one navigation of its page.
@@ -735,7 +836,7 @@ test('after a page change, a focus comes no sooner than the camera can be on it:
   expect(notes.focus[2].t).toBe(1.8);
 });
 
-test('after a Dialog shows, a focus comes no sooner than the camera has rested on it, and after it closes, once the camera is wide and rested', async () => {
+test('after a Dialog shows, a focus comes no sooner than the camera has rested on it, or it has closed', async () => {
   const main = { width: 1440, height: 900 }, edit = withDefaults({}), stage = cameraStage(layout(edit, main, 44));
   const dialog = { type: 'dialog', t: 1.5, box: { x: 480, y: 220, width: 480, height: 365 }, tab: 0 };
   const sofar = events => () => ({ viewport: main, tabs: [{ id: 0, opener: null, viewport: main }], events });
@@ -749,9 +850,9 @@ test('after a Dialog shows, a focus comes no sooner than the camera has rested o
   const shown = await focusAt([dialog], 1.6);
   expect(shown).toBeGreaterThanOrEqual(1.5 + edit.camera.dialogRest + edit.camera.lead - 0.01);
   expect(shown).toBeLessThan(1.5 + edit.camera.dialogRest + edit.camera.lead + 0.1);
-  // Closed, the camera eases out and rests as after a page change.
+  // Closed before the rest is over, it holds the camera no longer.
   const closed = await focusAt([{ ...dialog, end: 2 }], 2.1);
-  const due = 2 + wideFor({ start: 0, end: 0 }, edit.camera).end + edit.camera.lead;
+  const due = 2 + edit.camera.lead;
   expect(closed).toBeGreaterThanOrEqual(due - 0.01);
   expect(closed).toBeLessThan(due + 0.1);
 }, 10_000);
@@ -801,8 +902,8 @@ test('a scroll, or the end of the Take, right after a click waits until the came
   expect(scrolled - clicked).toBeGreaterThanOrEqual(0.4 - 1e-9);
   expect(scrolled - clicked).toBeLessThan(0.45);
   // Render's camera, given the scroll then, frames the click until it is seen whole.
-  const [segment] = zoomSegments([{ t: clicked, box: small(0, 100) }], bounds, edit.camera, 10, { scrolls: [{ start: scrolled, end: scrolled + 1 }] });
-  expect(segment.end - clicked).toBeGreaterThanOrEqual(edit.camera.response - 1e-9);
+  const take = filmed([clickOn(reportButton, clicked), { type: 'scroll', t: scrolled, end: scrolled + 1, tab: 0 }], { camera: edit.camera, duration: 10 });
+  expect(take.final.plan.rests.find(rest => rest.targets.some(target => target.t === clicked)).end - clicked).toBeGreaterThanOrEqual(edit.camera.response - 1e-9);
   // The Take ends once the camera, `response` past the last action, has had `endWide` to head back wide.
   clock.actionEnded();
   started = clock.time();
@@ -812,82 +913,50 @@ test('a scroll, or the end of the Take, right after a click waits until the came
 });
 
 test('the camera is wide before a scroll starts and stays wide until it ends', () => {
-  // A focus held right up to the scroll, and one on what the scroll reached: one segment each, none across it.
-  const scrolls = [{ start: 4, end: 5 }];
-  const targets = [{ t: 2, box: small(0, 100) }, { t: 3.5, box: small(0, 100) }, { t: 5, box: small(300, 100) }];
-  const segments = zoomSegments(targets, bounds, camera, 12, { scrolls });
-  expect(segments).toHaveLength(2);
-  expect(segments[0].end).toBeCloseTo(4 - camera.response, 9);
-  expect(segments[1].start).toBe(5);
-  const track = cameraTrack({ targets, bounds, camera, duration: 12, fps: 60, scrolls });
-  for (let t = 4; t < 5; t += 0.1) expect(zoomAt(track, t)).toBeLessThan(1.1);
-  expect(zoomAt(track, 6)).toBeGreaterThan(1.9);
+  // A shot held up to the scroll ends `response` before it, and a click on what the scroll reached zooms in once it stops.
+  const shot = { t: 2, until: 3.9, box: reportButton, tab: 0, zoom: 2 };
+  const take = filmed([{ type: 'scroll', t: 4, end: 5, tab: 0 }, clickOn({ x: 900, y: 600, width: 80, height: 30 }, 6)], { focus: [shot] });
+  expect(take.zoom(3.3)).toBeCloseTo(2, 2);
+  for (let t = 4; t < 5; t += 0.1) expect(take.zoom(t)).toBeLessThan(1.1);
+  expect(take.zoom(6)).toBeGreaterThan(2.4);
 });
 
 test('a shot the Scenario ended leaves its box at once, with no hold', () => {
-  const [segment] = zoomSegments([{ t: 2, box: small(240, 100), until: 4, still: true }], bounds, camera, 10);
-  expect([segment.start, segment.end]).toEqual([1.4, 4]);
-  const track = cameraTrack({ targets: [{ t: 2, box: small(240, 100), until: 4, still: true }], bounds, camera, duration: 10, fps: 60 });
-  expect(zoomAt(track, 2)).toBeGreaterThan(1.85);              // already on the box when d.focus was called
-  expect(zoomAt(track, 4)).toBeCloseTo(2, 2);
-  expect(zoomAt(track, 4.3)).toBeLessThan(1.9);                // leaving as soon as end() was called
-  expect(zoomAt(track, 5)).toBeLessThan(1.05);
-});
-
-test('a shot with no end stays until the next target takes the camera, which moves straight there at its own zoom', () => {
-  // The click's box fits at 1.6×, the shot's at 2×; less than a View apart, the camera pans between them.
-  const targets = [{ t: 2, box: small(60, 110), still: true }, { t: 6, box: { x: 100, y: 100, width: 200, height: 20 } }];
-  expect(zoomSegments(targets, bounds, camera, 12).map(s => [s.start, s.end, s.zoom])).toEqual([[1.4, 5.4, 2], [5.4, 7.5, 1.6]]);
-  const track = cameraTrack({ targets, bounds, camera, duration: 12, fps: 60 });
-  expect(zoomAt(track, 5.3)).toBeCloseTo(2, 2);                // long past any hold
-  expect(centerAt(track, 5.3).x).toBeCloseTo(80, 0);
-  for (let t = 5.4; t < 7; t += 0.1) expect(zoomAt(track, t)).toBeGreaterThan(1.55);
-  expect(zoomAt(track, 6.5)).toBeCloseTo(1.6, 2);
-  expect(centerAt(track, 6.5).x).toBeCloseTo(200, 0);
-});
-
-test('a shot replaces the clicks from when it was called to its end, so its until can be retimed in the Edit', () => {
-  const beside = { x: 120, y: 100, width: 10, height: 10 };
-  const clicks = [{ t: 2.5, box: beside }, { t: 4, box: beside }, { t: 7, box: beside }];
-  const spans = until => zoomSegments([...clicks, { t: 2, box: small(20, 110), still: true, ...(until !== undefined && { until }) }], bounds, camera, 12).map(s => [s.start, s.end, s.still ?? false]);
-  // The click at 7 heads in 0.4 s after the shot ends, before the camera could be wide: straight from the shot.
-  expect(spans(6)).toEqual([[1.4, 6.4, true], [6.4, 8.5, false]]);
-  // Retimed shorter, the click at 4 takes the camera again, once the shot ends.
-  expect(spans(3)).toEqual([[1.4, 3.4, true], [3.4, 8.5, false]]);
-  // Open, the shot replaces only what comes as it is called; the next click takes the camera from then.
-  expect(spans(undefined)).toEqual([[1.4, 2, true], [2, 8.5, false]]);
+  const take = filmed([], { focus: [{ t: 2, until: 4, box: small(700, 400), tab: 0, zoom: 2 }], duration: 10 });
+  expect(take.zoom(2)).toBeGreaterThan(1.85);              // already on the box when d.focus was called
+  expect(take.zoom(4)).toBeCloseTo(2, 2);
+  expect(take.zoom(4.3)).toBeLessThan(1.9);                // leaving as soon as end() was called
+  expect(take.zoom(5)).toBeLessThan(1.05);
 });
 
 test('a shot called on what an action revealed takes the camera only once the action is done, which the camera has zoomed in on', () => {
-  // The click's box fits at 1.6×, the reveal's at 2×; the reveal shows, and is focused, 0.3 s after the click.
-  const click = { t: 2, box: { x: 100, y: 100, width: 200, height: 20 } }, reveal = { t: 2.3, box: small(200, 150), still: true, until: 5 };
-  expect(zoomSegments([click, reveal], bounds, camera, 10).map(s => [s.start, s.end, s.zoom])).toEqual([[1.4, 2.6, 1.6], [2.6, 5, 2]]);
-  const track = cameraTrack({ targets: [click, reveal], bounds, camera, duration: 10, fps: 60 });
-  expect(zoomAt(track, 2)).toBeGreaterThan(1.5);               // in place as the click lands
-  expect(zoomAt(track, 2.55)).toBeCloseTo(1.6, 2);             // and settled on it, `response` after
-  expect(centerAt(track, 2.55).x).toBeCloseTo(200, 0);
-  expect(zoomAt(track, 3.5)).toBeCloseTo(2, 2);
+  // The reveal shows beside the click, and is focused 0.3 s after it, at zoom 3.
+  const reveal = { t: 2.3, until: 5, box: { x: 520, y: 200, width: 100, height: 40 }, tab: 0, zoom: 3 };
+  const leaves = take => take.final.plan.rests.find(rest => rest.targets.some(target => target.kind === 'shot')).from;
+  const take = filmed([clickOn(reportButton, 2)], { focus: [reveal], duration: 10 });
+  expect(take.zoom(2)).toBeGreaterThan(2.4);               // in place as the click lands
+  expect(leaves(take)).toBeCloseTo(2 + take.edit.camera.response, 6);
+  expect(take.center(2.55).x).toBeCloseTo(take.center(2).x, 0); // and settled on it until then
+  expect(take.zoom(4)).toBeCloseTo(3, 2);
   // Typing is done when its last key is: a shot called as it ends waits `response` past that.
-  const typing = { t: 1, box: { x: 100, y: 100, width: 200, height: 20 }, until: 3 };
-  expect(zoomSegments([typing, { ...reveal, t: 3.1 }], bounds, camera, 10).map(s => [s.start, s.end])).toEqual([[0.4, 3.6], [3.6, 5]]);
+  const typed = filmed([{ type: 'type', t: 1, end: 3, box: reportButton, fontSize: 16, tab: 0 }], { focus: [{ ...reveal, t: 3.1 }], duration: 10 });
+  expect(leaves(typed)).toBeCloseTo(3 + typed.edit.camera.response, 6);
 });
 
-test('a shot is taken by the next shot, a scroll, a navigation, a Tab switch or the end of the Final, and never shares a segment', () => {
-  const shot = (t, more) => ({ t, box: small(20, 110), still: true, ...more });
-  const spans = (targets, breaks) => zoomSegments(targets, bounds, camera, 12, breaks).map(s => [s.start, s.end]);
+test('a shot holds the camera until the next shot, a scroll, a navigation or the end of the Final takes it', () => {
+  const shot = (t, more) => ({ t, box: small(700, 400), tab: 0, zoom: 2, ...more });
+  // The spans the camera rests on a shot, `from` when it sets off for it.
+  const spans = (focus, events = []) => filmed(events, { focus, camera: { zoomedShare: 1 } }).final.plan.rests.filter(rest => rest.targets.some(target => target.kind === 'shot')).map(rest => [+rest.from.toFixed(3), +rest.end.toFixed(3)]);
   // The next shot takes the camera `lead` before it, even from a shot that has not ended.
-  expect(spans([shot(2), shot(5, { box: small(200, 50) })])).toEqual([[1.4, 4.4], [4.4, 10.5]]);
-  expect(spans([shot(2, { until: 8 }), shot(5)])).toEqual([[1.4, 4.4], [4.4, 10.5]]);
-  // A shot too large to zoom still takes the camera, and holds it wide; a click too large to zoom takes nothing.
-  const whole = { x: 0, y: 0, width: 300, height: 220 };
-  expect(zoomSegments([shot(2), shot(5, { box: whole })], bounds, camera, 12).map(s => [s.start, s.end, s.zoom])).toEqual([[1.4, 4.4, 2], [4.4, 10.5, 1]]);
-  expect(spans([shot(2), { t: 5, box: whole }])).toEqual([[1.4, 10.5]]);
-  // The camera is wide `response` before a scroll, and leaves at a navigation and at a Tab switch.
-  expect(spans([shot(2)], { scrolls: [{ start: 6, end: 7 }] })).toEqual([[1.4, 5.4]]);
-  expect(spans([shot(2)], { navigations: [{ start: 6, end: 7 }] })).toEqual([[1.4, 6]]);
-  expect(spans([shot(2)], { switched: [6] })).toEqual([[1.4, 6]]);
-  // A shot takes the camera from the clicks before it; a click within chainGap after a shot's end does not join it.
-  expect(spans([{ t: 1, box: small(120, 50) }, shot(2.5, { until: 4 }), { t: 4.5, box: small(120, 50) }])).toEqual([[0.4, 1.9], [1.9, 4], [4, 6]]);
+  expect(spans([shot(2), shot(5, { zoom: 3 })])).toEqual([[1.4, 4.4], [4.4, 18.5]]);
+  expect(spans([shot(2, { until: 8 }), shot(5, { zoom: 3 })])).toEqual([[1.4, 4.4], [4.4, 18.5]]);
+  // The camera is wide `response` before a scroll, and leaves as a navigation starts.
+  expect(spans([shot(2)], [{ type: 'scroll', t: 6, end: 7, tab: 0 }])).toEqual([[1.4, 5.4]]);
+  expect(spans([shot(2)], [{ type: 'navigate', t: 6, end: 7, commit: 6.5, url: 'https://app.test/next', tab: 0 }])).toEqual([[1.4, 6]]);
+  // A shot too large to zoom still takes the camera, and holds it wide.
+  const take = filmed([], { focus: [shot(2), shot(5, { box: { x: 0, y: 0, width: 1440, height: 900 }, zoom: undefined })] });
+  expect(take.zoom(3.5)).toBeCloseTo(2, 2);
+  expect(take.zoom(8)).toBeCloseTo(1, 3);
 });
 
 test('a shot or an action on a Tab ends when the Tab closes or stops showing, and never shares a segment with what comes after', () => {
@@ -895,173 +964,42 @@ test('a shot or an action on a Tab ends when the Tab closes or stops showing, an
   const popup = { width: 160, height: 120 };
   const tabs = [{ id: 0, opener: null, opened: 0, closed: null, viewport, start: 0 }, { id: 1, opener: 0, opened: 1, closed: 4, viewport: popup, start: 1 }];
   const events = [{ type: 'front', t: 1, tab: 1 }, { type: 'front', t: 4, tab: 0 }];
-  const spans = targets => finalCamera({ viewport, tabs, pointer: [], events }, withDefaults({ camera: { ...camera, targets } }), timeMap([], 12), { textScale: 0 })
-    .segments.map(s => [+s.start.toFixed(3), +s.end.toFixed(3), s.still ?? false]);
+  // The spans the camera rests zoomed, `from` when it sets off for each View.
+  const spans = (targets, around = { tabs, events }) => finalCamera({ viewport, pointer: [], ...around }, withDefaults({ camera: { ...camera, zoomedShare: 1, targets } }), timeMap([], 12), { textScale: 0 })
+    .plan.rests.filter(rest => rest.view.zoom > 1).map(rest => [+rest.from.toFixed(3), +rest.end.toFixed(3)]);
   // A shot on the popup, open or longer than the popup lasts, ends as it closes.
-  expect(spans([{ t: 2, box: small(20, 20), still: true, tab: 1 }])).toEqual([[1.4, 4, true]]);
-  expect(spans([{ t: 2, box: small(20, 20), still: true, until: 7, tab: 1 }])).toEqual([[1.4, 4, true]]);
+  expect(spans([{ t: 2, box: small(20, 20), still: true, tab: 1 }])).toEqual([[1.4, 4]]);
+  expect(spans([{ t: 2, box: small(20, 20), still: true, until: 7, tab: 1 }])).toEqual([[1.4, 4]]);
   // A shot on the Tab behind the popup still shows, so it stays.
-  expect(spans([{ t: 2, box: small(20, 20), still: true, tab: 0 }])).toEqual([[1.4, 10.5, true]]);
-  // The click that closes the popup is held only while it shows, and the click on the Tab behind after it has a segment of its own.
-  expect(spans([{ t: 3.5, box: small(20, 20), tab: 1 }, { t: 4.3, box: small(200, 50), tab: 0 }])).toEqual([[2.9, 3.7, false], [3.7, 5.8, false]]);
+  expect(spans([{ t: 2, box: small(20, 20), still: true, tab: 0 }])).toEqual([[1.4, 10.5]]);
+  // The click that closes the popup is read only while it shows.
+  const closing = finalCamera({ viewport, tabs, pointer: [], events }, withDefaults({ camera: { ...camera, targets: [{ t: 3.5, box: small(20, 20), tab: 1 }] } }), timeMap([], 12), { textScale: 0 });
+  expect(closing.plan.targets.find(target => target.t === 3.5).end).toBe(4);
   // A Tab stops showing when a tab of the window replaces it, too.
   const replaced = [{ id: 0, opener: null, opened: 0, closed: null, viewport, start: 0 }, { id: 1, opener: 0, opened: 5, closed: null, viewport, start: 5 }];
-  const shots = finalCamera({ viewport, tabs: replaced, pointer: [], events: [{ type: 'front', t: 5, tab: 1 }] }, withDefaults({ camera: { ...camera, targets: [{ t: 2, box: small(20, 20), still: true, until: 8, tab: 0 }] } }), timeMap([], 12), { textScale: 0 }).segments;
-  expect(shots.map(s => [s.start, s.end])).toEqual([[1.4, 5]]);
-});
-
-test('each shot names the span the camera frames it, up to where the next one takes the camera', () => {
-  const targets = [{ t: 1, box: small(0, 100) }, { t: 2.5, box: small(40, 100) }, { t: 3.5, box: small(200, 100), still: true }];
-  const shots = zoomSegments(targets, bounds, camera, 12).flatMap(segment => segment.targets);
-  expect(shots.map(shot => [shot.t, shot.start, shot.end])).toEqual([[1, 0.4, 2.5], [2.5, 1.9, 3.1], [3.5, 3.1, 10.5]]);
+  expect(spans([{ t: 2, box: small(20, 20), still: true, until: 8, tab: 0 }], { tabs: replaced, events: [{ type: 'front', t: 5, tab: 1 }] })).toEqual([[1.4, 5]]);
 });
 
 test('typing keeps the zoom for the whole burst', () => {
-  const [segment] = zoomSegments([{ t: 1, box: small(0, 0), until: 4 }], bounds, camera, 10);
-  expect(segment.end).toBe(5.5);
+  const take = filmed([{ type: 'type', t: 1, end: 4, box: reportButton, fontSize: 16, tab: 0 }], { duration: 10 });
+  for (let t = 1.4; t <= 4.9; t += 0.1) expect(take.zoom(t)).toBeGreaterThan(2.4);
 });
 
-test('every Final ends wide, even when the last action is near the end', () => {
-  const track = cameraTrack({ targets: [{ t: 4.2, box: small(240, 100) }], bounds, camera, duration: 5, fps: 60 });
-  expect(Math.max(...track.map(c => viewport.width / c.w))).toBeLessThan(1.05);
-  const late = cameraTrack({ targets: [{ t: 2, box: small(240, 100) }], bounds, camera, duration: 4, fps: 60 });
-  expect(zoomAt(late, 3.9)).toBeLessThan(1.05);
-});
-
-test('while zoomed the camera follows the cursor to keep it in view', () => {
-  const pointerAt = t => ({ x: t < 2.5 ? 30 : 300, y: 120 });
-  const track = cameraTrack({ targets: [{ t: 2, box: small(20, 110), until: 4 }], bounds, camera, duration: 8, fps: 60, pointerAt });
-  expect(centerAt(track, 2).x).toBeLessThan(100);
-  expect(centerAt(track, 4).x).toBeGreaterThan(200);
-  const still = cameraTrack({ targets: [{ t: 2, box: small(20, 110), until: 4 }], bounds, camera: { ...camera, follow: false }, duration: 8, fps: 60, pointerAt });
-  expect(centerAt(still, 4).x).toBeLessThan(100);
-});
-
-test('the camera holds still on a still target, wherever the cursor goes, and follows it again on the next action', () => {
-  // At 2× the view is 160 wide. The cursor leaves the focused box for x 200, as for the end of the
-  // paragraph it last touched, then clicks at 180 and moves on to 260.
-  const pointerAt = t => ({ x: t < 2.5 ? 30 : t < 6.2 ? 200 : 260, y: 120 });
-  const targets = [{ t: 2, box: small(20, 110), still: true }, { t: 6, box: small(180, 110) }];
-  const track = cameraTrack({ targets, bounds, camera, duration: 10, fps: 60, pointerAt });
-  for (const t of [2.5, 3, 4, 5]) expect(centerAt(track, t).x).toBeCloseTo(80, 0);
-  // The click takes the camera; it reaches the click, then follows the cursor again.
-  expect(centerAt(track, 7.3).x).toBeGreaterThan(190);
-  const followed = cameraTrack({ targets: targets.map(({ still, ...target }) => target), bounds, camera, duration: 10, fps: 60, pointerAt });
-  expect(centerAt(followed, 3.5).x).toBeGreaterThan(130);
-});
-
-test('after a still target the camera follows the cursor only once it reaches the next target', () => {
-  // The cursor rests at x 300 through the focus, far outside the view, and reaches the click at 190 only at 5.95.
-  const pointerAt = t => ({ x: t < 5.95 ? 300 : 190, y: 120 });
-  const targets = [{ t: 2, box: small(20, 110), still: true }, { t: 6, box: small(180, 110) }];
-  const track = cameraTrack({ targets, bounds, camera, duration: 10, fps: 60, pointerAt });
-  // From 5.4 the camera heads for the click's box (center 190), not the resting cursor (center 236).
-  expect(centerAt(track, 5.9).x).toBeLessThan(190);
-  expect(centerAt(track, 7).x).toBeCloseTo(190, 0);
-});
-
-test('a segment holds one zoom, the closest that fits all its targets', () => {
-  const targets = [{ t: 1, box: small(40, 100) }, { t: 2.5, box: { x: 150, y: 100, width: 60, height: 20 }, zoom: 1.5 }];
-  expect(zoomSegments(targets, bounds, camera, 10)[0].zoom).toBe(1.5);
-  const track = cameraTrack({ targets, bounds, camera, duration: 8, fps: 60 });
-  expect(zoomAt(track, 1.5)).toBeCloseTo(1.5, 2);
-  expect(zoomAt(track, 3)).toBeCloseTo(1.5, 2);
-});
-
-test('the camera stays still for a later target the View shows and pans only as far as shows one it does not', () => {
-  const inView = cameraTrack({ targets: [{ t: 1, box: small(100, 100) }, { t: 2.5, box: small(120, 110) }], bounds, camera, duration: 8, fps: 60 });
-  for (const t of [2.5, 3, 4]) {
-    expect(centerAt(inView, t).x).toBeCloseTo(centerAt(inView, 2).x, 1);
-    expect(centerAt(inView, t).y).toBeCloseTo(centerAt(inView, 2).y, 1);
+test('after a shot ends, a click its View reads keeps the camera there, however long after', () => {
+  // The click's 20 CSS px text reads at zoom 2, the shot's, in the shot's View.
+  const shot = { t: 2, until: 3, box: small(700, 400), tab: 0, zoom: 2 }, button = { x: 780, y: 400, width: 40, height: 20 };
+  for (const t of [4.5, 8]) {
+    const take = filmed([clickOn(button, t, 20)], { focus: [shot] });
+    for (let u = 2.5; u <= t + 0.5; u += 0.05) expect(take.zoom(u)).toBeGreaterThan(1.99);
+    expect(take.center(t).x).toBeCloseTo(take.center(2.9).x, 3);
   }
-  // At 2× the View is 160 wide, centered on 110: from 30 to 190. A target from 160 to 180 is in it, off its
-  // center: the camera holds. One from 200 to 220 is not: the camera pans until its middle, 210, lies within
-  // the View's central 30%, 24 px from its center, at 186, so a pan is never a nudge to the edge.
-  const offCenter = cameraTrack({ targets: [{ t: 1, box: small(100, 100) }, { t: 2.5, box: small(160, 100) }], bounds, camera, duration: 8, fps: 60 });
-  expect(centerAt(offCenter, 3.5).x).toBeCloseTo(110, 0);
-  const outside = cameraTrack({ targets: [{ t: 1, box: small(100, 100) }, { t: 2.5, box: small(200, 100) }], bounds, camera, duration: 8, fps: 60 });
-  expect(centerAt(outside, 3.5).x).toBeCloseTo(186, 0);
-});
-
-test('within a segment the camera keeps margin between a later target and the view edge', () => {
-  // Centered on x 110 at 2×, the view spans 30 to 190; a box from 60 to 180 is in view, but not with a margin of 20.
-  const targets = [{ t: 1, box: small(100, 100) }, { t: 2.5, box: { x: 60, y: 100, width: 120, height: 20 } }];
-  const bare = cameraTrack({ targets, bounds, camera: { ...camera, padding: 20 }, duration: 8, fps: 60 });
-  expect(centerAt(bare, 3.5).x).toBeCloseTo(110, 0);
-  const kept = cameraTrack({ targets, bounds, camera: { ...camera, margin: 20 }, duration: 8, fps: 60 });
-  expect(centerAt(kept, 3.5).x).toBeCloseTo(120, 0);
-});
-
-test('a later target the view cannot hold with its margin is centered', () => {
-  // At 2× the view is 160 by 120; a 20 px box with a margin of 80 needs 180 each way.
-  const track = cameraTrack({ targets: [{ t: 1, box: small(100, 100) }, { t: 2.5, box: small(200, 100) }], bounds, camera: { ...camera, margin: 80 }, duration: 8, fps: 60 });
-  expect(centerAt(track, 3.5).x).toBeCloseTo(210, 0);
-  expect(centerAt(track, 3.5).y).toBeCloseTo(110, 0);
-});
-
-test('the camera follows the cursor once it comes within margin of the target', () => {
-  // The cursor stops 5 px right of the box (180 to 200), then heads for x 250.
-  const pointerAt = t => ({ x: t < 5.95 ? 300 : t < 7 ? 205 : 250, y: 120 });
-  const targets = [{ t: 6, box: small(180, 110), until: 8 }];
-  const outside = cameraTrack({ targets, bounds, camera, duration: 12, fps: 60, pointerAt });
-  expect(centerAt(outside, 8.5).x).toBeCloseTo(190, 0);
-  // Within a margin of 20 it has arrived, so the camera keeps it within its central 30%, 24 px from center: 250 − 24.
-  const near = cameraTrack({ targets, bounds, camera: { ...camera, margin: 20 }, duration: 12, fps: 60, pointerAt });
-  expect(centerAt(near, 8.5).x).toBeCloseTo(226, 0);
-});
-
-test('on a drag the camera follows the cursor only once it reaches the drag\'s path, not as it enters the box', () => {
-  // A board 240 wide at 1.33×, its view 240 wide and centered on 160; the card is grabbed at 100 and dropped at 200.
-  // The cursor comes in over the board's left edge, at 45, on its way to the card.
-  const pointerAt = t => ({ x: t < 1.8 ? 45 : t < 2 ? 100 : Math.min(200, 100 + (t - 2) * 100), y: 110 });
-  const targets = [{ t: 2, box: { x: 40, y: 60, width: 240, height: 120 }, path: { x: 100, y: 100, width: 100, height: 20 }, until: 3 }];
-  const track = cameraTrack({ targets, bounds, camera, duration: 8, fps: 60, pointerAt });
-  for (const t of [2, 2.5, 3.2]) expect(centerAt(track, t).x).toBeCloseTo(160, 0);
-});
-
-test('the camera holds still while the cursor is on the target it frames, wherever on it, and follows it off the target', () => {
-  // A field 120 wide at 2×, its view 160 wide centered on the field's middle, 100. The cursor lands on the
-  // field's right end, 50 px from the center, past the central 30%, presses there, then heads for x 230.
-  const pointerAt = t => ({ x: t < 1.6 ? 300 : t < 4 ? 150 : 230, y: 120 });
-  const targets = [{ t: 2, setOff: 1.4, box: { x: 40, y: 110, width: 120, height: 20 }, zoom: 2, until: 5 }];
-  const track = cameraTrack({ targets, bounds, camera, duration: 9, fps: 60, pointerAt });
-  // It heads straight in from wide, never turning toward the cursor, and rests on the field through the press.
-  const xs = track.slice(84, 240).map(c => c.x + c.w / 2);
-  for (let i = 1; i < xs.length; i++) expect(xs[i]).toBeLessThanOrEqual(xs[i - 1] + 1e-9);
-  for (const t of [2.5, 3, 3.5, 3.9]) expect(centerAt(track, t).x).toBeCloseTo(100, 0);
-  // Off the field, it follows: the cursor at 230 is kept within 24 px of the center.
-  expect(centerAt(track, 5).x).toBeCloseTo(206, 0);
-  // A field that fits the view only without its margin holds it as well.
-  const tight = cameraTrack({ targets, bounds, camera: { ...camera, margin: 30 }, duration: 9, fps: 60, pointerAt });
-  for (const t of [2.5, 3, 3.5, 3.9]) expect(centerAt(tight, t).x).toBeCloseTo(100, 0);
-});
-
-test('an action that takes the camera before it is back wide from a shot takes it straight from the shot', () => {
-  // The shot ends at 3; the Cursor sets off for a click beside it at 3.3, before the camera could be wide.
-  const targets = [{ t: 2, box: small(20, 110), zoom: 2, still: true, until: 3 }, { t: 4, setOff: 3.3, box: small(60, 110), zoom: 2 }];
-  const track = cameraTrack({ targets, bounds, camera, duration: 9, fps: 60 });
-  for (let t = 2.5; t <= 4.5; t += 0.05) expect(zoomAt(track, t)).toBeGreaterThan(1.99);
-  // With the Cursor setting off once the camera is wide, it goes wide first.
-  const later = cameraTrack({ targets: [targets[0], { ...targets[1], t: 6, setOff: 5.3 }], bounds, camera, duration: 9, fps: 60 });
-  expect(zoomAt(later, 4.5)).toBeLessThan(1.01);
-});
-
-test('the camera follows the cursor out of the View\'s central 30% either way, and holds while it stays inside', () => {
-  const pointerAt = edge => t => ({ x: t < 2.5 ? 30 : t < 3.5 ? edge : 60, y: 120 });
-  const target = [{ t: 2, box: small(20, 110), until: 5 }];
-  // The view spans 0 to 160, its central 30% 56 to 104: the cursor at 95 stays inside it, at 130 it does not.
-  expect(centerAt(cameraTrack({ targets: target, bounds, camera, duration: 9, fps: 60, pointerAt: pointerAt(95) }), 3.4).x).toBeCloseTo(80, 0);
-  const pushed = cameraTrack({ targets: target, bounds, camera, duration: 9, fps: 60, pointerAt: pointerAt(130) });
-  expect(centerAt(pushed, 3.4).x).toBeCloseTo(106, 0);
-  // Back at 60, the cursor is followed back until it is inside again.
-  expect(centerAt(pushed, 4.9).x).toBeCloseTo(84, 0);
 });
 
 test('the camera eases into each move', () => {
-  const track = cameraTrack({ targets: [{ t: 2, box: small(240, 100) }], bounds, camera, duration: 8, fps: 60 });
-  // The move starts `lead` before the action, at 1.4 s; a lone spring would already be at 1.05×.
-  expect(zoomAt(track, 1.45)).toBeLessThan(1.01);
-  const speeds = track.slice(84, 96).map((c, i, all) => i ? Math.abs(c.w - all[i - 1].w) : 0).slice(1);
+  const take = filmed([clickOn(reportButton, 2)], { duration: 8 });
+  // The move starts as the Cursor sets off, at 0.8 s; a lone spring would already be at 1.05×.
+  expect(take.zoom(0.85)).toBeLessThan(1.02);
+  const speeds = take.crops.slice(48, 60).map((c, i, all) => i ? Math.abs(c.w - all[i - 1].w) : 0).slice(1);
   for (let i = 1; i < speeds.length; i++) expect(speeds[i]).toBeGreaterThan(speeds[i - 1]);
 });
 
@@ -1303,9 +1241,9 @@ test('the camera is wide before a switch glides to the strip, and the switch\'s 
   const tabs = [tab(0, null, 1440, 900, { opened: 0 }), tab(1, 0, 1440, 900, { opened: 1 })];
   const events = [{ type: 'front', t: 1, tab: 1 }, { type: 'switch', t: 4, press: 4.6, end: 4.7, tab: 1, to: 0, x: 120, y: -60 }, { type: 'front', t: 4.72, tab: 0 }];
   const edit = withDefaults({ camera: { targets: [{ t: 3, box: { x: 600, y: 300, width: 100, height: 30 }, tab: 1 }] } });
-  const { segments } = finalCamera({ viewport: main, tabs, pointer: [], events }, edit, timeMap([], 10), { textScale: 1 });
+  const { plan } = finalCamera({ viewport: main, tabs, pointer: [], events }, edit, timeMap([], 10), { textScale: 1 });
   // The click before it is left `response` before the glide starts, so the strip shows as the Cursor reaches it.
-  expect(segments.map(segment => [segment.start, +segment.end.toFixed(3)])).toEqual([[3 - edit.camera.lead, 4 - edit.camera.response]]);
+  expect(plan.rests.filter(rest => rest.view.zoom > 1).map(rest => [rest.from, +rest.end.toFixed(3)])).toEqual([[3 - edit.camera.lead, 4 - edit.camera.response]]);
   expect(clickPlays(events, timeMap([], 10))).toEqual([{ at: 4.6, release: false, ducked: false }, { at: 4.7, release: true, ducked: false }]);
 });
 
@@ -1343,61 +1281,31 @@ test('the Director carries its cursor between Tabs, and writes the part of its p
   expect(glide.map(([x, y]) => seenBy({ x, y }, tabs[2].viewport))).toEqual([false, false, true, true, true, false]);
 });
 
-test('the camera holds the click that opened a tab through its fade, then eases out, never jumping', () => {
-  // The click opens a tab at 2.5 s, which fades in until 2.85 s; the next click comes on the new tab.
-  const targets = [{ t: 2, box: small(240, 100) }, { t: 3, box: small(40, 100) }];
-  const switched = [2.85];
-  const track = cameraTrack({ targets, bounds, camera, duration: 8, fps: 60, switched });
-  const zoomed = zoomAt(track, 2.5);
-  expect(zoomed).toBeGreaterThan(1.9);
-  // Through the fade the camera stays on the click, still.
-  for (const t of [2.6, 2.7, 2.8]) expect(zoomAt(track, t)).toBeCloseTo(zoomed, 2);
-  expect(centerAt(track, 2.8).x).toBeCloseTo(centerAt(track, 2.5).x, 0);
+test('the camera holds the click that opened a tab until the tab shows, then moves on, never jumping', () => {
+  // The click opens a tab, shown at 2.5 s; the next click comes on the new tab, the Cursor setting off for it at 3.3.
+  const tabs = [tab(0, null, 1440, 900, { opened: 0 }), tab(1, 0, 1440, 900, { opened: 2.5 })];
+  const take = filmed([clickOn(reportButton, 2), { type: 'front', t: 2.5, tab: 1 }, { ...clickOn({ x: 900, y: 600, width: 80, height: 30 }, 4.5), tab: 1 }], { tabs });
+  const switched = take.final.shownTabs.switched[0];
+  expect(switched).toBeGreaterThan(2.4);
+  // Up to the switch the camera stays on the click, still.
+  for (let t = 2; t < switched; t += 0.05) expect(take.center(t).x).toBeCloseTo(take.center(1.95).x, 0);
   // Then it eases toward the next action: no frame moves the zoom by a cut's jump.
-  for (let i = 1; i < track.length; i++) expect(Math.abs(track[i].w - track[i - 1].w)).toBeLessThan(viewport.width * 0.05);
-  expect(zoomAt(track, 3.6)).toBeGreaterThan(1.9);
-  expect(centerAt(track, 3.6).x).toBeLessThan(100);
-  // The click's segment ends as the new tab shows whole, and the next starts there, not `lead` before its action.
-  expect(zoomSegments(targets, bounds, camera, 8, { switched }).map(s => [s.start, s.end])).toEqual([[1.4, 2.85], [2.85, 4.5]]);
+  for (let i = 1; i < take.crops.length; i++) expect(Math.abs(take.crops[i].w - take.crops[i - 1].w)).toBeLessThan(main.width * 0.05);
+  expect(take.zoom(4.5)).toBeGreaterThan(2.4);
+  expect(take.center(4.5).x).toBeGreaterThan(900);
 });
 
-test('a page changes in the wide shot: as a navigation starts the camera eases out, as it leaves a shot, and rests wide once the page has loaded', () => {
-  // The click on the link, then a click on the new page well within chainGap of it.
-  const targets = [{ t: 2, box: small(240, 100) }, { t: 5.2, box: small(40, 100) }];
-  // The page takes 2 s to load, longer than the camera takes to ease out.
-  const navigations = [{ start: 2.5, end: 4.5 }];
-  // Wide from the navigation until the page has loaded, then `rest` (0.3 s) more: the click on the new page heads in at 4.8, not 4.6.
-  expect(zoomSegments(targets, bounds, camera, 10, { navigations }).map(s => [s.start, s.end])).toEqual([[1.4, 2.5], [4.8, 6.7]]);
-  const track = cameraTrack({ targets, bounds, camera, duration: 10, fps: 60, navigations });
-  expect(zoomAt(track, 2.4)).toBeGreaterThan(1.9);             // the click on the link is seen zoomed
-  // It leaves exactly as it leaves a shot that ends there, never cutting.
-  const shot = cameraTrack({ targets: [{ t: 2, box: small(240, 100), until: 2.5, still: true }], bounds, camera, duration: 10, fps: 60 });
-  for (let t = 2.5; t < 4.5; t += 0.1) expect(zoomAt(track, t)).toBeCloseTo(zoomAt(shot, t), 6);
-  expect(zoomAt(track, 2.6)).toBeGreaterThan(1.5);
-  // It rests wide and still until it heads in to the click on the new page.
-  for (let t = 4.5; t <= 4.8; t += 0.05) expect(zoomAt(track, t)).toBeLessThan(1.001);
-  expect(zoomAt(track, 5.8)).toBeGreaterThan(1.9);
-  expect(centerAt(track, 5.8).x).toBeLessThan(100);
-  // A shot ends where the navigation starts, open or not; the clicks after it, on the new page, are not
-  // in it any more and take the camera once it has rested.
-  const spans = targets => zoomSegments(targets, bounds, camera, 10, { navigations }).map(s => [s.start, s.end, s.still ?? false]);
-  expect(spans([{ t: 1, box: small(240, 100), still: true }])).toEqual([[0.4, 2.5, true]]);
-  expect(spans([{ t: 1, box: small(240, 100), still: true, until: 7 }, { t: 5.5, box: small(40, 100) }])).toEqual([[0.4, 2.5, true], [4.9, 7, false]]);
-  // The rest is an Edit setting.
-  expect(zoomSegments(targets, bounds, { ...camera, rest: 0.5 }, 10, { navigations }).map(s => [s.start, s.end])).toEqual([[1.4, 2.5], [5, 6.7]]);
-});
-
-test('after a page that loads at once, the camera rests only once its springs have brought it wide, too close to zoom 1 to see', () => {
-  // A same-document navigation ends where it starts, and the click on the new page comes soon after.
-  const targets = [{ t: 2, box: small(240, 100) }, { t: 3.5, box: small(40, 100) }], navigations = [{ start: 2.5, end: 2.5 }];
-  const [, next] = zoomSegments(targets, bounds, camera, 10, { navigations });
-  const track = cameraTrack({ targets, bounds, camera, duration: 10, fps: 60, navigations });
-  // Over the `rest` before it heads in, the camera is wide and still: its zoom within a thousandth of 1.
-  expect(next.start).toBeGreaterThan(2.5 + camera.response + camera.rest);
-  for (let t = next.start - camera.rest; t <= next.start; t += 1 / 60) expect(zoomAt(track, t)).toBeLessThan(1.001);
-  // It took the springs about twice `response` to get there.
-  expect(next.start - camera.rest - 2.5).toBeGreaterThan(1.5 * camera.response);
-  expect(next.start - camera.rest - 2.5).toBeLessThan(2.5 * camera.response);
+test('a page changes in the wide shot: as a navigation starts the camera eases out, and rests wide once the page has loaded', () => {
+  // The click on the link, then a click on the new page; the page takes 2 s to load, longer than the camera takes to ease out.
+  const events = rest => [clickOn(reportButton, 2), { type: 'navigate', t: 2.5, end: 4.5, commit: 3, url: 'https://app.test/next', tab: 0 }, clickOn({ x: 300, y: 200, width: 80, height: 30 }, 6.2)];
+  const take = filmed(events(), { duration: 12 });
+  expect(take.zoom(2.4)).toBeGreaterThan(2.4);             // the click on the link is seen zoomed
+  expect(take.zoom(2.6)).toBeGreaterThan(1.5);             // easing out, never cutting
+  // Wide from the navigation until the page has loaded, then `rest` (0.3 s) more, wide and still.
+  for (let t = 4.5; t <= 4.8; t += 0.05) expect(take.zoom(t)).toBeLessThan(1.001);
+  expect(take.zoom(6.2)).toBeGreaterThan(2.4);
+  // The rest is an Edit setting: with 0.5 s the camera is still wide at 4.95.
+  expect(filmed(events(), { duration: 12, camera: { rest: 0.5 } }).zoom(4.95)).toBeLessThan(1.001);
 });
 
 const speedAt = (map, t) => (map.sourceAt(t + 1e-4) - map.sourceAt(t - 1e-4)) / 2e-4;
@@ -1454,10 +1362,10 @@ test('Shortcuts and camera targets move to Final time, so the camera keeps its p
   expect(target.until - target.t).toBeCloseTo(0.5, 9);
   expect(retimed([{ t: 0.5, keys: ['Meta', 'K'] }], map)).toEqual([{ t: 0.5, keys: ['Meta', 'K'] }]);
   // Around the moved action the camera moves exactly as it would around the same action without the fast-forward.
-  const track = cameraTrack({ targets: [target], bounds, camera, duration: map.duration, fps: 60 });
-  const plain = cameraTrack({ targets: [{ t: 10, until: 10.5, box: small(240, 100) }], bounds, camera, duration: 12, fps: 60 });
-  for (const offset of [-0.6, -0.3, 0, 0.5, 1.5]) expect(zoomAt(track, target.t + offset)).toBeCloseTo(zoomAt(plain, 10 + offset), 1);
-  expect(zoomAt(track, target.t)).toBeGreaterThan(1.85);
+  const click = { ...clickOn(reportButton, 10), setOff: 9.2 };
+  const forwarded = filmed([click], { duration: 12, map }), plain = filmed([click], { duration: 12 });
+  for (const offset of [-0.6, -0.3, 0, 0.4]) expect(forwarded.zoom(map.outputAt(10) + offset)).toBeCloseTo(plain.zoom(10 + offset), 1);
+  expect(forwarded.zoom(map.outputAt(10))).toBeGreaterThan(2.4);
 });
 
 test('Lines move to Final time, and one spoken while the Final fast-forwards is named', () => {
@@ -1848,13 +1756,13 @@ test('Dead time needs the Cursor still: not moving, pressing, typing, or showing
 });
 
 test('Dead time needs the camera still: heading in and back out is not, the hold between is', () => {
-  // The camera heads in from 3.4, holds the click until 5.5, then heads back wide.
+  // The camera heads in from 3.4 for what was typed from 4 to 5, holds it until it is read, at 6, then heads back wide.
   const timeline = stillTake({ events: [{ type: 'click', t: 4, end: 4.1, x: 250, y: 110, tab: 0 }] });
-  const spans = deadIn(timeline, { camera: { targets: [{ t: 4, box: small(240, 100), tab: 0 }] } });
+  const spans = deadIn(timeline, { camera: { targets: [{ t: 4, until: 5, box: small(240, 100), tab: 0 }] } });
   expect(spans).toHaveLength(3);
   expect(spans[0]).toEqual([0, expect.closeTo(3.4, 1)]);
   expect(spans[1][0]).toBeGreaterThan(4.1);
-  expect(spans[1][1]).toBeCloseTo(5.5, 1);
+  expect(spans[1][1]).toBeCloseTo(6, 1);
   expect(spans[2][0]).toBeGreaterThan(6);
   expect(spans[2][1]).toBe(12);
 });
@@ -1906,9 +1814,9 @@ test('Dead time is never inside a fast-forward, and names each span in Final and
 
 // A Take of one 1440×900 Tab with the pointer resting mid-page, `duration` Source seconds long, and the
 // report of its camera with the default Edit, on a stage of 1080p pixels a CSS pixel; `lead` is a Start card's.
-const reported = (events, { duration = 14, lead = 0 } = {}) => {
+const reported = (events, { duration = 14, lead = 0, focus = [] } = {}) => {
   const timeline = { viewport: main, duration, tabs: [tab(0, null, 1440, 900)], pointer: [[0, 720, 450, 0]], events };
-  const edit = withDefaults({}), full = { ...edit, camera: cameraOf(edit.camera, timeline, []) };
+  const edit = withDefaults({}), full = { ...edit, camera: cameraOf(edit.camera, timeline, focus) };
   return cameraReport(timeline, full, timeMap([], duration, lead), { textScale: 1 });
 };
 // A click on `box` at `t`, the Cursor setting off for it 1.2 s before, as long as the camera's zoom in from wide takes, its text 16 CSS px unless given.
@@ -1916,8 +1824,10 @@ const clickOn = (box, t, fontSize = 16) => ({ type: 'click', t, end: t + 0.1, x:
 const reportButton = { x: 200, y: 150, width: 80, height: 30 };
 
 test('the camera report counts going wide and back in on the same part of the page soon after as one out-and-in', () => {
-  // A click, a wait and a click on the same reportButton: the camera heads wide after the first, and back in on it.
-  expect(reported([clickOn(reportButton, 2), clickOn(reportButton, 7)]).outAndIn).toBe(1);
+  // A click, a scroll and a click on the same reportButton: the camera heads wide for the scroll, and back in on it.
+  expect(reported([clickOn(reportButton, 2), { type: 'scroll', t: 4, end: 5, tab: 0 }, clickOn(reportButton, 7)]).outAndIn).toBe(1);
+  // Without the scroll it stays zoomed through the wait.
+  expect(reported([clickOn(reportButton, 2), clickOn(reportButton, 7)]).outAndIn).toBe(0);
   // Back in across the page, or long after, is not the same View again soon.
   expect(reported([clickOn(reportButton, 2), clickOn({ ...reportButton, x: 1200, y: 750 }, 7)]).outAndIn).toBe(0);
   expect(reported([clickOn(reportButton, 2), clickOn(reportButton, 16)], { duration: 22 }).outAndIn).toBe(0);
@@ -1950,10 +1860,9 @@ test('the camera report counts a Dialog shown only in part during its beat as un
   const sheet = { x: 420, y: 200, width: 600, height: 400 }, opened = { type: 'dialog', t: 3, end: 9, box: sheet, tab: 0 };
   // Shown whole from as it opens until it closes.
   expect(reported([opened]).unseen.whole).toBe(0);
-  // The App moves focus into the sheet's field 0.3 s after it shows, and the camera zooms in on it
-  // before the sheet has been seen whole for its beat.
-  const focused = { type: 'focused', t: 3.3, box: { x: 460, y: 260, width: 300, height: 24 }, fontSize: 13, tab: 0 };
-  const { unseen } = reported([opened, focused]);
+  // A shot on the sheet's field 0.3 s after it shows takes the camera in on it before the sheet has been seen whole for its beat.
+  const field = { t: 3.3, until: 6, box: { x: 460, y: 260, width: 300, height: 24 }, zoom: 3, tab: 0 };
+  const { unseen } = reported([opened], { focus: [field] });
   expect(unseen.whole).toBeGreaterThan(0.1);
   expect(unseen.targets.filter(target => target.need === 'whole')).toEqual([{ t: 3, need: 'whole', seconds: unseen.whole }]);
 });
@@ -2415,7 +2324,7 @@ test('at zoom 1 the camera shows the whole stage; zoomed views stay inside it', 
 test('heading back wide, the camera eases its center and zoom together, so the page never slides into place at the end', () => {
   // With the chrome above the page, the page's middle sits below the Final's: the wide shot is centered on the Final's.
   const stage = layout(framed(), pageViewport, 44), zoomBox = zoomArea(stage), fps = 60;
-  const track = cameraTrack({ targets: [{ t: 1, box: { x: 680, y: 430, width: 80, height: 40 }, zoom: 2 }], bounds: cameraStage(stage), camera, duration: 8, fps });
+  const track = filmed([], { focus: [{ t: 1, until: 2.5, box: { x: 680, y: 430, width: 80, height: 40 }, zoom: 2, tab: 0 }], camera, duration: 8, stage: cameraStage(stage) }).crops;
   const views = track.map(crop => cameraView(crop, stage)), held = views[Math.round(2.4 * fps)], end = views.at(-1);
   expect(held.zoom).toBeCloseTo(2, 3);
   expect(end.y).toBeCloseTo(1080, 3); expect(end.zoom).toBeCloseTo(1, 4);
@@ -2436,8 +2345,8 @@ const defaultBounds = () => cameraStage(layout(withDefaults({}), pageViewport, 4
 const restingAt = (track, t, fps = 60) => track[Math.round(t * fps)];
 
 test('a shot fills the View with its padding, though the View is larger than the page', () => {
-  const { camera } = withDefaults({}), shot = { t: 1, box: { x: 420, y: 300, width: 600, height: 300 }, still: true, until: 6 };
-  const crop = restingAt(cameraTrack({ targets: [shot], bounds: defaultBounds(), camera, duration: 8, fps: 60 }), 4);
+  const { camera } = withDefaults({}), shot = { t: 1, box: { x: 420, y: 300, width: 600, height: 300 }, until: 6, tab: 0 };
+  const crop = filmed([], { focus: [shot], duration: 8, stage: defaultBounds() }).crop(4);
   const { box } = shot, gaps = [box.x - crop.x, crop.x + crop.w - box.x - box.width, box.y - crop.y, crop.y + crop.h - box.y - box.height];
   // Along its tighter side the box comes `padding` from the View's edges; along the other, farther.
   expect(Math.min(...gaps)).toBeCloseTo(camera.padding, 1);
@@ -2446,7 +2355,7 @@ test('a shot fills the View with its padding, though the View is larger than the
 
 test('near the page\'s edges the window fills the View: no Background shows beside it, the chrome above it does', () => {
   const { camera } = withDefaults({}), bounds = defaultBounds();
-  const at = (box, zoom) => restingAt(cameraTrack({ targets: [{ t: 1, box, zoom }], bounds, camera, duration: 8, fps: 60 }), 2.4);
+  const at = (box, zoom) => filmed([], { focus: [{ t: 1, until: 5, box, zoom, tab: 0 }], duration: 8, stage: bounds }).crop(2.4);
   const topLeft = at({ x: 20, y: 10, width: 100, height: 40 }, 2);
   expect(topLeft.x).toBeCloseTo(0, 3); expect(topLeft.y).toBeCloseTo(-44, 3);
   const bottomRight = at({ x: 1320, y: 850, width: 100, height: 40 }, 2);
@@ -2457,129 +2366,88 @@ test('near the page\'s edges the window fills the View: no Background shows besi
   expect(low.x + low.w).toBeCloseTo(1440, 3); expect(low.y).toBeCloseTo(-44, 3);
 });
 
-test('zoomed, the camera follows the Cursor as soon as it leaves the central 30% of the View', () => {
-  const camera = { ...withDefaults({}).camera, chainGap: 0 }, bounds = defaultBounds(), half = bounds.zoomBox.width / 4;
-  const pointerAt = edge => t => ({ x: t < 2.5 ? 720 : edge, y: 450 });
-  const track = edge => cameraTrack({ targets: [{ t: 2, box: { x: 700, y: 430, width: 40, height: 40 }, zoom: 2, until: 5 }], bounds, camera, duration: 9, fps: 60, pointerAt: pointerAt(edge) });
-  // At zoom 2 the View is about 892 px wide: 100 px right of its center lies inside its central 30%, 320 px does not.
-  expect(centerAt(track(820), 4).x).toBeCloseTo(720, 0);
-  expect(centerAt(track(1040), 4).x).toBeCloseTo(1040 - 0.3 * half, 0);
-});
-
-test('a later target the View shows with margin leaves the camera still; one beyond it pans until it shows', () => {
-  const camera = withDefaults({}).camera, bounds = defaultBounds(), half = bounds.zoomBox.width / 4;
-  const track = x => cameraTrack({ targets: [{ t: 1, box: { x: 500, y: 430, width: 40, height: 40 }, zoom: 2 }, { t: 2.5, box: { x, y: 430, width: 40, height: 40 }, zoom: 2 }], bounds, camera, duration: 8, fps: 60 });
-  // At zoom 2 on x 520 the View is about 892 px wide, to about 966: a click from 850 to 890 is in it,
-  // `margin` from its edge, though far from its center; one from 950 to 990 is not: the camera pans until
-  // its middle lies within the View's central 30%.
-  const near = track(850);
-  expect(centerAt(near, 3.5).x).toBeCloseTo(centerAt(near, 2).x, 0);
-  expect(centerAt(track(950), 3.5).x).toBeCloseTo(970 - 0.3 * half, 0);
-});
-
-test('an action that starts within chainGap, 3 s, after the last one ends joins its segment; else the camera leaves hold after it', () => {
-  const camera = withDefaults({}).camera, bounds = defaultBounds(), box = x => ({ x, y: 430, width: 40, height: 40 });
-  expect(camera.chainGap).toBe(3);
-  const spans = (setOff, until) => zoomSegments([{ t: 2, setOff: 1.5, box: box(700), zoom: 2, ...(until && { until }) }, { t: setOff + 0.5, setOff, box: box(900), zoom: 2 }], bounds, camera, 20).map(s => [s.start, s.end]);
-  // The click ends at 2: one that sets off 2.9 s later joins it, one 3.1 s later has a segment of its own,
-  // the first leaving `hold`, 1.5 s, after its click.
-  expect(spans(4.9)).toEqual([[1.5, 6.9]]);
-  expect(spans(5.1)).toEqual([[1.5, 3.5], [5.1, 7.1]]);
-  // Typing ends with its last key.
-  expect(spans(6.9, 4)).toEqual([[1.5, 8.9]]);
-});
-
-test('a later target more than farPan Views away splits the segment: the camera heads back wide, then zooms in on it', () => {
-  const camera = withDefaults({}).camera, bounds = defaultBounds(), box = (x, y) => ({ x, y, width: 40, height: 40 });
-  expect(camera.farPan).toBe(1);
-  const segments = (zoom, to, more = {}) => zoomSegments([{ t: 2, setOff: 1.5, box: box(200, 200), zoom }, { t: 4, setOff: 3, box: to, zoom }], bounds, { ...camera, ...more }, 20);
-  // At zoom 2 the View is about 892 by 502 px: 490 px across is near, so the camera pans at that zoom.
-  expect(segments(2, box(690, 200))).toHaveLength(1);
-  // 1100 px across moves the View more than a View, to bring the target into its central 30%: the first
-  // segment ends as the Cursor sets off, and the next starts once the camera has headed wide.
-  const [first, far] = segments(2, box(1300, 600));
-  expect(first.end).toBe(3);
-  expect(far.start).toBeCloseTo(3 + moveSeconds(camera, aimOf({ x: 220, y: 220, zoom: 2 }, bounds), aimOf({ x: 0, y: 0, zoom: 1 }, bounds), bounds), 9);
-  // Far is measured in Views: 600 px down is near at zoom 1.5, far at zoom 3, sooner with a smaller farPan.
-  expect(segments(1.5, box(200, 800))).toHaveLength(1);
-  expect(segments(3, box(200, 800))).toHaveLength(2);
-  expect(segments(1.5, box(200, 800), { farPan: 0.5 })).toHaveLength(2);
-  // On the way the camera comes out wide, not sweeping across the page zoomed in.
-  const track = cameraTrack({ targets: [{ t: 2, setOff: 1.5, box: box(200, 200), zoom: 2 }, { t: 5, setOff: 3, box: box(1300, 600), zoom: 2 }], bounds, camera, duration: 12, fps: 60 });
-  const widest = Math.min(...track.slice(3 * 60, 5 * 60).map(crop => bounds.zoomBox.width / crop.w));
-  expect(widest).toBeLessThan(1.1);
-  expect(bounds.zoomBox.width / restingAt(track, 5).w).toBeCloseTo(2, 2);
+test('a click more than farPan Views away is reached through the wide shot, measured in Views at the zoom', () => {
+  const stage = defaultBounds(), box = (x, y) => ({ x, y, width: 40, height: 40 }), textAt = zoom => 40 / (zoom * stage.textScale);
+  expect(withDefaults({}).camera.farPan).toBe(1);
+  const wide = (zoom, to, camera = {}) => { const next = clickOn(to, 4, textAt(zoom)); return filmed([clickOn(box(200, 200), 2, textAt(zoom)), next], { stage, camera }).move(next).wide; };
+  // At zoom 3 the View is about 595 by 335 px: 490 px across is near; 1100 across slides it about 850 px,
+  // kept to the window, more than a View.
+  expect(wide(3, box(690, 200))).toBe(false);
+  expect(wide(3, box(1300, 600))).toBe(true);
+  // 650 px down slides a View 1190 by 669 px at zoom 1.5 about 275 px: near, unless farPan is under 0.4.
+  // At zoom 2 the View is half the window: nothing on it is far.
+  expect(wide(1.5, box(200, 850))).toBe(false);
+  expect(wide(1.5, box(200, 850), { farPan: 0.3 })).toBe(true);
+  expect(wide(3, box(200, 850))).toBe(true);
+  expect(wide(2, box(1300, 600))).toBe(false);
 });
 
 test('leaving a shot, a near target pans there, a far one goes through the wide shot', () => {
-  const camera = withDefaults({}).camera, bounds = defaultBounds(), box = (x, y) => ({ x, y, width: 40, height: 40 });
-  const segments = to => zoomSegments([{ t: 1, box: box(200, 200), zoom: 2, still: true, until: 3 }, { t: 4, setOff: 3, box: to, zoom: 2 }], bounds, camera, 20).map(s => s.start);
-  expect(segments(box(600, 200))).toEqual([0.4, 3]);
-  const [, far] = segments(box(1300, 700));
-  expect(far).toBeGreaterThan(3.5);
+  const stage = defaultBounds(), box = (x, y) => ({ x, y, width: 40, height: 40 });
+  const shot = { t: 1, until: 3, box: box(200, 200), zoom: 3, tab: 0 };
+  const from = to => { const next = { ...clickOn(to, 4, 40 / (3 * stage.textScale)), setOff: 3 }; return filmed([next], { stage, focus: [shot] }).move(next).wide; };
+  expect(from(box(800, 200))).toBe(false);
+  expect(from(box(1300, 700))).toBe(true);
 });
 
 test('a Dialog a click brings up is framed whole once the click is seen whole: the camera only eases out for it, never in', () => {
-  const camera = withDefaults({}).camera, bounds = defaultBounds(), fit = { x: 480, y: 220, width: 480, height: 365 };
-  const click = { t: 2, setOff: 1.5, box: { x: 1200, y: 100, width: 120, height: 40 }, zoom: 3 }, pressed = [{ start: 2, end: 2.4 }];
-  const framing = (dialog, targets = [click]) => zoomSegments(targets, bounds, camera, 20, { pressed, dialogs: [{ start: 2.1, box: dialog, tab: 0 }] });
+  const stage = defaultBounds(), { camera } = withDefaults({}), fit = { x: 480, y: 220, width: 480, height: 365 };
+  const click = clickOn({ x: 1200, y: 100, width: 120, height: 40 }, 2, 40 / (3 * stage.textScale));
+  const take = dialog => filmed([click, { type: 'dialog', t: 2.1, box: dialog, tab: 0 }], { stage });
   // The click holds the camera until it is seen whole; then the Dialog takes it, at the zoom that fits it with padding.
-  const [held, whole] = framing(fit);
-  expect([held.start, held.end]).toEqual([1.5, 2.4]);
-  expect(whole.dialog).toBe(true);
-  expect(whole.start).toBe(2.4);
-  expect(whole.zoom).toBeCloseTo(Math.min(bounds.zoomBox.width / (480 + 2 * camera.padding), bounds.zoomBox.height / (365 + 2 * camera.padding)), 9);
-  // A small Dialog keeps the zoom the click had; one that comes while the camera is wide keeps it wide.
-  expect(framing({ x: 1150, y: 160, width: 200, height: 120 })[1].zoom).toBe(3);
-  expect(framing(fit, [])[0].zoom).toBe(1);
-  // The View rests on the whole Dialog, with padding, and is still while the Cursor moves over it.
-  const track = cameraTrack({ targets: [click], bounds, camera, duration: 20, fps: 60, pressed, dialogs: [{ start: 2.1, box: fit, tab: 0 }], pointerAt: t => ({ x: 700 + 100 * t, y: 400 }) });
-  const crop = restingAt(track, 5);
-  expect(crop.x).toBeLessThanOrEqual(fit.x - camera.padding + 1e-6);
-  expect(crop.y).toBeLessThanOrEqual(fit.y - camera.padding + 1e-6);
-  expect(crop.x + crop.w).toBeGreaterThanOrEqual(fit.x + fit.width + camera.padding - 1e-6);
-  expect(crop.y + crop.h).toBeGreaterThanOrEqual(fit.y + fit.height + camera.padding - 1e-6);
-  for (const key of ['x', 'y', 'w', 'h']) expect(restingAt(track, 6)[key]).toBeCloseTo(crop[key], 1);
+  const whole = take(fit);
+  expect(whole.zoom(2.39)).toBeCloseTo(3, 1);
+  expect(whole.final.plan.rests.find(rest => rest.from > 2).from).toBeCloseTo(2.1 + PRESS_OUT, 6);
+  expect(whole.zoom(3.6)).toBeCloseTo(Math.min(stage.zoomBox.width / (480 + 2 * camera.padding), stage.zoomBox.height / (365 + 2 * camera.padding)), 2);
+  // The View rests on the whole Dialog, with padding.
+  const crop = whole.crop(3.6);
+  expect(crop.x).toBeLessThanOrEqual(fit.x - camera.padding + 1);
+  expect(crop.y).toBeLessThanOrEqual(fit.y - camera.padding + 1);
+  expect(crop.x + crop.w).toBeGreaterThanOrEqual(fit.x + fit.width + camera.padding - 1);
+  expect(crop.y + crop.h).toBeGreaterThanOrEqual(fit.y + fit.height + camera.padding - 1);
+  // A small Dialog the click's View shows keeps its zoom; one that comes while the camera is wide keeps it wide.
+  expect(take({ x: 1150, y: 160, width: 200, height: 120 }).zoom(3.1)).toBeCloseTo(3, 1);
+  for (let t = 0; t < 6; t += 0.25) expect(filmed([{ type: 'dialog', t: 2.1, box: fit, tab: 0 }], { stage }).zoom(t)).toBeCloseTo(1, 3);
+  // A small Dialog away from a click read at 2.5 is framed no further in than 2.5, though 3 would fit it.
+  const read = clickOn({ x: 180, y: 200, width: 80, height: 30 }, 2, 40 / (2.5 * stage.textScale)), small = { x: 900, y: 500, width: 300, height: 200 };
+  const away = filmed([read, { type: 'dialog', t: 2.1, box: small, tab: 0 }], { stage });
+  for (let t = 3.5; t < 6; t += 0.25) expect(away.zoom(t)).toBeLessThan(2.55);
+  // One that shows long after the click, once nothing is read, comes over the wide shot and stays wide.
+  const later = filmed([read, { type: 'dialog', t: 10, box: small, tab: 0 }], { stage });
+  for (let t = 10; t < 14; t += 0.25) expect(later.zoom(t)).toBeCloseTo(1, 3);
 });
 
-test('a Dialog ends the segment, the camera rests on it dialogRest before the next action zooms in, and heads wide as it closes', () => {
-  const camera = withDefaults({}).camera, bounds = defaultBounds(), dialog = { x: 480, y: 220, width: 480, height: 365 };
+test('the camera rests on a Dialog dialogRest before the next action zooms in, and stays where it is as the Dialog closes', () => {
+  const stage = defaultBounds(), { camera } = withDefaults({}), sheet = { x: 480, y: 220, width: 480, height: 365 };
   expect(camera.dialogRest).toBe(0.8);
-  const button = { t: 2, setOff: 1.5, box: { x: 1200, y: 100, width: 120, height: 40 }, zoom: 3 }, pressed = [{ start: 2, end: 2.4 }, { start: 9, end: 9.4 }];
-  const field = { t: 3, until: 5, box: { x: 520, y: 300, width: 400, height: 40 }, zoom: 2.5 }, create = { t: 9, setOff: 8.5, box: { x: 800, y: 540, width: 140, height: 40 }, zoom: 2.5 };
-  const after = { t: 11, setOff: 10.5, box: { x: 700, y: 500, width: 100, height: 40 }, zoom: 2.5 };
-  const segments = zoomSegments([button, field, create, after], bounds, camera, 30, { pressed, dialogs: [{ start: 2.1, end: 9.2, box: dialog, tab: 0 }] });
-  const [held, whole, typing, closing, next] = segments;
-  expect(held.targets).toHaveLength(1);
-  // Typing in the Dialog waits until the camera has eased out to it and rested dialogRest: the Dialog's rested.
-  const out = moveSeconds(camera, aimOf({ x: 1260, y: 120, zoom: 3 }, bounds), aimOf({ x: 720, y: 402.5, zoom: whole.zoom }, bounds), bounds);
-  expect(whole.rested).toBeCloseTo(2.4 + out + camera.dialogRest, 9);
-  expect(typing.start).toBeCloseTo(whole.rested, 9);
-  expect(whole.end).toBeCloseTo(whole.rested, 9);
-  // The click that closes it is seen whole, then the camera heads wide as after a page change, and only then zooms in again.
-  expect(closing.end).toBe(9.4);
-  expect(next.start).toBeCloseTo(9.4 + wideFor({ start: 0, end: 0 }, camera).end, 9);
+  const textAt = zoom => 40 / (zoom * stage.textScale);
+  const button = clickOn({ x: 1200, y: 100, width: 120, height: 40 }, 2, textAt(3)), opened = { type: 'dialog', t: 2.1, end: 9.2, box: sheet, tab: 0 };
+  // Capture comes back for the field only once the camera has eased out to the Dialog and rested dialogRest there.
+  const shown = 2.1 + PRESS_OUT, free = filmed([button, { ...opened, end: undefined }], { stage }).freeAt();
+  expect(free).toBeGreaterThan(shown + camera.dialogRest + 0.3);
+  expect(free).toBeLessThan(shown + settleSeconds(camera) + camera.dialogRest + 1e-6);
+  const field = { type: 'type', t: free + camera.lead, end: free + 2, box: { x: 520, y: 300, width: 400, height: 40 }, fontSize: textAt(2.5), tab: 0 };
+  const create = { type: 'click', t: 9, end: 9.1, x: 870, y: 560, box: { x: 800, y: 540, width: 140, height: 40 }, fontSize: textAt(2.5), setOff: 8.5, tab: 0 };
+  const take = filmed([button, opened, field, create, clickOn({ x: 700, y: 500, width: 100, height: 40 }, 12, textAt(2.5))], { stage, duration: 30 });
+  for (let t = shown + 1; t < free; t += 0.05) {
+    const crop = take.crop(t);
+    expect([crop.x <= sheet.x, crop.y <= sheet.y, crop.x + crop.w >= sheet.x + sheet.width, crop.y + crop.h >= sheet.y + sheet.height]).toEqual([true, true, true, true]);
+  }
+  expect(take.zoom(field.t)).toBeGreaterThan(2.4);
+  // The click that closes it is seen whole, and the camera stays zoomed for the click near it after.
+  for (let t = 9; t <= 12.5; t += 0.05) expect(take.zoom(t)).toBeGreaterThan(2.4);
 });
 
-test('a menu that opens beside a click joins its segment at its zoom, after the click is seen whole, and shows whole by the margin rule', () => {
-  const camera = withDefaults({}).camera, bounds = defaultBounds();
-  // At zoom 3 the View is about 595 by 335; the menu opens under the button and runs past its bottom.
-  const button = { t: 2, setOff: 1.5, box: { x: 600, y: 300, width: 120, height: 40 }, zoom: 3 }, menu = { t: 2.05, box: { x: 600, y: 344, width: 200, height: 220 }, beside: true };
-  const pressed = [{ start: 2, end: 2.4 }];
-  const segments = zoomSegments([button, menu], bounds, camera, 20, { pressed });
-  expect(segments).toHaveLength(1);
-  expect(segments[0].zoom).toBe(3);
-  expect(segments[0].targets[1].start).toBe(2.4);
-  const track = cameraTrack({ targets: [button, menu], bounds, camera, duration: 20, fps: 60, pressed });
-  const crop = restingAt(track, 3.3);
-  expect(bounds.zoomBox.width / crop.w).toBeCloseTo(3, 2);
-  expect(crop.y + crop.h).toBeCloseTo(344 + 220 + camera.margin, 0);
-  // Alone, with no zoom to join, a menu leaves the camera wide.
-  expect(zoomSegments([menu], bounds, camera, 20)).toEqual([]);
-  // A list that opens across the page from the click is not beside it: the camera stays on the click.
-  const across = { t: 2.05, box: { x: 1500, y: 800, width: 200, height: 100 }, beside: true };
-  const [alone] = zoomSegments([button, across], bounds, camera, 20, { pressed });
-  expect(alone.targets.map(target => target.t)).toEqual([2]);
+test('a menu that opens beside a click is read with it, in one View when one reads both', () => {
+  const stage = defaultBounds();
+  // At zoom 3 the View is about 595 by 335; the menu opens under the button.
+  const button = { x: 600, y: 300, width: 120, height: 40 }, menu = { type: 'menu', t: 2.05, box: { x: 600, y: 344, width: 200, height: 220 }, tab: 0 };
+  const take = filmed([clickOn(button, 2, 40 / (3 * stage.textScale)), menu], { stage });
+  for (const t of [2, 2.5, 2.9]) {
+    const crop = take.crop(t);
+    expect(take.zoom(t)).toBeCloseTo(3, 1);
+    expect([crop.y <= 300, crop.y + crop.h >= 344 + 220]).toEqual([true, true]);
+  }
 });
 
 test('a pan takes as long as the page slides across the View, not across the page', () => {
@@ -4728,7 +4596,8 @@ test('a Take of Apps draws the Cursor in the shape the helper saw, and the camer
   expect(createEdit(app, timeline, []).camera.targets).toEqual([{ t: 2, box: findField, tab: 0 }]);
   const chosen = { t: 1.8, until: 3, box: { x: 0, y: 0, width: 400, height: 300 }, tab: 0 };
   const { camera } = createEdit(app, timeline, [chosen]);
-  expect(zoomSegments(camera.targets, pageBounds({ width: 1440, height: 900 }), camera, 10).map(segment => segment.targets.map(shot => shot.box))).toEqual([[chosen.box]]);
+  const { plan } = finalCamera({ ...timeline, pointer: [] }, withDefaults({ camera }), timeMap([], 10), { textScale: 1 });
+  expect(plan.rests.filter(rest => rest.view.zoom > 1).map(rest => rest.targets.map(target => target.box))).toEqual([[chosen.box]]);
   // A click that focuses what holds it, such as the text area around a link, already framed the camera there; the
   // larger focused box would only pull it back out. Focus that a press or another element brings stays a target.
   const link = { x: 40, y: 120, width: 60, height: 16 }, body = { x: 0, y: 100, width: 1200, height: 654 };
