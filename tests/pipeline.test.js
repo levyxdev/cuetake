@@ -1961,6 +1961,14 @@ test('the camera report counts going wide and back in on the same part of the pa
   expect(reported([clickOn(reportButton, 2)]).outAndIn).toBe(0);
 });
 
+test('the camera report counts no out-and-in across a page change, which the camera goes wide for by design', () => {
+  // As the scroll does above, the page loading at 4 s takes the camera wide between two clicks on reportButton.
+  const navigate = { type: 'navigate', t: 4, end: 4.5, commit: 4.3, url: 'https://cuetake.test/next', tab: 0 };
+  expect(reported([clickOn(reportButton, 2), navigate, clickOn(reportButton, 7)]).outAndIn).toBe(0);
+  // The click itself loads the page, before the camera has left it.
+  expect(reported([clickOn(reportButton, 2), { ...navigate, t: 2.1, end: 2.1, commit: 2.1 }, clickOn(reportButton, 5)]).outAndIn).toBe(0);
+});
+
 test('the camera report gives the share of the Take the camera was zoomed, not of a Start card before it', () => {
   expect(reported([]).zoomedShare).toBe(0);
   // Zoomed as the Cursor sets off at 0.8 s until it eases out from 3.5 s: about 3.5 s of 14.

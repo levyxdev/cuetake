@@ -29,7 +29,7 @@ const shows = (view, box) => [['x', 'w', 'width'], ['y', 'h', 'height']].every((
  * Edit, time map and stage (stage.js cameraStage), over the Take, from `map.start` until `map.duration`,
  * never on a card:
  * - `outAndIn`: how many times the camera went wide (zoom ZOOMED or less) and came back in on a View
- *   overlapping the one it left, within OUT_AND_IN_WITHIN of leaving it;
+ *   overlapping the one it left, within OUT_AND_IN_WITHIN of leaving it, with no page change between;
  * - `zoomedShare`: the share of the Take the camera was zoomed past ZOOMED;
  * - `unseen`: seconds the Targets went unseen as they ask, `read` and `whole`, and each such Target with
  *   its `t`, `need` and `seconds`. A camera target is to read over its readSpan, what an action changed over
@@ -63,7 +63,11 @@ export function cameraReport(timeline, edit, map, stage = {}, views) {
     const atPeak = frames.filter(i => Math.log(zoomOf(views[i])) >= peak - PEAK_WITHIN);
     return { arrived: atPeak[0], left: atPeak.at(-1) };
   });
-  const outAndIn = peaks.slice(1).filter((next, i) => (next.arrived - peaks[i].left) / fps <= OUT_AND_IN_WITHIN && overlap(views[peaks[i].left], views[next.arrived])).length;
+  // A page change, a navigation or a Tab switch, takes the camera wide by design and shows another page,
+  // from while the camera is still zoomed, as a click that loads a page starts it.
+  const changes = [...final.shownTabs.navigations.map(navigation => navigation.start), ...final.shownTabs.switched].map(frame);
+  const outAndIn = peaks.slice(1).filter((next, i) => (next.arrived - peaks[i].left) / fps <= OUT_AND_IN_WITHIN && overlap(views[peaks[i].left], views[next.arrived])
+    && !changes.some(change => change > peaks[i].arrived && change <= next.arrived)).length;
 
   // Text `fontSize` CSS px high at `zoom`, in 1080p pixels, or null where the font size or the stage's scale is unknown.
   const textAt = (target, zoom) => target.fontSize > 0 && textScale > 0 ? target.fontSize * textScale * zoom : null;
