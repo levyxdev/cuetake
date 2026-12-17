@@ -638,6 +638,9 @@ test('typing hides the Cursor only once the click on its field is seen whole', (
   const pointer = [[0, 10, 10], [1.4, 100, 100], [7, 100, 100], [7.5, 300, 300]];
   const events = [{ type: 'click', t: 2, end: 2.1, x: 100, y: 100 }, { type: 'type', t: 2.15, end: 2.15 }, { type: 'type', t: 2.3, end: 2.3 }];
   expect(hiddenWhileTyping({ pointer, events }, DEFAULT_STYLE.cursor)).toEqual([{ start: 2.1 + PRESS_OUT, end: 7 }]);
+  // A press where the pointer rests, with no glide before it, shows again as it goes down.
+  const again = [...events, { type: 'click', t: 5, end: 5.1, x: 100, y: 100 }];
+  expect(hiddenWhileTyping({ pointer: [...pointer.slice(0, 2), [5, 100, 100], ...pointer.slice(2)], events: again }, DEFAULT_STYLE.cursor)).toEqual([{ start: 2.1 + PRESS_OUT, end: 5 }]);
 });
 
 test('the Edit hides the Cursor while typing by default; cursor.hideWhileTyping false, in the Edit or a Look, keeps it', () => {

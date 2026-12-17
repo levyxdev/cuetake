@@ -3,6 +3,7 @@
  * Take waiting on the page or App, found so the agent can suggest them to the user as Fast-forwards.
  * CueTake never applies them. Read from the Timeline and the Edit only, never from pixels.
  */
+import { pointerMoves } from './cursor.js';
 import { finalCamera } from './final-camera.js';
 import { hides, maskTrack } from './masks.js';
 import { heardInFinal } from './sound.js';
@@ -30,12 +31,6 @@ function cameraMoves(crops, fps, zoomBox) {
 /** `seconds` to the hundredth by `round` (Math.round, ceil or floor), not moved by float error. */
 const hundredths = (round, seconds) => round(+(seconds * 100).toFixed(6)) / 100;
 
-/** Where the Cursor moves, in Source seconds: between each two pointer samples at different points. */
-const cursorMoves = pointer => pointer.slice(1).flatMap(([t, x, y, tab], i) => {
-  const [from, x0, y0, tab0] = pointer[i];
-  return x !== x0 || y !== y0 || tab !== tab0 ? [{ start: from, end: t }] : [];
-});
-
 /**
  * The Dead time of a Take, from its Timeline, its Edit (with defaults), the Final's time map and the Take's
  * Lines placed in the Final (`{ start, duration }`): each span of at least DEAD_TIME_MIN of the Take in the Final with no
@@ -52,7 +47,7 @@ export function deadTime(timeline, edit, map, lines, stage = {}) {
   const busy = [
     ...lines.map(({ start, duration }) => ({ start, end: start + duration })),
     ...heardInFinal(edit.sound.heard, { map, duration: timeline.duration }),
-    ...retimed([...cursorMoves(timeline.pointer), ...spansOf(['click', 'drag', 'type', 'scroll', 'hold'])], map, ['start', 'end']),
+    ...retimed([...pointerMoves(timeline.pointer), ...spansOf(['click', 'drag', 'type', 'scroll', 'hold'])], map, ['start', 'end']),
     ...shortcuts.map(({ t }) => ({ start: t, end: t })),
     ...keycapTrack(shortcuts, edit.keycaps).shows.map(({ t, end }) => ({ start: t, end })),
     ...cameraMoves(camera.crops(fps), fps, camera.bounds.zoomBox),

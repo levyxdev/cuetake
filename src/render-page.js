@@ -1039,8 +1039,6 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
   const maskIssues = maskProblems(edit.masks, elements, tabs.map(tab => tab.id));
   if (maskIssues.length) throw new Error(`The masks cannot be drawn: ${maskIssues.join('; ')}`);
   const masks = maskTrack(edit.masks, elements, map);
-  // Where the Scenario hid the Cursor, where typing hides it, and from when the camera heads back wide, in Final time.
-  const cursorHidden = cursorHiddenSpans([...edit.cursorHidden, ...hiddenWhileTyping({ pointer, events }, cursor)], t => map.outputAt(t), { duration: map.duration, endWide });
   const chrome = frame.chrome ? await loadChrome(frame.chrome, viewport.width) : null;
   // A Take that ever shows a second tab of the window draws its tabs from its first frame (ADR 0018).
   const strip = tabStrip({ tabs, events, viewport, favicons });
@@ -1153,6 +1151,9 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
   const switched = stripSwitches({ ...placed, shapes }, tabSpot), pressing = [...placed.events, ...switched.clicks];
   const glided = { pointer: switched.pointer, shapes: switched.shapes, events: pressing };
   const drawn = new Set(Object.keys(cursorSprites)), track = cursor && cursorTrack(glided, cursor);
+  // Where the Scenario hid the Cursor, where typing hides it (after the presses it draws, a tab's in the strip
+  // included), and from when the camera heads back wide, in Final time.
+  const cursorHidden = cursorHiddenSpans([...edit.cursorHidden, ...hiddenWhileTyping(glided, cursor)], t => map.outputAt(t), { duration: map.duration, endWide });
   const effect = clickEffect ? await loadClickEffect(clickEffect, cursor ? Object.fromEntries(Object.entries(cursor).filter(([key]) => !['ref', 'kind', 'url', 'files'].includes(key))) : {}) : null;
   const pressList = presses(pressing);
   const subtitleDrawing = burnsIn(subtitles) && cues.length ? await loadScreenDrawing(subtitles, 'Subtitles', stage) : null;
