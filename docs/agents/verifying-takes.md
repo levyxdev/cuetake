@@ -12,6 +12,8 @@ Tests cannot tell whether a camera eases, a click is seen whole or a Mask stays 
    "endCard": { "css": "end-card", "html": "<h1>Ship with Orbit</h1><code>app.orbit.dev</code><a>Start free</a>", "logo": "styles/logo.svg" }
    ```
 
+   Have a subagent read the frames and report what each beat shows, so the images stay out of your context; give it the Take's path, the seconds to check and each beat's comment.
+
    Done when every beat shows what its comment says.
 
 ## Camera
