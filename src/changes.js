@@ -1,8 +1,8 @@
 /**
  * What an action changed, as the Timeline's `change` events (`{ t, box, tab, after }`): the boxes the
- * camera can frame from the elements that changed. Kept apart from the page's probe (probe.js), which
- * finds what changed on a page and what to leave out before it, so that a Take of Apps can frame what
- * Accessibility finds changed by the same rule.
+ * camera can frame from the elements that changed. A page's probe (probe.js) finds what changed on a
+ * page and what to leave out; a Take of Apps finds it from what Accessibility told (appChangeEvents).
+ * Both frame it by the same rule (changeEvents).
  */
 
 /**
@@ -38,4 +38,76 @@ export function changedBoxes(boxes, view) {
   return merged
     .filter(b => Math.min(b.width, b.height) >= MIN_SIDE && b.width * b.height >= MIN_AREA && !whole(b))
     .sort((a, b) => a.y - b.y || a.x - b.x);
+}
+
+/** The kinds of event a change can follow. */
+export const ACTIONS = new Set(['click', 'drag', 'type', 'shortcut']);
+
+const overlap = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
+/**
+ * The `change` events of what changed together, `groups` (`{ t, after, boxes }`: when the group settled,
+ * the `t` of the action it followed, and the boxes of what changed, in the CSS pixels of `view`), each box
+ * covering what changed together (changedBoxes). What changed again after the same action, overlapping,
+ * as results drawn again for each key typed, is only its latest.
+ */
+export function changeEvents(groups, view) {
+  const found = [];
+  for (const { t, after, boxes } of groups.toSorted((a, b) => a.t - b.t)) {
+    for (const box of changedBoxes(boxes, view)) {
+      for (let i = found.length - 1; i >= 0; i--) if (found[i].after === after && overlap(found[i].box, box)) found.splice(i, 1);
+      found.push({ type: 'change', t, box, after });
+    }
+  }
+  return found;
+}
+
+/**
+ * The action among `actions` (click, drag, typing and Shortcut events, by time) a change at `t` follows:
+ * the one pressed then, else the last before it.
+ */
+export const actionAt = (actions, t) => actions.find(event => event.t <= t && t <= (event.end ?? event.t)) ?? actions.findLast(event => event.t <= t);
+
+/**
+ * What the actions of a Take of Apps changed, as `change` events in Desktop points (changeEvents), from
+ * `changed`, each element Accessibility told was created, or whose value or size changed (`{ t, id,
+ * settled, box }`: when, the element, so the same each time it changes, when its frame settled, and that
+ * frame), as a page's probe finds them: each follows the action pressed then, else the last before it,
+ * within CHANGE_WATCH_S, and before the pointer sets off for the next. Left out: the element acted on and
+ * what it holds (the click's or typing's `box`); what lies in a Dialog or menu the action opened or one
+ * opened after it (`openings`, the Timeline's `dialog` and `menu` events), or in a Dialog that closed before
+ * it settled, which no longer shows; what a Mask follows (`elements`,
+ * the Timeline's); what the App changed CHURN_CHANGES times in the CHURN_S before the action, as a clock;
+ * and what had not settled when Capture stopped, which the helper never tells of. An action's changes settle together:
+ * one settling before the next changed is a group of its own.
+ */
+export function appChangeEvents(changed = [], events = [], { openings = [], elements = [], view }) {
+  const CHANGE_WATCH_S = 10, CHURN_S = 3, CHURN_CHANGES = 2;
+  const actions = events.filter(event => ACTIONS.has(event.type)).toSorted((a, b) => a.t - b.t);
+  const within = (box, outer) => box.x >= outer.x - 1 && box.y >= outer.y - 1 && box.x + box.width <= outer.x + outer.width + 1 && box.y + box.height <= outer.y + outer.height + 1;
+  // Each box a Mask followed: an element's, or each line of a passage's.
+  const masked = elements.flatMap(element => element.boxes.flatMap(([, ...boxes]) => boxes.flatMap(box => Array.isArray(box[0]) ? box : [box])))
+    .map(([x, y, width, height]) => ({ x, y, width, height }));
+  const byAction = new Map();
+  for (const change of changed.toSorted((a, b) => a.t - b.t)) {
+    const action = actionAt(actions, change.t);
+    if (!action || change.t > action.t + CHANGE_WATCH_S) continue;
+    const next = actions.find(event => event.t > action.t);
+    if (next && change.t >= (next.setOff ?? next.t)) continue;
+    if (changed.filter(other => other.id === change.id && other.t >= action.t - CHURN_S && other.t < action.t).length >= CHURN_CHANGES) continue;
+    if (action.box && within(change.box, action.box)) continue;
+    if (openings.some(opening => within(change.box, opening.box) && (opening.t >= action.t || opening.end <= change.settled))) continue;
+    if (masked.some(box => overlap(box, change.box))) continue;
+    byAction.set(action, [...(byAction.get(action) ?? []), change]);
+  }
+  const groups = [];
+  for (const [action, changes] of byAction) {
+    let group = null;
+    for (const change of changes) {
+      if (group && change.t > group.t) { groups.push(group); group = null; }
+      group = { t: Math.max(group?.t ?? 0, change.settled), after: action.t, boxes: [...(group?.boxes ?? []), change.box] };
+    }
+    groups.push(group);
+  }
+  return changeEvents(groups, view);
 }

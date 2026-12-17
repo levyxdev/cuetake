@@ -13,6 +13,7 @@ import { createAppDirector } from './app-director.js';
 import { appLocators } from './app-locators.js';
 import { startDesktop } from './app-capture.js';
 import { desktopWarnings, windowOpenings } from './desktop.js';
+import { appChangeEvents } from './changes.js';
 import { collectTimeline } from './probe.js';
 import { isSelectAll } from './shortcuts.js';
 import { createEdit, DEFAULT_STYLE, evenSize, merge, withContent, withDefaults } from './edit.js';
@@ -250,14 +251,16 @@ export const appsOf = config => [config.app].flat().filter(Boolean);
 /**
  * The Timeline of a Take of Apps (ADR 0009) from `take` (the Apps, the Desktop's size in points as the
  * viewport, and its scale), what the helper saw (`stopped`: the duration, the Apps' windows over time,
- * the system cursor's shapes, each element the App focused, as `focused` events the camera follows, and
- * the frames of each masked element, `watched`) and what the Director noted: its pointer path and
- * input, since the App shows none of its own, focus targets, Lines, fast-forwards, Holds (`hold`), masks, scrolls, where the Cursor is hidden and where the Apps are heard, and the Dialogs and menus its windows show (desktop.js windowOpenings). Input the Director did not make never enters it. The Take has one
+ * the system cursor's shapes, each element the App focused, as `focused` events the camera follows, each
+ * element the Apps created or whose value or size changed, `changed`, and the frames of each masked
+ * element, `watched`) and what the Director noted: its pointer path and
+ * input, since the App shows none of its own, focus targets, Lines, fast-forwards, Holds (`hold`), masks, scrolls, where the Cursor is hidden and where the Apps are heard, the Dialogs and menus its windows show (desktop.js windowOpenings), and what each action changed (changes.js appChangeEvents). Input the Director did not make never enters it. The Take has one
  * Tab, its Desktop; positions are Desktop points.
  */
 export function desktopTimelineOf({ apps, viewport, scale }, stopped, notes) {
   // Each element a mask follows, with the boxes the helper read it at.
   const elements = (notes.elements ?? []).map(element => ({ ...element, boxes: stopped.watched?.find(watched => watched.id === element.id)?.boxes ?? [] }));
+  const openings = windowOpenings(stopped.windows, notes.events);
   return {
     schemaVersion: SCHEMA_VERSION, apps, viewport, scale, duration: stopped.duration,
     tabs: [{ id: 0, opener: null, opened: 0, closed: null, viewport, start: 0 }],
@@ -268,7 +271,7 @@ export function desktopTimelineOf({ apps, viewport, scale }, stopped, notes) {
       ...(notes.masks ?? []).map(mask => ({ type: 'mask', ...mask })), ...(notes.scrolls ?? []).map(span => ({ type: 'scroll', ...span })),
       ...(notes.hidden ?? []).map(span => ({ type: 'cursorHidden', ...span })), ...(notes.heard ?? []).map(span => ({ type: 'soundHeard', ...span })),
       ...(notes.held ?? []).map(span => ({ type: 'hold', ...span })),
-      ...windowOpenings(stopped.windows, notes.events).map(event => ({ ...event, tab: 0 })),
+      ...[...openings, ...appChangeEvents(stopped.changed, notes.events, { openings, elements, view: viewport })].map(event => ({ ...event, tab: 0 })),
     ].sort((a, b) => a.t - b.t),
   };
 }

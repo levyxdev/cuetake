@@ -1,7 +1,7 @@
 import { shortcutKeys, typesIn } from './shortcuts.js';
 import { contentOf } from './frames.js';
 import { isPassageMatch } from './masks.js';
-import { changedBoxes } from './changes.js';
+import { ACTIONS, actionAt, changeEvents } from './changes.js';
 
 /**
  * The Timeline probe. It records input exactly as the page receives it, so director actions and raw
@@ -276,7 +276,7 @@ function probe(contentOf, textField, passagePattern, passageLines) {
   // What an action changed: for CHANGE_WATCH_MS after each press, key and drop, the elements the page
   // adds, or whose attributes or text it changes, are gathered, and once their boxes have settled (as a
   // Dialog's, and with no button held) they are sent, each clipped to the frame, with the time of the
-  // action they followed (`after`); Node merges them into the boxes covering them (changeEvents). A later
+  // action they followed (`after`); Node merges them into the boxes covering them (pageChangeEvents). A later
   // action takes what changes after it. Left out: the control acted on and what it holds, which the camera
   // already has; a Dialog or menu the action opened, and what it holds; what a Mask follows; what no
   // longer shows; and what the page changes on its own. That is what it changes as it handles the pointer
@@ -649,33 +649,19 @@ function openedEvents({ seen, openings, closings }, t, startedAtMs) {
   });
 }
 
-/** The kinds of event a change can follow. */
-const ACTIONS = new Set(['click', 'drag', 'type', 'shortcut']);
-
-const overlap = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
-
 /**
  * What the probe saw actions change (placeRecords `changes`) from `startedAtMs`, as the Timeline's
- * `change` events, `{ type, t, box, after }`, timed by `t` (epoch ms to seconds of the Take) once settled:
- * each a box covering what changed together in `view`, the Tab's viewport (changedBoxes), and `after` the
- * `t` of the click, drag, typing or Shortcut among `events` it followed: the one pressed then, else the
- * typing under way then, else the last before it. What changed again after the same action, overlapping, as results drawn again for each
- * key typed, is only its latest. Changes settled after `finishedAtMs`, when the Scenario finished, are left
- * out: the Take ends before they could be seen, and CueTake's own poster screenshot changes the page then.
+ * `change` events (changes.js changeEvents), timed by `t` (epoch ms to seconds of the Take) once settled,
+ * in `view`, the Tab's viewport, and `after` the `t` of the click, drag, typing or Shortcut among `events`
+ * it followed: the one pressed at that moment, else the one under way then, else the last before it.
+ * Changes settled after `finishedAtMs`, when the Scenario finished, are left out: the Take ends before
+ * they could be seen, and CueTake's own poster screenshot changes the page then.
  */
-function changeEvents(changes, events, t, { startedAtMs, finishedAtMs, view }) {
+function pageChangeEvents(changes, events, t, { startedAtMs, finishedAtMs, view }) {
   const actions = events.filter(event => ACTIONS.has(event.type)).sort((a, b) => a.t - b.t);
-  const actionAt = after => actions.find(event => event.t === after)
-    ?? actions.find(event => event.t <= after && after <= (event.end ?? event.t)) ?? actions.findLast(event => event.t <= after);
-  const found = [];
-  for (const change of changes.filter(change => change.after >= startedAtMs && change.ms <= finishedAtMs).sort((a, b) => a.ms - b.ms)) {
-    const after = actionAt(t(change.after))?.t ?? t(change.after);
-    for (const box of changedBoxes(change.boxes, view)) {
-      for (let i = found.length - 1; i >= 0; i--) if (found[i].after === after && overlap(found[i].box, box)) found.splice(i, 1);
-      found.push({ type: 'change', t: t(change.ms), box, after });
-    }
-  }
-  return found;
+  const after = ms => (actions.find(event => event.t === t(ms)) ?? actionAt(actions, t(ms)))?.t ?? t(ms);
+  return changeEvents(changes.filter(change => change.after >= startedAtMs && change.ms <= finishedAtMs)
+    .map(change => ({ t: t(change.ms), after: after(change.after), boxes: change.boxes })), view);
 }
 
 /** The records that place a Dialog or a menu: what links each frame to its parent and where each iframe sat, and the openings and closings themselves. */
@@ -707,7 +693,7 @@ export function openedSoFar(page, startedAtMs) {
  * page showed is a `dialog` event from when it settled until it closed, and each menu or list a press
  * opened beside it a `menu` event (openedEvents). What each click, drag, typing and Shortcut changed on
  * the page is a `change` event per box, once settled, until `finishedAtMs`, when the Scenario finished
- * (changeEvents).
+ * (pageChangeEvents).
  */
 export async function collectTimeline(page, startedAtMs, finishedAtMs = Infinity) {
   const collector = collectors.get(page);
@@ -741,7 +727,7 @@ export async function collectTimeline(page, startedAtMs, finishedAtMs = Infinity
   }
   const view = page.viewportSize() ?? await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
   events.push(...typing, ...openedEvents(raw, t, startedAtMs));
-  events.push(...changeEvents(raw.changes, events, t, { startedAtMs, finishedAtMs, view }));
+  events.push(...pageChangeEvents(raw.changes, events, t, { startedAtMs, finishedAtMs, view }));
   const before = raw.shapes.filter(([ms]) => ms < startedAtMs).at(-1);
   const shapes = [...(before ? [[0, before[1]]] : []), ...raw.shapes.filter(([ms]) => ms >= startedAtMs).map(([ms, shape]) => [t(ms), shape])];
   const times = list => [...new Set(list.filter(ms => ms >= startedAtMs).map(t))];

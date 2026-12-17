@@ -140,6 +140,7 @@ const FOCUS_AFTER_CLICK = 1;
  * or drag with `setOff`, when the Cursor set off for it, where the Timeline has one, and each menu or
  * list that opened beside a click (`menu`), `beside` it, a Target to read from as it opened (final-camera.js),
  * and what an action changed on the page (`change`), a `change` read `after` that action (final-camera.js),
+ * focus an App moved on its own marked `moved`, since it is no action a change follows,
  * and the end of each glide of the Cursor with no press after it, a hover or a move (`glide`, its `box`
  * the hovered element's or the point it came to, at `t` when it came to rest, with its `setOff`), a `glide`
  * the View is to show (final-camera.js), except those made inside a `wide` window ({ start, end } seconds) or changed by an action with `focus: false`, and
@@ -157,7 +158,8 @@ export function cameraTargets(timeline, focus, wide = []) {
     const tab = event.tab === undefined ? {} : { tab: event.tab }, text = event.fontSize === undefined ? {} : { fontSize: event.fontSize };
     const setOff = event.setOff === undefined ? {} : { setOff: event.setOff };
     if (event.type === 'focused' && byClick(event)) return [];
-    if ((event.type === 'click' || event.type === 'focused') && event.box) return [{ t: event.t, box: event.box, ...text, ...tab, ...setOff }];
+    if (event.type === 'click' && event.box) return [{ t: event.t, box: event.box, ...text, ...tab, ...setOff }];
+    if (event.type === 'focused' && event.box) return [{ t: event.t, box: event.box, ...text, ...tab, moved: true }];
     if (event.type === 'type' && event.box) return [{ t: event.t, box: event.box, until: event.end, ...text, ...tab }];
     if (event.type === 'drag') {
       const x = Math.min(event.from.x, event.to.x), y = Math.min(event.from.y, event.to.y);

@@ -26,11 +26,12 @@ const OPENING = 0.01;
  * kind of event, none with a camera rule of its own:
  * - to read: each click, typing, drag and focus an App moved (`targets`, the Edit's camera targets),
  *   from when the Cursor set off for it, or `lead` before it, until READ_FOR after it is done, or, once
- *   it is done, until the next such action starts; each menu that opened beside a click from as it opened;
+ *   it is done, until the next such action starts, or the Dialog it closed is gone; each menu that opened beside a click from as it opened;
  *   what an action changed (`change`), its text taken to be the size of the action's, for READ_FOR
  *   from as it shows, beside the action where one View reads both (readTogether), else from when the
- *   action is no longer read, so the camera moves to it after the action, for READ_FOR once it can be
- *   there, either way no longer than until the next action starts or the page changes whole, and a far
+ *   action, and focus the App moved since, are no longer read, so the camera moves to it after them, for
+ *   READ_FOR once it can be there, either way no longer than until the Director's next action starts
+ *   (focus the App moves on its own is none), a Dialog shows or the page changes whole, and a far
  *   one left out where that leaves less than FAR_READ to read it;
  * - to show: the end of each glide of the Cursor nothing is pressed after (`glide`, a hover or a move),
  *   from when the Cursor set off for it until GLIDE_READ after it, or until the next action starts,
@@ -70,7 +71,7 @@ function targetsOf({ targets, dialogs, pressed, shownTabs, scrolls }, bounds, ca
   const own = ({ tab, fontSize, zoom }) => ({ ...(tab !== undefined && { tab }), ...(fontSize !== undefined && { fontSize }), ...(zoom !== undefined && { zoom }) });
 
   const actions = targets.filter(target => !target.still && !target.change && !target.glide).map(target => ({
-    kind: target.beside ? 'menu' : 'action', need: 'read', t: target.t, done: target.until ?? target.t, box: target.box, ...own(target),
+    kind: target.beside ? 'menu' : 'action', need: 'read', t: target.t, done: target.until ?? target.t, box: target.box, ...own(target), ...(target.moved && { moved: true }),
     start: Math.max(target.beside ? target.t : target.setOff ?? target.t - lead, pressedBefore(target.t)),
     end: Math.min((target.until ?? target.t) + READ_FOR, hiddenAt(target.tab, target.t)),
   }));
@@ -80,6 +81,12 @@ function targetsOf({ targets, dialogs, pressed, shownTabs, scrolls }, bounds, ca
     if (next) action.end = Math.min(action.end, Math.max(next.start, action.done));
   }
   const seen = dialogsSeen(dialogs, pressed);
+  // A click that closes the Dialog it was on, as OK does, is read no longer than the Dialog shows.
+  for (const action of actions) {
+    const closed = seen.find((dialog, i) => dialog.closed !== undefined && action.kind === 'action' && action.t >= dialogs[i].start && action.t <= dialogs[i].end
+      && (action.tab ?? 0) === (dialog.tab ?? 0) && overlaps(action.box, dialog.box) && dialog.closed < action.end)?.closed;
+    if (closed !== undefined) action.end = Math.max(action.done, closed);
+  }
   const changes = [
     ...shownTabs.navigations.map(navigation => whole('navigation', navigation.start, wideFor(navigation, camera).end)),
     ...shownTabs.switched.map(t => whole('switch', t, Math.min(wideFor({ start: t, end: t }, camera).end, ...actions.filter(action => action.start > t).map(action => action.start)))),
@@ -91,15 +98,21 @@ function targetsOf({ targets, dialogs, pressed, shownTabs, scrolls }, bounds, ca
   // View reads both, else once the action has been read, lengthened by the time the camera takes to move
   // there; a far one the camera could not read for FAR_READ before then is left out. It follows the
   // action pressed at `after`, or else the last one before, such as the typing an Enter ended, and its
-  // text is taken to be the size of that action's.
+  // text is taken to be the size of that action's. Focus an App moves on its own, as when a Dialog closes,
+  // is no action the change follows nor cuts it short, as the Director's next action does: the change is
+  // read once that focus has been read, until a Dialog shows.
   const results = targets.filter(target => target.change).map(target => {
-    const action = actions.findLast(action => action.kind === 'action' && action.t <= target.after + 1e-6);
+    const pressed = actions.filter(action => action.kind === 'action' && !action.moved);
+    const action = pressed.findLast(action => action.t <= target.after + 1e-6);
     const change = { ...target, ...(target.fontSize === undefined && action?.fontSize !== undefined && { fontSize: action.fontSize }) };
-    const far = action && !readTogether(action, change, bounds, camera, textScale);
-    const start = Math.max(change.t, pressedBefore(change.t), far ? action.end : -Infinity);
-    const travel = far ? moveSeconds(camera, aimOf(ownView(action, bounds, camera, textScale), bounds), aimOf(ownView(change, bounds, camera, textScale), bounds), bounds) : 0;
-    const next = Math.min(Infinity, ...actions.filter(other => other.kind === 'action' && other.t > change.after).map(other => other.start));
-    const end = Math.min(start + travel + READ_FOR, next, changedAfter(change.t), hiddenAt(change.tab, change.t));
+    // Read after what is read before it: the action, and focus the App moved since, whichever is read last.
+    const last = action && [action, ...actions.filter(other => other.moved && other.t > action.t && other.t <= change.t)].reduce((a, b) => b.end > a.end ? b : a);
+    const far = last && !readTogether(last, change, bounds, camera, textScale);
+    const start = Math.max(change.t, pressedBefore(change.t), far ? last.end : -Infinity);
+    const travel = far ? moveSeconds(camera, aimOf(ownView(last, bounds, camera, textScale), bounds), aimOf(ownView(change, bounds, camera, textScale), bounds), bounds) : 0;
+    const next = Math.min(Infinity, ...pressed.filter(other => other.t > change.after).map(other => other.start));
+    const shows = Math.min(Infinity, ...dialogs.filter(dialog => dialog.start > change.t && (dialog.tab ?? 0) === (change.tab ?? 0)).map(dialog => dialog.start));
+    const end = Math.min(start + travel + READ_FOR, next, shows, changedAfter(change.t), hiddenAt(change.tab, change.t));
     return { kind: 'change', need: 'read', t: change.t, box: change.box, ...own(change), start, end: far && end - start - travel < FAR_READ ? start : Math.max(start, end) };
   });
   // Each Dialog takes at most two moves (dialogHold): framed from the View of the action still read as it

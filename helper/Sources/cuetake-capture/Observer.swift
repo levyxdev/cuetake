@@ -6,6 +6,8 @@ import CoreMedia
  * What the helper observes during a Take besides the frames (ADR 0009), from `begin` to `end`:
  * - the system cursor's shape, polled at the capture rate (CursorShapes);
  * - each element an App of the Take focuses, through an AXObserver per App, as a focus target for the camera;
+ * - each element an App creates, or whose value or size it changes, through the same AXObserver, with its frame
+ *   once it settled, which Node turns into what an action changed (changes.js appChangeEvents);
  * - the frames of the elements masks follow, and the line boxes of the passages, read at the capture rate;
  * - input the Director did not make, through a listen-only event tap that tells events apart by the
  *   process that posted them. That input never enters the Timeline; `verify` warns about it.
@@ -36,6 +38,14 @@ final class Observer {
   private var previous: CGPoint
   private var shapeLog: [[Any]] = []
   private var focusLog: [[String: Any]] = []
+  /** An element an App changed, waiting for its frame to settle: when it changed first, its last frame and since when it held. */
+  private struct Pending { let id: Int; let t: Double; var frame: CGRect?; var since: Double }
+  // Read and written under the lock: an id per element an App changed, those settling, and those settled.
+  private var changedIds: [AXUIElement: Int] = [:]
+  private var pending: [AXUIElement: Pending] = [:]
+  // The value each element had when it last told of a change to it.
+  private var values: [AXUIElement: String] = [:]
+  private var changeLog: [[String: Any]] = []
   private var watching: [Int: Watch] = [:]
   private var generation = 0
   private var boxLog: [Int: [[Any]]] = [:]
@@ -65,12 +75,15 @@ final class Observer {
     lock.lock(); self.zero = zero; lock.unlock()
     for pid in pids {
       var created: AXObserver?
-      guard AXObserverCreate(pid, { _, element, _, refcon in
-        Unmanaged<Observer>.fromOpaque(refcon!).takeUnretainedValue().focused(element)
+      guard AXObserverCreate(pid, { _, element, notification, refcon in
+        let observer = Unmanaged<Observer>.fromOpaque(refcon!).takeUnretainedValue()
+        if notification as String == kAXFocusedUIElementChangedNotification { observer.focused(element) } else { observer.changed(element, notification as String) }
       }, &created) == .success, let created else { continue }
       let app = AXUIElementCreateApplication(pid)
       AXUIElementSetMessagingTimeout(app, 0.25)
-      AXObserverAddNotification(created, app, kAXFocusedUIElementChangedNotification as CFString, Unmanaged.passUnretained(self).toOpaque())
+      for notification in [kAXFocusedUIElementChangedNotification] + Observer.changes {
+        AXObserverAddNotification(created, app, notification as CFString, Unmanaged.passUnretained(self).toOpaque())
+      }
       CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(created), .defaultMode)
       observers.append(created)
     }
@@ -90,7 +103,7 @@ final class Observer {
     lock.lock(); defer { lock.unlock() }
     if let tapLoop { CFRunLoopStop(tapLoop) }
     zero = .nan
-    return ["shapes": shapeLog, "focused": focusLog, "otherInput": otherLog,
+    return ["shapes": shapeLog, "focused": focusLog, "changed": changeLog, "otherInput": otherLog,
             "watched": boxLog.keys.sorted().map { ["id": $0, "boxes": boxLog[$0]!] }]
   }
 
@@ -113,8 +126,9 @@ final class Observer {
 
   private func sample() {
     // The moment of this sample, before the reads, any of which may wait on a busy App.
-    lock.lock(); let at = pointer, before = previous, watched = watching, moment = elapsed(); lock.unlock()
+    lock.lock(); let at = pointer, before = previous, watched = watching, moment = elapsed(), settling = pending; lock.unlock()
     guard let t = moment else { return }
+    let frames = Dictionary(uniqueKeysWithValues: settling.keys.map { ($0, AX.frame($0)) })
     // The system cursor shows what lies under the real pointer, so it stands for the Cursor only while the real pointer
     // is where the Director put it (or still on its way there); once a person moved it away, infer what lies under the Director's.
     let real = CGEvent(source: nil)?.location
@@ -133,6 +147,7 @@ final class Observer {
     lock.lock(); defer { lock.unlock() }
     guard !zero.isNaN else { return }
     if shapeLog.last?[1] as? String != shape { shapeLog.append([shapeLog.isEmpty ? 0 : t, shape]) }
+    settle(frames, at: t)
     for (id, found) in boxes {
       // Elements the Director replaced while they were read are not logged: the next sample reads what replaced them.
       guard watching[id]?.generation == read[id]?.generation else { continue }
@@ -157,6 +172,52 @@ final class Observer {
     guard let t = elapsed() else { return }
     if let last = focusLog.last, last["box"] as? [String: Double] == box, last["role"] as? String == role { return }
     focusLog.append(["t": t, "box": box, "role": role].merging(fontSize.map { ["fontSize": $0] } ?? [:]) { a, _ in a })
+  }
+
+  // MARK: What the Apps changed
+
+  /** The notifications that tell an element was created, or its value or size changed. */
+  private static let changes = [kAXCreatedNotification, kAXValueChangedNotification, kAXResizedNotification]
+  // Seconds an element's frame holds for it to count as settled, and the longest it is waited for.
+  private static let settleSeconds = 0.3, settleAtMost = 3.0
+  // Elements settling at once beyond which further changes are dropped, so a busy App cannot stall the sampler.
+  private static let mostPending = 200
+
+  /**
+   * Notes an element an App changed, on the main thread; its frame is read as it settles (`settle`). A value it tells
+   * changed to what it already was, as a popup an App sets again on each key typed, is no change.
+   */
+  private func changed(_ element: AXUIElement, _ notification: String) {
+    AXUIElementSetMessagingTimeout(element, 0.1)
+    let value = notification == kAXValueChangedNotification ? AX.value(element, kAXValueAttribute).map { "\($0)" } : nil
+    lock.lock(); defer { lock.unlock() }
+    if let value {
+      let was = values[element]
+      values[element] = value
+      if was == value { return }
+    }
+    guard let t = elapsed(), pending[element] == nil, pending.count < Observer.mostPending else { return }
+    let id = changedIds[element] ?? changedIds.count
+    changedIds[element] = id
+    pending[element] = Pending(id: id, t: t, frame: nil, since: t)
+  }
+
+  /**
+   * Logs each changed element whose frame, read in `frames` at `t`, has held `settleSeconds`, as `{ t, id, settled, box }`
+   * in Desktop points, `t` when it changed and `id` the same each time the element changes; one the App removed, or
+   * whose frame never settled, is dropped. Call under the lock.
+   */
+  private func settle(_ frames: [AXUIElement: CGRect?], at t: Double) {
+    for (element, frame) in frames {
+      guard var entry = pending[element] else { continue }
+      guard let frame, t - entry.t <= Observer.settleAtMost else { pending[element] = nil; continue }
+      if entry.frame != frame { entry.frame = frame; entry.since = t; pending[element] = entry; continue }
+      guard t - entry.since >= Observer.settleSeconds else { continue }
+      pending[element] = nil
+      guard frame.width > 0, frame.height > 0, frame.intersects(desktop) else { continue }
+      let r = inDesktop(frame)
+      changeLog.append(["t": entry.t, "id": entry.id, "settled": t, "box": ["x": r[0], "y": r[1], "width": r[2], "height": r[3]]])
+    }
   }
 
   // MARK: Other input, on the tap's own thread

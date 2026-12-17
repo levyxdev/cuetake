@@ -347,7 +347,7 @@ test('the camera\'s targets are the observed clicks, typing and drags, except du
   // Each keeps the size of its text, for the camera to zoom only as far as it needs.
   expect(cameraTargets(timeline, [])).toEqual([
     { t: 1, box, fontSize: 14 }, { t: 2, box, until: 3, fontSize: 16 }, { t: 4, box: { x: 10, y: 10, width: 40, height: 30 }, until: 5, fontSize: 12 },
-    { t: 6, box: small(200, 200), fontSize: 13 },
+    { t: 6, box: small(200, 200), fontSize: 13, moved: true },
   ]);
   expect(cameraTargets(timeline, [], [{ start: 1.5, end: 4.5 }]).map(target => target.t)).toEqual([1, 6]);
   // What an action changed is a target to read after it, unless the action was one with `focus: false`.
@@ -751,6 +751,33 @@ test('what a click changed far from it is read after the click, in a View of its
   expect(holdsWhole(take.crop(rested.start + 0.2), row)).toBe(true);
   // Without the change, the camera rests on nothing zoomed but the click.
   expect(filmed([clickOn(reportButton, 3)], { duration: 12 }).final.plan.rests.filter(rest => rest.view.zoom > 1).length).toBe(1);
+});
+
+test('focus an App moves on its own as a Dialog closes does not cut short what the click changed', () => {
+  // OK closes a Dialog; the App gives focus back to its editor on its own, then the result shows in a pane far below.
+  const editor = { x: 0, y: 80, width: 1440, height: 30 }, result = { x: 0, y: 700, width: 900, height: 120 };
+  const events = [clickOn(reportButton, 3), { type: 'focused', t: 3.3, box: editor, role: 'AXTextArea', fontSize: 16, tab: 0 }, { type: 'change', t: 3.4, box: result, after: 3, tab: 0 }];
+  const take = filmed(events, { duration: 12 });
+  // Read once the click and the focus have been read, in a View of its own.
+  expect(take.final.plan.targets.find(target => target.kind === 'change')).toMatchObject({ start: 4.3 });
+  const rested = take.final.plan.rests.find(rest => rest.targets.some(target => target.kind === 'change'));
+  expect(holdsWhole(take.crop(rested.start + 0.2), result) && take.zoom(rested.start + 0.2) > 1.05).toBe(true);
+  expect(take.report().unseen.targets.find(target => target.t === 3.4)?.seconds ?? 0).toBeLessThan(0.2);
+  // The Director's own next action, as the Cursor sets off for it, still leaves no time to read it.
+  const cut = filmed([...events, clickOn(reportButton, 4.5)], { duration: 12 }).final.plan.targets.find(target => target.kind === 'change');
+  expect(!cut || cut.end <= cut.start).toBe(true);
+});
+
+test('a click that closes its Dialog is read no longer than the Dialog shows, so what it changed is read after it', () => {
+  // OK on a Dialog closes it at 3.2; the result shows far below at 3.4; the next click sets off at 5.2.
+  const dialog = { x: 500, y: 300, width: 400, height: 200 }, ok = { x: 800, y: 450, width: 80, height: 30 }, result = { x: 100, y: 700, width: 500, height: 80 };
+  const events = [{ type: 'dialog', t: 1, end: 3.2, box: dialog, tab: 0 }, clickOn(ok, 3), { type: 'change', t: 3.4, box: result, after: 3, tab: 0 }, clickOn(reportButton, 6.4)];
+  const take = filmed(events, { duration: 12 });
+  expect(take.final.plan.targets.find(target => target.kind === 'action' && target.t === 3).end).toBeLessThan(3.5);
+  const change = take.final.plan.targets.find(target => target.kind === 'change');
+  expect(change.end).toBeGreaterThan(change.start);
+  const rested = take.final.plan.rests.find(rest => rest.targets.some(target => target.kind === 'change'));
+  expect(holdsWhole(take.crop(rested.start + 0.1), result)).toBe(true);
 });
 
 test('what an Enter after typing changed follows the typing; a far change with no time to read before the next action is left out', () => {
@@ -4081,6 +4108,28 @@ test('in a Take of Apps, a window Accessibility names a sheet, a dialog window o
   ]);
 });
 
+test('a Take of Apps records what each action changed as `change` events, leaving out the control, a Dialog it opened, what no longer shows, a Mask, a clock and the hover', () => {
+  const sheet = { id: 12, layer: 0, x: 300, y: 28, width: 600, height: 260, radius: 10, dialog: 'sheet' };
+  const windows = [{ t: 0, shown: [appWindow] }, { t: 4.2, shown: [appWindow, sheet] }, { t: 6, shown: [appWindow] }];
+  const field = { x: 100, y: 100, width: 400, height: 30 }, result = { x: 100, y: 500, width: 400, height: 80 };
+  const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], elements: [{ id: 0, name: 'secret' }], events: [
+    { type: 'type', t: 1, end: 2, box: field }, { type: 'click', t: 3, end: 3.05, x: 900, y: 120, box: small(900, 120) },
+    { type: 'shortcut', t: 4, keys: ['Meta', 'S'] }, { type: 'click', t: 7, end: 7.05, x: 600, y: 400, box: small(600, 400), setOff: 6.5 },
+  ] };
+  const clock = (t, settled) => ({ t, id: 9, settled, box: { x: 1000, y: 700, width: 80, height: 20 } });
+  const changed = [
+    { t: 1.1, id: 1, settled: 1.4, box: field },                                  // the field typed into
+    clock(0.2, 0.5), clock(0.7, 1), clock(1.5, 1.8), clock(2.5, 2.8), clock(3.5, 3.8), // a clock, changing on its own
+    { t: 3.1, id: 2, settled: 3.5, box: result }, { t: 3.2, id: 3, settled: 3.6, box: { x: 100, y: 590, width: 400, height: 20 } }, // what the click changed, together
+    { t: 4.3, id: 4, settled: 4.6, box: { x: 320, y: 60, width: 300, height: 30 } }, // inside the sheet ⌘S opened
+    { t: 4.4, id: 5, settled: 4.7, box: { x: 700, y: 600, width: 100, height: 20 } }, // what a Mask follows
+    { t: 6.6, id: 6, settled: 6.9, box: { x: 100, y: 300, width: 200, height: 40 } }, // a tooltip as the pointer sets off for the next click
+    { t: 7.1, id: 7, settled: 7.4, box: { x: 320, y: 100, width: 300, height: 30 } }, // the field of the sheet, which closed before the click
+  ];
+  const timeline = desktopTimelineOf({ apps: [{ path: 'com.apple.TextEdit', args: [] }], viewport: desktopViewport, scale: 2 }, { duration: 8, windows, changed, watched: [{ id: 0, boxes: [[0, [700, 600, 100, 20]]] }] }, notes);
+  expect(timeline.events.filter(event => event.type === 'change')).toEqual([{ type: 'change', t: 3.6, box: { x: 100, y: 500, width: 400, height: 110 }, after: 3, tab: 0 }]);
+});
+
 test('an App\'s Dialog that grows in is boxed where its window settled, and settling until then during the Take', () => {
   const dialog = (t, width, height) => ({ t, shown: [appWindow, { id: 14, layer: 0, x: 600 - width / 2, y: 380 - height / 2, width, height, radius: 10, dialog: 'dialog' }] });
   const windows = [{ t: 0, shown: [appWindow] }, dialog(1.2, 300, 200), dialog(1.25, 400, 260), dialog(1.3, 420, 280), { t: 4, shown: [appWindow] }];
@@ -4716,7 +4765,7 @@ test('a Take of Apps draws the Cursor in the shape the helper saw, and the camer
   expect(timeline.events).toEqual([{ type: 'focused', t: 2, box: findField, role: 'AXTextField', tab: 0 }]);
   // The focused element is an automatic camera target, as a click is: a d.focus shot replaces it within its span.
   const app = scenarioSchema.parse({ name: 'notes', app: { path: 'com.apple.TextEdit' } });
-  expect(createEdit(app, timeline, []).camera.targets).toEqual([{ t: 2, box: findField, tab: 0 }]);
+  expect(createEdit(app, timeline, []).camera.targets).toEqual([{ t: 2, box: findField, tab: 0, moved: true }]);
   const chosen = { t: 1.8, until: 3, box: { x: 0, y: 0, width: 400, height: 300 }, tab: 0 };
   const { camera } = createEdit(app, timeline, [chosen]);
   const { plan } = finalCamera({ ...timeline, pointer: [] }, withDefaults({ camera }), timeMap([], 10), { textScale: 1 });
