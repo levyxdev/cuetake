@@ -25,7 +25,7 @@ import * as MB from '/mediabunny.js';
 import { headsAt } from '/camera.js';
 import { finalCamera } from '/final-camera.js';
 import { cameraReport } from '/camera-report.js';
-import { cursorHiddenAt, cursorHiddenSpans, cursorTrack, drawnShape, presses, sparksAt } from '/cursor.js';
+import { cursorHiddenAt, cursorHiddenSpans, cursorTrack, hiddenWhileTyping, drawnShape, presses, sparksAt } from '/cursor.js';
 import { layout, windowBox, pageBox, unitOf, outputSize, cameraStage, zoomArea, cameraView, onScreen as screenAt, cueOnTop, previewSheet, brandColor, accentColor } from '/stage.js';
 import { burnsIn } from '/narration.js';
 import { keycapTrack } from '/shortcuts.js';
@@ -1039,8 +1039,8 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
   const maskIssues = maskProblems(edit.masks, elements, tabs.map(tab => tab.id));
   if (maskIssues.length) throw new Error(`The masks cannot be drawn: ${maskIssues.join('; ')}`);
   const masks = maskTrack(edit.masks, elements, map);
-  // Where the Scenario hid the Cursor, and from when the camera heads back wide, in Final time.
-  const cursorHidden = cursorHiddenSpans(edit.cursorHidden, t => map.outputAt(t), { duration: map.duration, endWide });
+  // Where the Scenario hid the Cursor, where typing hides it, and from when the camera heads back wide, in Final time.
+  const cursorHidden = cursorHiddenSpans([...edit.cursorHidden, ...hiddenWhileTyping({ pointer, events }, cursor)], t => map.outputAt(t), { duration: map.duration, endWide });
   const chrome = frame.chrome ? await loadChrome(frame.chrome, viewport.width) : null;
   // A Take that ever shows a second tab of the window draws its tabs from its first frame (ADR 0018).
   const strip = tabStrip({ tabs, events, viewport, favicons });
@@ -1182,7 +1182,7 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
   const cameraMoved = (from, to) => Math.max(...corners.map(c => apart(onScreen([(c[0] - stage.width / 2) / to.zoom + to.x, (c[1] - stage.height / 2) / to.zoom + to.y], from), c)));
   /** The Cursor's point, scale and shape at Final time `time`, heading back to the Loop's start as it ends; null before the first pointer sample. */
   const pointed = time => track && track.at(map.sourceAt(time)), pointerAt = loop ? loopCursor(loop, pointed) : pointed;
-  /** How hidden the Cursor is at Final time `t`, where the Scenario hid it and as the Final or the Loop ends. */
+  /** How hidden the Cursor is at Final time `t`, where the Scenario or typing hid it and as the Final or the Loop ends. */
   const hiddenAt = loop ? loopHidden(loop, t => cursorHiddenAt(cursorHidden, t), pointed) : t => cursorHiddenAt(cursorHidden, t);
   /** The Cursor at Final time `time` under `view`, as the compositor places it, with its tip in stage pixels; null before the first pointer sample. */
   const cursorAt = (time, view) => {

@@ -16,9 +16,10 @@ export const evenSize = z.number().int().min(240).max(7680).refine(n => n % 2 ==
 /** Times are seconds except clickEffect.duration, which is milliseconds; geometry is CSS pixels. */
 export const DEFAULT_STYLE = {
   // The Cursor shrinks to `press` while a button is held; `false` turns that off. It takes a shape only
-  // once the page has asked for it `settle` seconds or at a press; 0 shows every shape. A click shows on
-  // the Cursor, so no click effect is drawn unless named.
-  cursor: { draw: 'arrow', size: 24, color: '#ffffff', press: 0.8, settle: SETTLE },
+  // once the page has asked for it `settle` seconds or at a press; 0 shows every shape. It fades out while
+  // a field is typed into and back in before the pointer next moves; `hideWhileTyping: false` keeps it
+  // (cursor.js). A click shows on the Cursor, so no click effect is drawn unless named.
+  cursor: { draw: 'arrow', size: 24, color: '#ffffff', press: 0.8, settle: SETTLE, hideWhileTyping: true },
   clickEffect: false,
   // A short, quiet sound as each press goes down (click-sound.js): CueTake's own click, or the file `src`
   // names, at `volume`. `false` plays none.

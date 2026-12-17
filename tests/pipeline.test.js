@@ -8,7 +8,7 @@ import { captureSeconds } from '../src/tab-capture.js';
 import { drawsWithGpu } from '../src/environment.js';
 import { fitZoom, viewAt, zoomSegments, cameraTrack, headsAt, intents, settleSeconds, moveSeconds, pageBounds, aimOf, wideFor } from '../src/camera.js';
 import { cameraTargets, cameraOf, createEdit, DEFAULT_STYLE, withDefaults, addressBar, addressOf, merge } from '../src/edit.js';
-import { pointerAt, presses, sparksAt, heldSpans, pressScale, shapeAt, drawnShape, cursorTrack, cursorHiddenSpans, cursorHiddenAt, afterPress, PRESS_OUT } from '../src/cursor.js';
+import { pointerAt, presses, sparksAt, heldSpans, pressScale, shapeAt, drawnShape, cursorTrack, cursorHiddenSpans, cursorHiddenAt, hiddenWhileTyping, afterPress, PRESS_OUT } from '../src/cursor.js';
 import { random, reachMs, reach, landing, pauseMs, typingDelays, scrollMs } from '../src/motion.js';
 import { atShortSide, layout, windowBox, zoomArea, cameraStage, cameraView, onScreen, cueOnTop, brandHue, brandColor, accentColor, previewSheet } from '../src/stage.js';
 import { draw as drawSubtitles } from '../src/styles/subtitles.js';
@@ -598,6 +598,46 @@ test('the Cursor fades out over 0.3 s where it is hidden, back in before it show
   const ending = cursorHiddenSpans([], t => t, { duration: 12, endWide: 1.5 });
   expect(cursorHiddenAt(ending, 10.4)).toBe(0);
   expect(cursorHiddenAt(ending, 10.8)).toBe(1);
+});
+
+test('typing hides the Cursor from its start until the pointer next moves, fading as a hidden Cursor does', () => {
+  // The pointer glides to the field by 1 s, rests while each key is typed from 3 s, and sets off again at 6 s.
+  const pointer = [[0, 10, 10], [1, 100, 100], [3, 100, 100], [6, 100, 100], [6.5, 300, 300]];
+  const events = [{ type: 'type', t: 3, end: 3, box: { x: 80, y: 90, width: 200, height: 24 } }, { type: 'type', t: 3.2, end: 3.2, box: { x: 80, y: 90, width: 200, height: 24 } }];
+  const typing = hiddenWhileTyping({ pointer, events }, DEFAULT_STYLE.cursor);
+  expect(typing).toEqual([{ start: 3, end: 6 }]);
+  const spans = cursorHiddenSpans(typing, t => t, { duration: 10, endWide: 1.5 });
+  expect(cursorHiddenAt(spans, 2.9)).toBe(0);
+  expect(cursorHiddenAt(spans, 3.15)).toBeCloseTo(0.5, 9);
+  expect(cursorHiddenAt(spans, 5)).toBe(1);
+  expect(cursorHiddenAt(spans, 5.85)).toBeCloseTo(0.5, 9);
+  expect(cursorHiddenAt(spans, 6)).toBe(0);
+  // A pointer that never moves again keeps the Cursor hidden to the end.
+  expect(hiddenWhileTyping({ pointer: pointer.slice(0, 3), events }, DEFAULT_STYLE.cursor)).toEqual([{ start: 3 }]);
+  // The probe samples the pointer only while it moves: from the click it rests with no samples until its next glide's first.
+  expect(hiddenWhileTyping({ pointer: [[0.5, 10, 10], [0.516, 50, 50], [1, 100, 100], [6.016, 104, 102], [6.032, 120, 110]], events }, DEFAULT_STYLE.cursor)).toEqual([{ start: 3, end: 6.016 }]);
+  // A Take of Apps whose pointer never moved hides it to the end, though it never showed.
+  expect(hiddenWhileTyping({ pointer: [], events }, DEFAULT_STYLE.cursor)).toEqual([{ start: 3 }]);
+  // Moving to another Tab is a move.
+  expect(hiddenWhileTyping({ pointer: [[1, 100, 100, 0], [5, 100, 100, 0], [5.1, 100, 100, 1]], events }, DEFAULT_STYLE.cursor)).toEqual([{ start: 3, end: 5 }]);
+});
+
+test('typing hides the Cursor only once the click on its field is seen whole', () => {
+  const pointer = [[0, 10, 10], [1.4, 100, 100], [7, 100, 100], [7.5, 300, 300]];
+  const events = [{ type: 'click', t: 2, end: 2.1, x: 100, y: 100 }, { type: 'type', t: 2.15, end: 2.15 }, { type: 'type', t: 2.3, end: 2.3 }];
+  expect(hiddenWhileTyping({ pointer, events }, DEFAULT_STYLE.cursor)).toEqual([{ start: 2.1 + PRESS_OUT, end: 7 }]);
+});
+
+test('the Edit hides the Cursor while typing by default; cursor.hideWhileTyping false, in the Edit or a Look, keeps it', () => {
+  const take = { pointer: [[0, 10, 10], [1, 100, 100], [6, 100, 100], [6.5, 300, 300]], events: [{ type: 'type', t: 3, end: 3 }] };
+  expect(withDefaults({}).cursor.hideWhileTyping).toBe(true);
+  expect(hiddenWhileTyping(take, withDefaults({}).cursor)).toEqual([{ start: 3, end: 6 }]);
+  expect(hiddenWhileTyping(take, withDefaults({ cursor: { hideWhileTyping: false } }).cursor)).toEqual([]);
+  // A cursor item naming its own drawing replaces the default item, and still hides while typing.
+  expect(hiddenWhileTyping(take, withDefaults({ cursor: { draw: 'dot' } }).cursor)).toEqual([{ start: 3, end: 6 }]);
+  const look = lookFromEdit(withDefaults({ cursor: { hideWhileTyping: false } }));
+  expect(look.cursor.hideWhileTyping).toBe(false);
+  expect(applyLook(withDefaults({}), look).cursor.hideWhileTyping).toBe(false);
 });
 
 test('each target zooms to fit its box with padding, capped, and boxes that would barely zoom stay wide', () => {
@@ -1975,7 +2015,7 @@ test('a Cursor resting on a link shows the hand from its arrival, and a press sh
 
 test('the default Edit shows clicks on the Cursor, without a click effect', () => {
   expect(DEFAULT_STYLE.clickEffect).toBe(false);
-  expect(DEFAULT_STYLE.cursor).toEqual({ draw: 'arrow', size: 24, color: '#ffffff', press: 0.8, settle: 0.15 });
+  expect(DEFAULT_STYLE.cursor).toEqual({ draw: 'arrow', size: 24, color: '#ffffff', press: 0.8, settle: 0.15, hideWhileTyping: true });
 });
 
 test('clicks and drag starts spark for the click effect duration', () => {
@@ -2652,7 +2692,7 @@ test('adopting a Look keeps camera targets, the frame rate and the address bar',
   expect(next.output).toMatchObject({ width: 1080, height: 1920, fps: 30, quality: 22 });
   expect(next.camera.targets).toEqual(edit.camera.targets);
   // Changing an item's parameters merges; naming a new drawing replaces the item.
-  expect(applyLook(edit, { cursor: { size: 40 } }).cursor).toEqual({ draw: 'arrow', size: 40, color: '#ffffff', press: 0.8, settle: 0.15 });
+  expect(applyLook(edit, { cursor: { size: 40 } }).cursor).toEqual({ draw: 'arrow', size: 40, color: '#ffffff', press: 0.8, settle: 0.15, hideWhileTyping: true });
   expect(applyLook(edit, { cursor: { image: 'hand.png', hotspot: [4, 2] } }).cursor).toEqual({ image: 'hand.png', hotspot: [4, 2] });
   expect(edit.clickEffect).toBe(false);
   expect(applyLook(edit, { clickEffect: { draw: 'spark' } }).clickEffect).toEqual({ draw: 'spark' });

@@ -121,7 +121,7 @@ The card a Final closes on after its Take ends, such as a logo, an address and a
 _Avoid_: outro, end screen, closing slide
 
 **Cursor**:
-The pointer Render draws over the page or Desktop, following the Timeline's pointer path, in the shape the page or macOS showed once it settled, so passing over links and text keeps the shape before, pressed while a button is held. It is gone where the Scenario hid it, while a spotlight shows, and as the Final heads back to the wide shot at its end.
+The pointer Render draws over the page or Desktop, following the Timeline's pointer path, in the shape the page or macOS showed once it settled, so passing over links and text keeps the shape before, pressed while a button is held. It is gone where the Scenario hid it, while a spotlight shows, and as the Final heads back to the wide shot at its end, and it fades while a field is typed into, returning as the pointer next moves, unless the Edit's `cursor.hideWhileTyping` is off.
 _Avoid_: mouse, pointer sprite
 
 **Look**:

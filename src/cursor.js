@@ -32,6 +32,37 @@ export function cursorHiddenAt(spans, t, fade = CURSOR_FADE) {
   return Math.max(0, ...spans.map(({ start, end }) => Math.min(1, Math.max(0, Math.min((t - start) / fade, (end - t) / fade)))));
 }
 
+/**
+ * When the pointer next sets off after Source time `t`: as it leaves the last sample at or before `t`,
+ * for another point or another Tab. The probe samples the pointer only while it moves, so one at rest
+ * has no samples and its glide starts about as the first sample away comes; where it does have samples
+ * at rest after `t`, it sets off from the last of them. Undefined when it never moves again.
+ */
+function nextMove(pointer, t) {
+  if (!pointer.length) return undefined;
+  const from = pointer[Math.max(0, lastAt(pointer, t, sample => sample[0]))];
+  const away = pointer.findIndex(([at, x, y, tab]) => at > t && (x !== from[1] || y !== from[2] || tab !== from[3]));
+  if (away < 0) return undefined;
+  return pointer[away - 1][0] > t ? pointer[away - 1][0] : pointer[away][0];
+}
+
+/**
+ * The spans of the Take, in Source seconds and shaped as the Edit's `cursorHidden`, where typing hides
+ * the Cursor so it does not cover the text: from each typing's start, or once the press before it is
+ * seen whole (afterPress), until the pointer next moves, open when it never does. `cursor` is the
+ * Edit's cursor item; `hideWhileTyping: false` hides none.
+ */
+export function hiddenWhileTyping({ pointer, events }, cursor) {
+  if (cursor?.hideWhileTyping === false) return [];
+  const shown = afterPress(events), spans = [];
+  for (const typing of events.filter(event => event.type === 'type').toSorted((a, b) => a.t - b.t)) {
+    const start = shown(typing.t), end = nextMove(pointer, start), last = spans.at(-1);
+    if (last && last.end === end) continue;
+    spans.push(end === undefined ? { start } : { start, end });
+  }
+  return spans;
+}
+
 /** The pointer position at `t`, interpolated between samples; null before the first sample. */
 export function pointerAt(pointer, t) {
   const low = lastAt(pointer, t, sample => sample[0]);
