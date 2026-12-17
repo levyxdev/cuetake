@@ -304,10 +304,11 @@ async function capturePage(scenario, config, dir, { authState, headed, voiced })
     const ran = new AbortController();
     const director = createDirector(capture.tabs, { startedAt: startedAtMs, fps: config.capture.fps, voiced, ...config.director, signal: ran.signal, edit, chrome }, notes);
     const evidence = await scenario.run(director).then(async evidence => { await director[FINISH](); return evidence; }).finally(() => ran.abort());
+    const finishedAtMs = Date.now();
     await capture.tabs.started();
     await capture.tabs.front.page.screenshot({ path: join(dir, 'poster.png') });
     const observed = new Map();
-    for (const tab of capture.tabs.list()) if (tab.recorded) observed.set(tab.id, await collectTimeline(tab.page, startedAtMs));
+    for (const tab of capture.tabs.list()) if (tab.recorded) observed.set(tab.id, await collectTimeline(tab.page, startedAtMs, finishedAtMs));
     const stopped = await stopRecording(session.sessionId);
     for (const tab of stopped.tabs) await fs.rename(tab.path, join(dir, `source-${tab.id}.mp4`));
     await writeJson(join(dir, 'capture.json'), { tabs: stopped.tabs.map(tab => ({ tab: tab.id, ...tab.stats })) });

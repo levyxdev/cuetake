@@ -191,6 +191,109 @@ test('probe records each Dialog from when it shows until it closes, boxed once i
   } finally { await browser.close(); }
 }, 30_000);
 
+test('probe records what a click changed as `change` events boxed once settled, but not the Dialog or menu it opened, a Mask, the Cursor, nor changes too small or too large to frame', async () => {
+  const browser = testBrowser();
+  try {
+    const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
+    await page.setContent(`<style>
+      body { margin: 0 }
+      li { height: 30px }
+      .new { animation: slide .3s ease-out }
+      @keyframes slide { from { transform: translateX(-40px); opacity: 0 } }
+      dialog { width: 200px; height: 100px; padding: 0; border: 0; box-sizing: border-box }
+      .fixed { position: fixed }
+      @keyframes fade { from { opacity: 0 } }
+      #toast { display: none; left: 440px; top: 400px; width: 180px; height: 50px; animation: fade .6s ease-out }
+    </style>
+    <div id="cover" class="fixed" style="left:0;top:0;width:640px;height:480px;z-index:-1"></div>
+    <button id="add" class="fixed" style="left:20px;top:20px;width:80px;height:30px">Add</button>
+    <ul id="rows" class="fixed" style="left:20px;top:80px;width:300px;margin:0;padding:0;list-style:none"><li>First</li></ul>
+    <div id="secret" class="fixed" style="left:340px;top:80px;width:120px;height:30px">ada@example.com</div>
+    <div role="menu" id="menu" class="fixed" style="display:none;left:120px;top:20px;width:100px;height:60px"></div>
+    <div id="dot" class="fixed" style="display:none;left:600px;top:20px;width:4px;height:4px"></div>
+    <div id="follower" class="fixed" style="left:0;top:0;width:40px;height:40px;pointer-events:none"></div>
+    <div id="toast" class="fixed">Row added</div>
+    <dialog id="d">Saved</dialog>
+    <script>
+      const $ = id => document.getElementById(id);
+      document.addEventListener('pointermove', e => { $('follower').style.left = e.clientX + 'px'; $('follower').style.top = e.clientY + 'px'; });
+      $('add').onclick = () => {
+        $('add').textContent = 'Added';
+        $('rows').insertAdjacentHTML('beforeend', '<li class="new">Second</li>');
+        $('toast').style.display = 'block';
+        $('secret').textContent = 'grace@example.com';
+        $('menu').style.display = 'block';
+        $('dot').style.display = 'block';
+        $('cover').style.background = '#eef';
+        $('d').showModal();
+      };
+    </script>`);
+    const startedAtMs = Date.now();
+    await installProbe(page);
+    await page.evaluate(() => window.__cuetakeProbe.watch(0, [document.getElementById('secret')]));
+    await page.mouse.move(300, 300);
+    await page.mouse.move(60, 35, { steps: 8 });
+    await page.mouse.click(60, 35);
+    await page.waitForTimeout(1000);
+    // The page moves what follows the pointer as it moved before the click too: the Cursor, not a change.
+    await page.mouse.move(200, 300, { steps: 8 });
+    await page.waitForTimeout(400);
+    const timeline = await collectTimeline(page, startedAtMs);
+    const [click] = timeline.events.filter(e => e.type === 'click');
+    const changes = timeline.events.filter(e => e.type === 'change');
+    expect(changes.map(({ box }) => box)).toEqual([{ x: 20, y: 110, width: 300, height: 30 }, { x: 440, y: 400, width: 180, height: 50 }]);
+    for (const change of changes) {
+      expect(change.after).toBe(click.t);
+      // Recorded once the row has slid in and the toast has faded in.
+      expect(change.t).toBeGreaterThanOrEqual(click.t + 0.55);
+      expect(change.t).toBeLessThan(click.t + 1);
+    }
+  } finally { await browser.close(); }
+}, 30_000);
+
+test('probe leaves out what changes on the page after the Scenario finished, as the poster\'s screenshot hiding the caret', async () => {
+  const browser = testBrowser();
+  try {
+    const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
+    await page.setContent(`<body style="margin:0">
+      <input id="name" style="position:fixed;left:20px;top:200px;width:300px;height:40px">
+      <button id="add" style="position:fixed;left:20px;top:20px;width:80px;height:30px">Add</button>
+      <ul id="rows" style="position:fixed;left:20px;top:80px;width:300px;margin:0;padding:0;list-style:none"></ul>
+      <script>add.onclick = () => rows.insertAdjacentHTML('beforeend', '<li style="height:30px">Row</li>');</script></body>`);
+    const startedAtMs = Date.now();
+    await installProbe(page);
+    await page.mouse.click(60, 35);
+    await page.waitForTimeout(300);
+    const finishedAtMs = Date.now();
+    await page.screenshot();
+    await page.waitForTimeout(300);
+    const timeline = await collectTimeline(page, startedAtMs, finishedAtMs);
+    expect(timeline.events.filter(e => e.type === 'change').map(e => e.box)).toEqual([{ x: 20, y: 80, width: 300, height: 30 }]);
+  } finally { await browser.close(); }
+}, 30_000);
+
+test('probe records no `change` for what a click changes by routing to another page in the document, which is the navigation\'s', async () => {
+  const browser = testBrowser();
+  try {
+    const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
+    await page.route('https://cuetake.test/**', route => route.fulfill({ contentType: 'text/html', body: `<body style="margin:0">
+      <button id="go" style="position:fixed;left:20px;top:20px;width:80px;height:30px">Board</button>
+      <h1 id="title" style="position:fixed;left:20px;top:80px;width:200px;height:40px;margin:0">Overview</h1>
+      <section id="board" hidden style="position:fixed;left:100px;top:160px;width:200px;height:100px">Tasks</section>
+      <script>
+        go.onclick = () => { history.pushState({}, '', '/board'); title.textContent = 'Board'; board.hidden = false; };
+      </script></body>` }));
+    await page.goto('https://cuetake.test/');
+    const startedAtMs = Date.now();
+    await installProbe(page);
+    await page.mouse.click(60, 35);
+    await page.waitForTimeout(500);
+    const timeline = await collectTimeline(page, startedAtMs);
+    expect(timeline.events.filter(e => e.type === 'click')).toHaveLength(1);
+    expect(timeline.events.filter(e => e.type === 'change')).toEqual([]);
+  } finally { await browser.close(); }
+}, 30_000);
+
 test('probe records right clicks, and Shortcuts but not typing', async () => {
   const browser = testBrowser();
   try {

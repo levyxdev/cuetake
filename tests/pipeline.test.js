@@ -355,6 +355,18 @@ test('the camera follows observed clicks, typing and drags, except during focus:
   expect(edit.camera).toMatchObject({ maxZoom: 3, follow: true, targets: expect.any(Array) });
 });
 
+test('what an action changed (`change` events) does not move the camera yet', () => {
+  const tabs = [{ id: 0, opener: null, viewport }], click = { type: 'click', t: 2, end: 2.1, x: 110, y: 110, box: small(100, 100), tab: 0 };
+  const changes = [{ type: 'change', t: 2.4, box: small(600, 50), after: 2, tab: 0 }, { type: 'change', t: 2.5, box: small(120, 130), after: 2, tab: 0 }];
+  const crops = events => {
+    const timeline = { viewport, tabs, pointer: [], events };
+    const edit = withDefaults({ camera: cameraOf(withDefaults({}).camera, timeline, []) });
+    return finalCamera(timeline, edit, timeMap([], 8), { textScale: 0 }).crops(10);
+  };
+  expect(crops([click, ...changes])).toEqual(crops([click]));
+  expect(crops([click])).not.toEqual(crops([]));
+});
+
 test('the camera follows input in a popup\'s Tab, and holds each Dialog the Timeline recorded; Tabs switch with a cut by default', () => {
   const sheet = { x: 480, y: 220, width: 480, height: 365 }, list = { x: 2, y: 30, width: 200, height: 160 };
   const timeline = { viewport: { width: 1440, height: 900 },
