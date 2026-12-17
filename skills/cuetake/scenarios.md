@@ -89,7 +89,7 @@ Click a control the viewer can see, such as a palette's item or a Save button, r
 
 Capture records the cursor shape the page asks for (a hand over links, an I-beam over text, whatever a canvas app sets), and Render draws the Cursor in that shape; the page's own cursor never appears in the Source.
 
-The camera follows the clicks, typing and drags the page observed, in any frame; how it moves, and when to steer it with `focus`, is in [directing.md](directing.md), Camera.
+The camera follows the clicks, typing and drags the page observed, in any frame, and shows what they changed; how it moves, and when to steer it with `focus`, is in [directing.md](directing.md), Camera.
 
 `fastForward` eases into and out of the faster speed inside the span; the page, the Cursor and click effects speed up with it, while the camera, keycaps and Subtitles keep their pace. The Edit's `fastForwardBadge` shows viewers that the Final fast-forwards ([styling.md](styling.md)) on a span long enough in the Final to read it ([styling.md](styling.md)), or one with `badge: true`, and never on one with `badge: false`. A Line cannot play faster, so `say` inside `fastForward` fails the Take: say it before the wait. Sound has the same limit; see Sound below. Each span is copied into `edit.json` as `fastForward: [{ "start": 3.2, "end": 9.8, "rate": 4 }]` (Source seconds, with `"badge"` when the span names one), where it can be retimed or removed, or a span added, without recording again. What to fast-forward is in [directing.md](directing.md).
 

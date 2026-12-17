@@ -139,7 +139,8 @@ const FOCUS_AFTER_CLICK = 1;
  * ends, or the box the pointer's path spans where Capture found none) with the font size of its text (`fontSize`, CSS px) where Capture read one, a click
  * or drag with `setOff`, when the Cursor set off for it, where the Timeline has one, and each menu or
  * list that opened beside a click (`menu`), `beside` it, a Target to read from as it opened (final-camera.js),
- * except those inside a `wide` window ({ start, end } seconds) from an action with `focus: false`, and
+ * and what an action changed on the page (`change`), a `change` read `after` that action (final-camera.js),
+ * except those made inside a `wide` window ({ start, end } seconds) or changed by an action with `focus: false`, and
  * focus a click gave to what holds its target. A popup window is a Dialog, not a target (cameraOf). Each target the Scenario focused (`d.focus`) is `still`, with its
  * `until` when it has an end: Render's plan must meet it (final-camera.js), so retiming it here needs no
  * new recording.
@@ -150,7 +151,7 @@ export function cameraTargets(timeline, focus, wide = []) {
   // Focus a click gave to what holds its target, such as the text area around a link, adds only a larger box.
   const holds = (outer, inner) => outer.x <= inner.x && outer.y <= inner.y && outer.x + outer.width >= inner.x + inner.width && outer.y + outer.height >= inner.y + inner.height;
   const byClick = focused => timeline.events.some(event => event.type === 'click' && event.box && event.tab === focused.tab && event.t <= focused.t && focused.t - event.t <= FOCUS_AFTER_CLICK && holds(focused.box, event.box));
-  const automatic = timeline.events.filter(event => !inside(event.t, wide)).flatMap(event => {
+  const automatic = timeline.events.filter(event => !inside(event.type === 'change' ? event.after : event.t, wide)).flatMap(event => {
     const tab = event.tab === undefined ? {} : { tab: event.tab }, text = event.fontSize === undefined ? {} : { fontSize: event.fontSize };
     const setOff = event.setOff === undefined ? {} : { setOff: event.setOff };
     if (event.type === 'focused' && byClick(event)) return [];
@@ -163,6 +164,7 @@ export function cameraTargets(timeline, focus, wide = []) {
       return [{ t: event.t, box: event.box ? within(event.box, view) : path, until: event.end, ...text, ...tab, ...setOff }];
     }
     if (event.type === 'menu' && event.box) return [{ t: event.t, box: event.box, ...tab, beside: true }];
+    if (event.type === 'change' && event.box) return [{ t: event.t, box: event.box, after: event.after, ...tab, change: true }];
     return [];
   });
   return [...automatic, ...focus.map(target => ({ ...target, still: true }))].sort((a, b) => a.t - b.t);

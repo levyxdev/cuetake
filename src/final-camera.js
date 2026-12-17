@@ -4,13 +4,16 @@
  * the window's CSS pixels (tabs.js) and into Final time (time-map.js), gathered into Targets, and the
  * plan camera.js makes of them (ADR 0022).
  */
-import { READ_FOR, aimOf, cameraTrack, dialogsSeen, fitZoom, holdsWhole, moveSeconds, ownView, pageBounds, planViews, pressedUntil, wideFor } from './camera.js';
+import { READ_FOR, aimOf, cameraTrack, dialogsSeen, fitZoom, holdsWhole, moveSeconds, ownView, pageBounds, planViews, pressedUntil, readTogether, wideFor } from './camera.js';
 import { PRESS_OUT, heldSpans } from './cursor.js';
 import { inWindow, tabTrack, windowMaps } from './tabs.js';
 import { retimed } from './time-map.js';
 
 /** Each click and drag in `events`, in Final time from its press until the Cursor has sprung back from it (cursor.js afterPress): nothing takes the camera from it then. */
 const pressedOf = (events, map) => heldSpans(events).map(span => ({ start: map.outputAt(span.t), end: map.outputAt(span.end + PRESS_OUT) }));
+
+/** Seconds the camera must be able to read a far change for, once there, for it to head there at all. */
+const FAR_READ = READ_FOR / 2;
 
 /** Seconds of the opening the camera is wide for, whatever follows: its first frame. */
 const OPENING = 0.01;
@@ -21,6 +24,11 @@ const OPENING = 0.01;
  * - to read: each click, typing, drag and focus an App moved (`targets`, the Edit's camera targets),
  *   from when the Cursor set off for it, or `lead` before it, until READ_FOR after it is done, or, once
  *   it is done, until the next such action starts; each menu that opened beside a click from as it opened;
+ *   what an action changed (`change`), its text taken to be the size of the action's, for READ_FOR
+ *   from as it shows, beside the action where one View reads both (readTogether), else from when the
+ *   action is no longer read, so the camera moves to it after the action, for READ_FOR once it can be
+ *   there, either way no longer than until the next action starts or the page changes whole, and a far
+ *   one left out where that leaves less than FAR_READ to read it;
  * - a `d.focus` shot (`still`) must be met: from `lead` before it, though not before the actions before
  *   it are done and seen done (`response` after) nor before an earlier shot was called, until its
  *   `until`, or, open, for READ_FOR and then to read until the next Target, so it stays until something
@@ -48,7 +56,7 @@ function targetsOf({ targets, dialogs, pressed, shownTabs, scrolls }, bounds, ca
   const whole = (kind, start, end, box = page) => ({ kind, need: 'whole', start, end, box });
   const own = ({ tab, fontSize, zoom }) => ({ ...(tab !== undefined && { tab }), ...(fontSize !== undefined && { fontSize }), ...(zoom !== undefined && { zoom }) });
 
-  const actions = targets.filter(target => !target.still).map(target => ({
+  const actions = targets.filter(target => !target.still && !target.change).map(target => ({
     kind: target.beside ? 'menu' : 'action', need: 'read', t: target.t, done: target.until ?? target.t, box: target.box, ...own(target),
     start: Math.max(target.beside ? target.t : target.setOff ?? target.t - lead, pressedBefore(target.t)),
     end: Math.min((target.until ?? target.t) + READ_FOR, hiddenAt(target.tab, target.t)),
@@ -65,7 +73,22 @@ function targetsOf({ targets, dialogs, pressed, shownTabs, scrolls }, bounds, ca
     ...[...scrolls, ...shownTabs.glides].map(scroll => whole('scroll', scroll.start - response, scroll.end)),
   ];
   const changedAfter = t => Math.min(Infinity, ...changes.filter(change => change.start > t).map(change => change.start));
-
+  // What an action changed, read for READ_FOR once the camera can be on it, though no longer than until
+  // the next action takes over or the page changes whole: alongside the action from as it shows where one
+  // View reads both, else once the action has been read, lengthened by the time the camera takes to move
+  // there; a far one the camera could not read for FAR_READ before then is left out. It follows the
+  // action pressed at `after`, or else the last one before, such as the typing an Enter ended, and its
+  // text is taken to be the size of that action's.
+  const results = targets.filter(target => target.change).map(target => {
+    const action = actions.findLast(action => action.kind === 'action' && action.t <= target.after + 1e-6);
+    const change = { ...target, ...(target.fontSize === undefined && action?.fontSize !== undefined && { fontSize: action.fontSize }) };
+    const far = action && !readTogether(action, change, bounds, camera, textScale);
+    const start = Math.max(change.t, pressedBefore(change.t), far ? action.end : -Infinity);
+    const travel = far ? moveSeconds(camera, aimOf(ownView(action, bounds, camera, textScale), bounds), aimOf(ownView(change, bounds, camera, textScale), bounds), bounds) : 0;
+    const next = Math.min(Infinity, ...actions.filter(other => other.kind === 'action' && other.t > change.after).map(other => other.start));
+    const end = Math.min(start + travel + READ_FOR, next, changedAfter(change.t), hiddenAt(change.tab, change.t));
+    return { kind: 'change', need: 'read', t: change.t, box: change.box, ...own(change), start, end: far && end - start - travel < FAR_READ ? start : Math.max(start, end) };
+  });
   // Each Dialog, framed from the View of the action still read as it shows, or else the wide shot, at the
   // zoom that holds it whole with `padding`, never further in than that View.
   const viewOf = target => ownView(target, bounds, camera, textScale);
@@ -79,8 +102,8 @@ function targetsOf({ targets, dialogs, pressed, shownTabs, scrolls }, bounds, ca
 
   const stills = targets.filter(target => target.still).toSorted((a, b) => a.t - b.t);
   const starts = stills.map((shot, i) => Math.max(shot.t - lead, pressedBefore(shot.t), stills[i - 1]?.t ?? -Infinity,
-    ...targets.filter(action => !action.still && action.t < shot.t).map(action => (action.until ?? action.t) + response)));
-  const others = [...actions, ...dialogTargets, ...changes];
+    ...targets.filter(action => !action.still && !action.change && action.t < shot.t).map(action => (action.until ?? action.t) + response)));
+  const others = [...actions, ...results, ...dialogTargets, ...changes];
   const shots = stills.flatMap((shot, i) => {
     const start = starts[i], end = Math.min(shot.until ?? Infinity, starts[i + 1] ?? Infinity, changedAfter(start), hiddenAt(shot.tab, shot.t), last);
     const met = { kind: 'shot', need: 'read', must: true, t: shot.t, box: shot.box, ...own(shot), start, end: shot.until === undefined ? Math.min(end, Math.max(start, shot.t) + READ_FOR) : end };
@@ -115,9 +138,9 @@ function targetsOf({ targets, dialogs, pressed, shownTabs, scrolls }, bounds, ca
  */
 export function finalCamera({ viewport, tabs, pointer, events, windows }, edit, map, { textScale, zoomBox, window, chrome = 0 } = {}) {
   const { camera } = edit, bounds = zoomBox ? { zoomBox, window } : pageBounds(viewport);
-  const sized = windows ? camera.targets.map(target => target.still || target.fontSize ? target : { ...target, fontSize: camera.appTextSize }) : camera.targets;
+  const sized = windows ? camera.targets.map(target => target.still || target.change || target.fontSize ? target : { ...target, fontSize: camera.appTextSize }) : camera.targets;
   const maps = windowMaps(tabs, viewport, edit.tabs.placement), placed = inWindow({ pointer, events }, sized, maps);
-  const targets = retimed(placed.targets, map, ['t', 'until', 'setOff']), scrolls = retimed(camera.scrolls ?? [], map, ['start', 'end']);
+  const targets = retimed(placed.targets, map, ['t', 'until', 'setOff', 'after']), scrolls = retimed(camera.scrolls ?? [], map, ['start', 'end']);
   // Each Dialog where it sits in the window, a popup window's with the chrome drawn above its page, scaled with it.
   const dialogs = retimed(inWindow({}, camera.dialogs, maps).targets.map(dialog => {
     const bar = dialog.window ? chrome * (maps.get(dialog.tab)?.scale ?? 1) : 0;

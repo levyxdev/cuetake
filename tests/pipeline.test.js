@@ -6,7 +6,7 @@ import { scenarioSchema, summarizeFrames, captureWarnings, timelineWarnings, cap
 import { placeRecords } from '../src/probe.js';
 import { captureSeconds } from '../src/tab-capture.js';
 import { drawsWithGpu } from '../src/environment.js';
-import { fitZoom, viewAt, settleSeconds, moveSeconds, pageBounds, aimOf, wideFor, easeOutSeconds } from '../src/camera.js';
+import { fitZoom, holdsWhole, viewAt, settleSeconds, moveSeconds, pageBounds, aimOf, wideFor, easeOutSeconds } from '../src/camera.js';
 import { cameraTargets, cameraOf, createEdit, DEFAULT_STYLE, withDefaults, addressBar, addressOf, merge } from '../src/edit.js';
 import { pointerAt, presses, sparksAt, heldSpans, pressScale, shapeAt, drawnShape, cursorTrack, cursorHiddenSpans, cursorHiddenAt, hiddenWhileTyping, afterPress, PRESS_OUT } from '../src/cursor.js';
 import { random, reachMs, reach, landing, pauseMs, typingDelays, scrollMs } from '../src/motion.js';
@@ -350,22 +350,14 @@ test('the camera\'s targets are the observed clicks, typing and drags, except du
     { t: 6, box: small(200, 200), fontSize: 13 },
   ]);
   expect(cameraTargets(timeline, [], [{ start: 1.5, end: 4.5 }]).map(target => target.t)).toEqual([1, 6]);
+  // What an action changed is a target to read after it, unless the action was one with `focus: false`.
+  const changed = { events: [...timeline.events, { type: 'change', t: 2.4, box, after: 1, tab: 0 }, { type: 'change', t: 4.8, box, after: 4, tab: 0 }] };
+  expect(cameraTargets(changed, []).filter(target => target.change)).toEqual([{ t: 2.4, box, after: 1, tab: 0, change: true }, { t: 4.8, box, after: 4, tab: 0, change: true }]);
+  expect(cameraTargets(changed, [], [{ start: 3.5, end: 4.5 }]).filter(target => target.change).map(target => target.t)).toEqual([2.4]);
   const edit = createEdit(scenarioSchema.parse({ name: 'demo', url: 'https://example.com' }), timeline, []);
   expect(edit.schemaVersion).toBe(4);
   expect(edit.camera).toMatchObject({ maxZoom: 3, zoomedShare: 2 / 3, targets: expect.any(Array) });
   for (const gone of ['hold', 'chainGap', 'follow']) expect(edit.camera).not.toHaveProperty(gone);
-});
-
-test('what an action changed (`change` events) does not move the camera yet', () => {
-  const tabs = [{ id: 0, opener: null, viewport }], click = { type: 'click', t: 2, end: 2.1, x: 110, y: 110, box: small(100, 100), tab: 0 };
-  const changes = [{ type: 'change', t: 2.4, box: small(600, 50), after: 2, tab: 0 }, { type: 'change', t: 2.5, box: small(120, 130), after: 2, tab: 0 }];
-  const crops = events => {
-    const timeline = { viewport, tabs, pointer: [], events };
-    const edit = withDefaults({ camera: cameraOf(withDefaults({}).camera, timeline, []) });
-    return finalCamera(timeline, edit, timeMap([], 8), { textScale: 0 }).crops(10);
-  };
-  expect(crops([click, ...changes])).toEqual(crops([click]));
-  expect(crops([click])).not.toEqual(crops([]));
 });
 
 test('the camera follows input in a popup\'s Tab, and holds each Dialog the Timeline recorded; Tabs switch with a cut by default', () => {
@@ -675,6 +667,43 @@ test('two clicks in one place 8 s apart keep the zoom through the wait between',
   // 16 CSS px text reads at zoom 2.5; the camera is there by the first press and stays until after the second.
   for (let t = 4; t <= 13; t += 0.25) expect(take.zoom(t)).toBeGreaterThan(2.45);
   expect(take.report().outAndIn).toBe(0);
+});
+
+test('what a click changed beside it is read in the click\'s View, from the click on', () => {
+  // A toast 240 px right of the button, past the button's own View: at zoom 2.5 one View, 576 CSS px wide,
+  // reads both, so the camera frames them together from the click on and moves nothing for the toast.
+  const toast = { x: 520, y: 160, width: 160, height: 30 };
+  const take = filmed([clickOn(reportButton, 3), { type: 'change', t: 3.4, box: toast, after: 3, tab: 0 }, clickOn({ x: 1200, y: 760, width: 80, height: 30 }, 9)], { duration: 14 });
+  for (let t = 3; t <= 4.4; t += 0.1) {
+    expect(take.zoom(t)).toBeGreaterThan(2.45);
+    expect(holdsWhole(take.crop(t), toast)).toBe(true);
+  }
+  expect(take.center(3).x).toBeCloseTo(take.center(4.4).x, 0);
+  expect(take.report().unseen.read).toBe(0);
+});
+
+test('what a click changed far from it is read after the click, in a View of its own', () => {
+  const row = { x: 1000, y: 700, width: 300, height: 40 };
+  const take = filmed([clickOn(reportButton, 3), { type: 'change', t: 3.4, box: row, after: 3, tab: 0 }], { duration: 12 });
+  // The click is read for READ_FOR after its press, on its own View, before the camera heads for the row.
+  for (let t = 3; t <= 3.95; t += 0.05) expect(holdsWhole(take.crop(t), reportButton) && take.zoom(t) > 2.45).toBe(true);
+  const rested = take.final.plan.rests.find(rest => rest.targets.some(target => target.kind === 'change'));
+  expect(rested.from).toBeGreaterThanOrEqual(4 - 1e-6);
+  expect(rested.view.zoom).toBeGreaterThan(1.05);
+  expect(holdsWhole(take.crop(rested.start + 0.2), row)).toBe(true);
+  // Without the change, the camera rests on nothing zoomed but the click.
+  expect(filmed([clickOn(reportButton, 3)], { duration: 12 }).final.plan.rests.filter(rest => rest.view.zoom > 1).length).toBe(1);
+});
+
+test('what an Enter after typing changed follows the typing; a far change with no time to read before the next action is left out', () => {
+  const field = { x: 200, y: 150, width: 300, height: 40 }, typing = { type: 'type', t: 3, end: 4, box: field, tab: 0, fontSize: 16 };
+  // A card added under the field by the Enter pressed at 4.2, after the typing: read with it at the typing's text size.
+  const card = { x: 200, y: 200, width: 300, height: 60 }, added = filmed([typing, { type: 'change', t: 4.3, box: card, after: 4.2, tab: 0 }], { duration: 10 });
+  expect(added.final.plan.targets.find(target => target.kind === 'change')).toMatchObject({ fontSize: 16, start: 4.3 });
+  // A row at the foot of the page that a click 0.8 s later leaves no time to reach: the camera stays for the click.
+  const row = { type: 'change', t: 4.4, box: { x: 1000, y: 820, width: 300, height: 40 }, after: 3, tab: 0 };
+  const hurried = filmed([clickOn(reportButton, 3), row, clickOn({ ...reportButton, x: 400 }, 6)], { duration: 10 });
+  expect(hurried.final.plan.targets.some(target => target.kind === 'change')).toBe(false);
 });
 
 test('with a page change between, two clicks in one place go wide for it and back in', () => {

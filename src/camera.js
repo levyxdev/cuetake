@@ -293,6 +293,17 @@ function union(boxes) {
   return { x, y, width: Math.max(...boxes.map(b => b.x + b.width)) - x, height: Math.max(...boxes.map(b => b.y + b.height)) - y };
 }
 
+/**
+ * Whether one View reads both Targets `a` and `b`: at the higher zoom either asks for (camera.js
+ * targetZoom), it holds both boxes with the lesser of `padding` and `margin` around them.
+ */
+export function readTogether(a, b, bounds, camera, textScale) {
+  const zoom = Math.max(...[a, b].map(target => targetZoom({ need: 'read', ...target }, bounds, camera, textScale)));
+  const inset = 2 * Math.min(camera.padding, camera.margin), x = Math.min(a.box.x, b.box.x), y = Math.min(a.box.y, b.box.y);
+  const width = Math.max(a.box.x + a.box.width, b.box.x + b.box.width) - x, height = Math.max(a.box.y + a.box.height, b.box.y + b.box.height) - y;
+  return width + inset <= bounds.zoomBox.width / zoom && height + inset <= bounds.zoomBox.height / zoom;
+}
+
 /** Whether a move from View `a` to View `b`, both zoomed, goes farther than `farPan` Views at the lesser zoom, across or down, and so through the wide shot. */
 function far(a, b, { zoomBox }, { farPan }) {
   if (a.zoom <= 1 || b.zoom <= 1) return false;
