@@ -7,6 +7,7 @@
 import { GLIDE_READ, READ_FOR, READ_WITHIN, aimOf, cameraTrack, dialogsSeen, fitZoom, holdsWhole, moveSeconds, ownView, pageBounds, planViews, pressedUntil, readTogether, union, wideFor } from './camera.js';
 import { PRESS_OUT, heldSpans } from './cursor.js';
 import { inWindow, tabTrack, windowMaps } from './tabs.js';
+import { maskGroupsAt } from './masks.js';
 import { retimed } from './time-map.js';
 
 /** Each click and drag in `events`, in Final time from its press until the Cursor has sprung back from it (cursor.js afterPress): nothing takes the camera from it then. */
@@ -14,6 +15,35 @@ const pressedOf = (events, map) => heldSpans(events).map(span => ({ start: map.o
 
 /** Whether boxes `a` and `b` ({ x, y, width, height }) overlap. */
 const overlaps = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
+/** The Mask effects a shot holds whole where they show in it: those that show the viewer something, not those that hide. */
+const SHOWN = new Set(['highlight', 'spotlight']);
+
+/**
+ * The `d.focus` shots of `targets` (`still`, Source seconds, their Tab's CSS pixels), each with its box
+ * grown to hold whole every highlight and spotlight of the Edit's `masks` on its Tab that shows while the
+ * shot lasts, until its `until` or the next shot, and overlaps the box, as the mask's boxes stand then
+ * (`elements`, the Timeline's): a passage's every line, where one of them overlaps. A mask beside the box
+ * is left out, framed elsewhere on purpose.
+ */
+function holdingMasks(targets, masks = [], elements = []) {
+  const shown = masks.filter(mask => SHOWN.has(mask.effect)), byId = new Map(elements.map(element => [element.id, element]));
+  if (!shown.length) return targets;
+  const shots = targets.filter(target => target.still).map(shot => shot.t).sort((a, b) => a - b);
+  return targets.map(shot => {
+    if (!shot.still) return shot;
+    const end = Math.min(shot.until ?? Infinity, shots.find(t => t > shot.t) ?? Infinity), held = [shot.box];
+    for (const mask of shown) {
+      const element = byId.get(mask.element);
+      if ((element ? element.tab : mask.tab ?? 0) !== (shot.tab ?? 0)) continue;
+      const from = Math.max(mask.start ?? 0, shot.t), to = Math.min(mask.end ?? Infinity, end);
+      if (to <= from) continue;
+      const times = [from, ...(element?.boxes ?? []).map(([t]) => t).filter(t => t > from && t < to)];
+      for (const s of times) for (const group of maskGroupsAt(mask, element, s)) if (group.some(rect => overlaps(rect, shot.box))) held.push(...group);
+    }
+    return held.length > 1 ? { ...shot, box: union(held) } : shot;
+  });
+}
 
 /** Seconds the camera must be able to read a far change for, once there, for it to head there at all. */
 const FAR_READ = READ_FOR / 2;
@@ -195,8 +225,8 @@ function targetsOf({ targets, dialogs, pressed, shownTabs, scrolls }, bounds, ca
 }
 
 /**
- * The camera of a Take from its Timeline's `viewport`, `tabs` and `events` (its `pointer` is not
- * followed), its Edit and its time map, and the stage's `textScale`, `zoomBox` and `window` (stage.js
+ * The camera of a Take from its Timeline's `viewport`, `tabs`, `events` and the `elements` its Masks
+ * follow (its `pointer` is not followed), its Edit, each shot holding the Masks it frames (holdingMasks) and its time map, and the stage's `textScale`, `zoomBox` and `window` (stage.js
  * cameraStage): where each Tab sits in the window (`maps`), the input placed there (`placed`), the
  * camera targets of the Edit in Final time (`targets`), the Tabs shown (`shownTabs`), the press of each
  * click and drag (`pressed`), each Dialog (`dialogs`), the `plan` of the camera (camera.js planViews) from
@@ -208,9 +238,10 @@ function targetsOf({ targets, dialogs, pressed, shownTabs, scrolls }, bounds, ca
  * keeps within the `bounds`: the stage's `zoomBox` and `window` in window CSS pixels (stage.js zoomArea,
  * windowArea), or the viewport's without a stage (camera.js pageBounds).
  */
-export function finalCamera({ viewport, tabs, pointer, events, windows }, edit, map, { textScale, zoomBox, window, chrome = 0 } = {}) {
+export function finalCamera({ viewport, tabs, pointer, events, windows, elements }, edit, map, { textScale, zoomBox, window, chrome = 0 } = {}) {
   const { camera } = edit, bounds = zoomBox ? { zoomBox, window } : pageBounds(viewport);
-  const sized = windows ? camera.targets.map(target => target.still || target.change || target.fontSize ? target : { ...target, fontSize: camera.appTextSize }) : camera.targets;
+  const framed = holdingMasks(camera.targets, edit.masks, elements);
+  const sized = windows ? framed.map(target => target.still || target.change || target.fontSize ? target : { ...target, fontSize: camera.appTextSize }) : framed;
   const maps = windowMaps(tabs, viewport, edit.tabs.placement), placed = inWindow({ pointer, events }, sized, maps);
   const targets = retimed(placed.targets, map, ['t', 'until', 'setOff', 'reached', 'after']), scrolls = retimed(camera.scrolls ?? [], map, ['start', 'end']);
   // Each Dialog where it sits in the window, a popup window's with the chrome drawn above its page, scaled with it.

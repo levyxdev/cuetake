@@ -29,6 +29,8 @@ const COLUMNS = [
   ['unseen.read', report => report.unseen.read, true],
   ['unseen.whole', report => report.unseen.whole, true],
   ['smallestText', report => report.smallestText, false],
+  ['briefShots', report => report.briefShots?.length ?? 0, true],
+  ['cutMasks', report => +(report.cutMasks ?? []).reduce((sum, mask) => sum + mask.seconds, 0).toFixed(2), true],
 ];
 
 const readJson = async path => JSON.parse(await fs.readFile(path, 'utf8'));

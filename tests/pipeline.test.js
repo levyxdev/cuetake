@@ -33,7 +33,7 @@ import { finalTiming, finalCues, cardProblems, CARD_BEAT } from '../src/cards.js
 import { loopPlan, loopCrop, loopCursor, loopHidden, loopFileProblems } from '../src/loop.js';
 import { gifWriter } from '../src/gif.js';
 import { finalCamera, cameraFreeAt, cameraMove } from '../src/final-camera.js';
-import { cameraReport } from '../src/camera-report.js';
+import { BRIEF_SHOT, cameraReport, cameraWarnings } from '../src/camera-report.js';
 import { windowsAt, drawnWindows, desktopWarnings, titleBarSpot, desktopFor, windowOpenings } from '../src/desktop.js';
 import { createAppDirector } from '../src/app-director.js';
 import { clockOf, pressPace } from '../src/director.js';
@@ -1946,14 +1946,42 @@ test('Dead time is never inside a fast-forward, and names each span in Final and
 
 // A Take of one 1440×900 Tab with the pointer resting mid-page, `duration` Source seconds long, and the
 // report of its camera with the default Edit, on a stage of 1080p pixels a CSS pixel; `lead` is a Start card's.
-const reported = (events, { duration = 14, lead = 0, focus = [] } = {}) => {
-  const timeline = { viewport: main, duration, tabs: [tab(0, null, 1440, 900)], pointer: [[0, 720, 450, 0]], events };
-  const edit = withDefaults({}), full = { ...edit, camera: cameraOf(edit.camera, timeline, focus) };
+const reported = (events, { duration = 14, lead = 0, focus = [], masks = [], elements = [] } = {}) => {
+  const timeline = { viewport: main, duration, tabs: [tab(0, null, 1440, 900)], pointer: [[0, 720, 450, 0]], events, elements };
+  const edit = withDefaults({ masks }), full = { ...edit, camera: cameraOf(edit.camera, timeline, focus) };
   return cameraReport(timeline, full, timeMap([], duration, lead), { textScale: 1 });
 };
 // A click on `box` at `t`, the Cursor setting off for it 1.2 s before, as long as the camera's zoom in from wide takes, its text 16 CSS px unless given.
 const clickOn = (box, t, fontSize = 16) => ({ type: 'click', t, end: t + 0.1, x: box.x + box.width / 2, y: box.y + box.height / 2, box, tab: 0, setOff: t - 1.2, fontSize });
 const reportButton = { x: 200, y: 150, width: 80, height: 30 };
+
+test('a shot holds whole a highlight it frames part of, zooming only as far as the whole highlight fits', () => {
+  // The shot frames the first 200 CSS px of a highlight 540 px long: at zoom 3 the View, 480 px wide, would cut it.
+  const shot = { t: 2, until: 6, box: { x: 600, y: 300, width: 200, height: 40 }, tab: 0 };
+  const phrase = { id: 0, tab: 0, boxes: [[2, [560, 310, 540, 20]]] };
+  const report = reported([], { focus: [shot], masks: [{ effect: 'highlight', element: 0, start: 2, end: 6 }], elements: [phrase] });
+  expect(report.cutMasks).toEqual([]);
+  expect(report.unseen.read).toBe(0);
+  // A highlight beside the shot's box, left on, is the Scenario's to end or frame: the shot keeps its box, and the report names the cut.
+  const beside = { id: 1, tab: 0, boxes: [[2, [300, 450, 400, 20]]] };
+  const left = reported([], { focus: [shot], masks: [{ effect: 'highlight', element: 1, start: 2, end: 6 }], elements: [beside] });
+  expect(left.cutMasks).toEqual([{ t: 2, effect: 'highlight', seconds: expect.any(Number) }]);
+  expect(cameraWarnings(left)[0]).toContain('The highlight from 2.00 s (Final) was cut');
+  // A mask that hides, such as a blur, grows nothing and is never reported.
+  expect(reported([], { focus: [shot], masks: [{ effect: 'blur', element: 0, start: 2, end: 6 }], elements: [phrase] }).cutMasks).toEqual([]);
+});
+
+test('the camera report names each shot the camera rested still on for less than BRIEF_SHOT, the gaze settling and the shortest subtitle', () => {
+  expect(BRIEF_SHOT).toBeCloseTo(1 / 3 + 5 / 6, 6);
+  const near = { box: { x: 200, y: 150, width: 120, height: 30 }, tab: 0 }, far = { box: { x: 1100, y: 750, width: 120, height: 30 }, tab: 0 };
+  // Each shot held 0.8 s, across the page from the last: the camera barely comes to rest on one before setting off.
+  const flashing = reported([], { focus: [{ ...near, t: 2, until: 2.8 }, { ...far, t: 2.8, until: 3.6 }, { ...near, t: 3.6, until: 8 }] });
+  expect(flashing.briefShots.length).toBeGreaterThan(0);
+  expect(flashing.briefShots.every(shot => shot.seconds < BRIEF_SHOT)).toBe(true);
+  expect(cameraWarnings(flashing)[0]).toMatch(/^The camera rested on the shot at \d+\.\d\d s \(Final\) for only/);
+  // Held 3 s each, every shot is read.
+  expect(reported([], { focus: [{ ...near, t: 2, until: 5 }, { ...far, t: 5, until: 8 }] }).briefShots).toEqual([]);
+});
 
 test('the camera report counts going wide and back in on the same part of the page soon after as one out-and-in', () => {
   // A click, a scroll and a click on the same reportButton: the camera heads wide for the scroll, and back in on it.

@@ -176,6 +176,17 @@ function elementBoxesAt(element, s) {
   return boxes?.length ? groupsOf(boxes[heldAt(boxes, s)]).map(group => group.map(rectOf)) : [];
 }
 
+/**
+ * What mask `mask` of the Edit covers at Source time `s`, padded as it is drawn, in its Tab's CSS
+ * pixels: the groups of rects of `element`, the Timeline's element it follows, there (groupsOf), or its
+ * fixed `box`.
+ */
+export function maskGroupsAt(mask, element, s) {
+  const padding = mask.padding ?? MASK_EFFECTS[mask.effect].defaults.padding;
+  const groups = element ? elementBoxesAt(element, s) : mask.box ? [[mask.box]] : [];
+  return groups.map(group => group.map(rect => padded(rect, padding)));
+}
+
 /** A group of boxes swept a `reached` share of their widths together, one after another: the part of each it has crossed, leaving out those it has not reached. */
 function swept(group, reached) {
   let left = reached * group.reduce((sum, r) => sum + r.width, 0);

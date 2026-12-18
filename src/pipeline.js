@@ -28,7 +28,7 @@ import { maskWarnings } from './masks.js';
 import { clickPlays, clickSoundProblems } from './click-sound.js';
 import { heardInFinal, soundProblems, soundWarnings } from './sound.js';
 import { deadTime } from './dead-time.js';
-import { cameraReport } from './camera-report.js';
+import { cameraReport, cameraWarnings } from './camera-report.js';
 import { loadsDocument, popupDialogs } from './tabs.js';
 import pkg from '../package.json' with { type: 'json' };
 
@@ -836,10 +836,12 @@ export async function verifyTake(directory) {
   const { lines, powers, ...final } = media;
   // Where the Final plays Sound and Lines, for verify to measure each where it alone plays.
   const heard = heardInFinal(edit.sound.heard, take);
+  // How the camera did, as render.json reports it, for camera changes to be compared by numbers.
+  const camera = cameraReport(timeline, edit, map, rendered?.stage);
   const verification = {
     passed: true, checkedAt: new Date().toISOString(), media: final,
     warnings: [...(timeline.windows ? [] : capture.tabs.flatMap(stats => captureWarnings(stats, { scale: config.capture.resolutionScale, fps: config.capture.fps }, several ? tabOf(stats.tab) : null))), ...timelineWarnings(timeline), ...maskWarnings(edit.masks, timeline.elements, rendered?.masks), ...(timeline.windows ? desktopWarnings(timeline, capture.tabs[0]) : []),
-      ...soundWarnings({ volume: edit.sound.volume, heard, lines: spokenInFinal, powers })],
+      ...soundWarnings({ volume: edit.sound.volume, heard, lines: spokenInFinal, powers }), ...cameraWarnings(camera)],
     sources: capture.tabs.map(stats => ({ tab: stats.tab, settings: stats.settings, ...summarizeFrames(stats), ...(stats.pageFrames && { pageFramesPerSecond: stats.pageFrames }) })), fullDecode: 'passed',
     ...(spoken && { narration: { lines: spoken.lines.map(line => ({ id: line.id, ...placeOf(line), duration: lines.find(each => each.id === line.id).duration })), subtitles: SUBTITLE_FILES.map(([name]) => name), burned: burnsIn(edit.subtitles) } }),
     ...(timing.startCard && { startCard: { start: timing.startCard.start, end: timing.startCard.end } }),
@@ -848,8 +850,7 @@ export async function verifyTake(directory) {
     ...(plan && { loop: { start: timing.take.start + plan.start, end: timing.take.start + plan.end, files: loopFiles } }),
     // Spans of the Take to suggest to the user as Fast-forwards, never applied here.
     deadTime: deadTime(timeline, edit, map, spokenInFinal.filter(line => cardOf(line) === null), rendered?.stage),
-    // How the camera did, as render.json reports it, for camera changes to be compared by numbers.
-    camera: cameraReport(timeline, edit, map, rendered?.stage),
+    camera,
   };
   await writeJson(join(dir, 'verification.json'), verification);
   await writeJson(join(dir, 'project.json'), { ...project, status: 'verified' });

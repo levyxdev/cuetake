@@ -1054,7 +1054,7 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
   await compositor.drawBackground(frame.background ?? [], pages.get(tabs[0].id));
   await compositor.loadEffects(frame.effects ?? []);
   const accent = accentColor(compositor.backgroundSample(), brand);
-  const camera = finalCamera({ viewport, tabs, pointer, events, windows }, edit, map, cameraStage(stage)), { maps, placed, shownTabs } = camera, byId = new Map(tabs.map(tab => [tab.id, tab]));
+  const camera = finalCamera({ viewport, tabs, pointer, events, windows, elements }, edit, map, cameraStage(stage)), { maps, placed, shownTabs } = camera, byId = new Map(tabs.map(tab => [tab.id, tab]));
   // Where a frame shows one sharp instant: where the window starts showing another tab, and a Loop's first frame, as the Final's first.
   const cuts = loop ? [...shownTabs.cuts, loop.start] : shownTabs.cuts;
   // What a cue must leave in view (cueOnTop): each Target to read, a shot too, over its span in the plan
@@ -1278,7 +1278,7 @@ async function createScene(edit, viewport, { pointer, shapes, events, tabs, elem
       return camera.crops(edit.output.fps);
     },
     /** How the camera did over the Take, drawn as `crops` (camera-report.js). */
-    cameraReport: crops => cameraReport({ viewport, tabs, pointer, events, windows }, edit, map, cameraStage(stage), crops),
+    cameraReport: crops => cameraReport({ viewport, tabs, pointer, events, windows, elements }, edit, map, cameraStage(stage), crops),
     /**
      * Draws Final time `moment` with the camera showing `cropAt(time)`, a viewport rectangle in CSS pixels at
      * any Final time; returns the index of the cue it shows, or -1, and whether it moved to the top
