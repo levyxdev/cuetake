@@ -3,7 +3,7 @@
  * numbers as well as by eye (ADR 0022). Measured from the Views Render draws (final-camera.js), so Node
  * and the render page agree, and from the Timeline, the Edit, the time map and the stage alone (ADR 0002).
  */
-import { GLIDE_READ, READ_FOR, READ_WITHIN, ZOOMED, dialogsSeen, holdsWhole, overlap, settleSeconds } from './camera.js';
+import { READ_FOR, READ_WITHIN, ZOOMED, holdsWhole, overlap, settleSeconds } from './camera.js';
 import { finalCamera } from './final-camera.js';
 
 /** Seconds within which the camera going wide and coming back in on the same part of the page is an out-and-in. */
@@ -14,10 +14,6 @@ const PEAK_WITHIN = 0.01;
 const EDGE = 1;
 
 const rounded = (value, places) => +value.toFixed(places);
-const sameBox = (a, b) => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
-
-/** When a camera target is to be read, in Final seconds: from its `t` until READ_FOR after it is done, a glide's end GLIDE_READ, or a shot until its `until`. */
-const readSpan = target => ({ start: target.t, end: target.still && target.until !== undefined ? target.until : (target.until ?? target.t) + (target.glide ? GLIDE_READ : READ_FOR) });
 
 /** Whether `box` shows in the View: as much of it as the View holds, across and down. */
 const shows = (view, box) => [['x', 'w', 'width'], ['y', 'h', 'height']].every(([axis, length, size]) =>
@@ -32,11 +28,12 @@ const shows = (view, box) => [['x', 'w', 'width'], ['y', 'h', 'height']].every((
  *   overlapping the one it left, within OUT_AND_IN_WITHIN of leaving it, with no page change between;
  * - `zoomedShare`: the share of the Take the camera was zoomed past ZOOMED;
  * - `unseen`: seconds the Targets went unseen as they ask, `read` and `whole`, and each such Target with
- *   its `t`, `need` and `seconds`. A camera target is to read over its readSpan, what an action changed over
- *   the last READ_FOR the plan gives it: in the View, all of it
- *   or as much as the View holds, and with its text, where its font size is known, at `textSize`
- *   (READ_WITHIN). A Dialog is to show whole for its beat: from when the camera's largest move
- *   (settleSeconds) would have reached it after it shows, for `dialogRest`, or until it closes;
+ *   its `t`, `need` and `seconds`. The Targets are the plan's (final-camera.js targetsOf), each over the
+ *   span it asks for, from when it happens, its `t`, or, with none, once the camera's largest move
+ *   (settleSeconds) would have reached it, and what an action changed over the last READ_FOR of its span,
+ *   once the camera could be there: one to read in the View, all of it or as much as the View holds, at
+ *   the zoom it asks for (its own View, READ_WITHIN), and one to see whole in the View whole. The end of
+ *   a glide, which only moves the camera where the View does not show it, asks for nothing;
  * - `smallestText`: the smallest text, in 1080p pixels, of a Target with a font size the camera zoomed
  *   on, each at the most the camera zoomed while showing it in its readSpan, or null for none.
  */
@@ -71,28 +68,18 @@ export function cameraReport(timeline, edit, map, stage = {}, views) {
 
   // Text `fontSize` CSS px high at `zoom`, in 1080p pixels, or null where the font size or the stage's scale is unknown.
   const textAt = (target, zoom) => target.fontSize > 0 && textScale > 0 ? target.fontSize * textScale * zoom : null;
-  const reads = (target, view) => {
-    const text = textAt(target, zoomOf(view));
-    return shows(view, target.box) && (text === null || text >= camera.textSize * READ_WITHIN);
-  };
   const beat = settleSeconds(camera);
-  // What an action changed is to read over the last READ_FOR the plan gives it, which for a far one comes
-  // after its action has been read and the camera moved there; one the plan left out, from as it shows.
-  const planned = final.plan.targets.filter(target => target.kind === 'change' && target.end > target.start);
-  const spanOf = target => {
-    const change = target.change && planned.find(other => other.t === target.t && sameBox(other.box, target.box));
-    return change ? { start: Math.max(change.start, change.end - READ_FOR), end: change.end } : readSpan(target);
-  };
-  const asks = [
-    ...final.targets.map(target => ({ t: target.t, need: 'read', frames: framesIn(spanOf(target)), seen: view => reads(target, view) })),
-    ...dialogsSeen(final.dialogs, final.pressed).map(dialog => ({
-      t: dialog.t, need: 'whole', frames: framesIn({ start: dialog.t + beat, end: Math.min(dialog.closed ?? Infinity, dialog.t + beat + camera.dialogRest) }), seen: view => holdsWhole(view, dialog.box),
-    })),
-  ];
+  const spanOf = target => target.kind === 'change'
+    ? { start: Math.max(target.start, target.end - READ_FOR), end: target.end }
+    : { start: target.t ?? target.start + beat, end: target.end };
+  const asks = final.plan.targets.filter(target => target.need !== 'show').map(target => ({
+    t: target.t ?? target.start, need: target.need, frames: framesIn(spanOf(target)),
+    seen: target.need === 'whole' ? view => holdsWhole(view, target.box) : view => shows(view, target.box) && zoomOf(view) >= target.own.zoom * READ_WITHIN,
+  }));
   const missed = asks.map(ask => ({ t: rounded(ask.t, 2), need: ask.need, seconds: rounded(ask.frames.filter(i => !ask.seen(views[i])).length / fps, 2) })).filter(ask => ask.seconds > 0);
   const total = need => rounded(missed.filter(ask => ask.need === need).reduce((sum, ask) => sum + ask.seconds, 0), 2);
 
-  const texts = final.targets.flatMap(target => {
+  const texts = final.plan.targets.filter(target => target.need === 'read').flatMap(target => {
     const most = Math.max(0, ...framesIn(spanOf(target)).filter(i => shows(views[i], target.box)).map(i => zoomOf(views[i]))), text = textAt(target, most);
     return most > ZOOMED && text !== null ? [text] : [];
   });

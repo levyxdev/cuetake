@@ -69,7 +69,7 @@ test('local auth state restores cookie and localStorage without adding it to tak
   } finally { await browser.close(); if (old === undefined) delete process.env.CUETAKE_AUTH_DIR; else process.env.CUETAKE_AUTH_DIR = old; await fs.rm(directory, { recursive: true, force: true }); }
 }, 30_000);
 
-test('probe notes on each drag the smallest element holding both its ends', async () => {
+test('probe notes on each drag the box of what it grabs, as laid out at the press', async () => {
   const browser = testBrowser();
   try {
     const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
@@ -89,15 +89,17 @@ test('probe notes on each drag the smallest element holding both its ends', asyn
     const startedAtMs = Date.now();
     await installProbe(page);
     const drag = async (from, to) => { await page.mouse.move(from.x, from.y); await page.mouse.down(); await page.mouse.move(to.x, to.y, { steps: 5 }); await page.mouse.up(); };
-    // A card from one column to the other: the board holds both, though the card lies under the release.
+    // A card from one column to the other: the card where it was, though the page moves it at the drop.
     await drag({ x: 150, y: 100 }, { x: 420, y: 250 });
     // Along one element, as a slider's thumb moves: that element.
     await drag({ x: 60, y: 410 }, { x: 400, y: 410 });
     const timeline = await collectTimeline(page, startedAtMs);
-    expect(timeline.events.map(e => [e.type, e.box])).toEqual([
-      ['drag', { x: 40, y: 60, width: 500, height: 300 }],
-      ['drag', { x: 40, y: 400, width: 500, height: 20 }],
+    expect(timeline.events.filter(e => e.type === 'drag').map(e => e.box)).toEqual([
+      { x: 50, y: 70, width: 220, height: 60 },
+      { x: 40, y: 400, width: 500, height: 20 },
     ]);
+    // The Director asks the same before it drags.
+    expect(await page.evaluate(() => window.__cuetakeProbe.grabbed({ x: 60, y: 410 }))).toEqual({ x: 40, y: 400, width: 500, height: 20 });
   } finally { await browser.close(); }
 }, 30_000);
 
@@ -191,7 +193,7 @@ test('probe records each Dialog from when it shows until it closes, boxed once i
   } finally { await browser.close(); }
 }, 30_000);
 
-test('probe records what a click changed as `change` events boxed once settled, but not the Dialog or menu it opened, a Mask, what follows the pointer, nor changes too small or too large to frame', async () => {
+test('probe records what a click changed as `change` events boxed once settled, announced where the page announced it, but not the Dialog or menu it opened, a Mask, what follows the pointer, nor changes too small or too large to frame', async () => {
   const browser = testBrowser();
   try {
     const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
@@ -213,6 +215,7 @@ test('probe records what a click changed as `change` events boxed once settled, 
     <div id="dot" class="fixed" style="display:none;left:600px;top:20px;width:4px;height:4px"></div>
     <div id="follower" class="fixed" style="left:0;top:0;width:40px;height:40px;pointer-events:none"></div>
     <div id="toast" class="fixed">Row added</div>
+    <p id="status" aria-live="polite" class="fixed" style="left:440px;top:300px;width:180px;height:30px;margin:0"></p>
     <dialog id="d">Saved</dialog>
     <script>
       const $ = id => document.getElementById(id);
@@ -221,6 +224,7 @@ test('probe records what a click changed as `change` events boxed once settled, 
         $('add').textContent = 'Added';
         $('rows').insertAdjacentHTML('beforeend', '<li class="new">Second</li>');
         $('toast').style.display = 'block';
+        $('status').textContent = '2 rows';
         $('secret').textContent = 'grace@example.com';
         $('menu').style.display = 'block';
         $('dot').style.display = 'block';
@@ -241,7 +245,12 @@ test('probe records what a click changed as `change` events boxed once settled, 
     const timeline = await collectTimeline(page, startedAtMs);
     const [click] = timeline.events.filter(e => e.type === 'click');
     const changes = timeline.events.filter(e => e.type === 'change');
-    expect(changes.map(({ box }) => box)).toEqual([{ x: 20, y: 110, width: 300, height: 30 }, { x: 440, y: 400, width: 180, height: 50 }]);
+    // The row is only added; the status line in a live region and the toast floating over the page are announced.
+    expect(changes.map(({ box, announced }) => [box, announced])).toEqual([
+      [{ x: 20, y: 110, width: 300, height: 30 }, undefined],
+      [{ x: 440, y: 300, width: 180, height: 30 }, true],
+      [{ x: 440, y: 400, width: 180, height: 50 }, true],
+    ]);
     for (const change of changes) {
       expect(change.after).toBe(click.t);
       // Recorded once the row has slid in and the toast has faded in.

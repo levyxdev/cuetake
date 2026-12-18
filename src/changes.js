@@ -1,16 +1,17 @@
 /**
- * What an action changed, as the Timeline's `change` events (`{ t, box, tab, after }`): the boxes the
- * camera can frame from the elements that changed. A page's probe (probe.js) finds what changed on a
- * page and what to leave out; a Take of Apps finds it from what Accessibility told (appChangeEvents).
- * Both frame it by the same rule (changeEvents).
+ * What an action changed, as the Timeline's `change` events (`{ t, box, tab, after, announced? }`): the
+ * boxes the camera can frame from the elements that changed, `announced` where the page announced it to
+ * whoever uses it, as a toast does. A page's probe (probe.js) finds what changed on a page, what it
+ * announced and what to leave out; a Take of Apps finds it from what Accessibility told (appChangeEvents),
+ * which announces nothing. Both frame it by the same rule (changeEvents).
  */
 
 /**
- * The boxes covering `boxes` (`{ x, y, width, height }`, each a changed element as it shows, in the
- * CSS pixels of `view`, `{ width, height }`): each clipped to the view, those over half of it left out,
- * which are the page changing whole, as a route does, not a part of it, and the rest merged into the
- * smallest boxes covering those that overlap or nearly touch. A merged box too small or too large to
- * frame is left out.
+ * The boxes covering `boxes` (`{ x, y, width, height, announced? }`, each a changed element as it shows,
+ * in the CSS pixels of `view`, `{ width, height }`): each clipped to the view, those over half of it left
+ * out, which are the page changing whole, as a route does, not a part of it, and the rest merged into the
+ * smallest boxes covering those that overlap or nearly touch, `announced` where any of them is. A merged
+ * box too small or too large to frame is left out.
  */
 export function changedBoxes(boxes, view) {
   // CSS px between two changed boxes that still makes them one change.
@@ -20,14 +21,14 @@ export function changedBoxes(boxes, view) {
   // A box over this share of the view's area is the whole page changing.
   const WHOLE = 0.5;
   const whole = b => b.width * b.height >= view.width * view.height * WHOLE;
-  const clipped = boxes.flatMap(({ x, y, width, height }) => {
+  const clipped = boxes.flatMap(({ x, y, width, height, announced }) => {
     const left = Math.max(0, x), top = Math.max(0, y), right = Math.min(view.width, x + width), bottom = Math.min(view.height, y + height);
-    return right > left && bottom > top ? [{ x: left, y: top, width: right - left, height: bottom - top }] : [];
+    return right > left && bottom > top ? [{ x: left, y: top, width: right - left, height: bottom - top, ...(announced && { announced }) }] : [];
   }).filter(b => !whole(b));
   const near = (a, b) => a.x <= b.x + b.width + GAP && b.x <= a.x + a.width + GAP && a.y <= b.y + b.height + GAP && b.y <= a.y + a.height + GAP;
   const union = (a, b) => {
     const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
-    return { x, y, width: Math.max(a.x + a.width, b.x + b.width) - x, height: Math.max(a.y + a.height, b.y + b.height) - y };
+    return { x, y, width: Math.max(a.x + a.width, b.x + b.width) - x, height: Math.max(a.y + a.height, b.y + b.height) - y, ...((a.announced || b.announced) && { announced: true }) };
   };
   const merged = [];
   for (let box of clipped) {
@@ -48,15 +49,15 @@ const overlap = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.
 /**
  * The `change` events of what changed together, `groups` (`{ t, after, boxes }`: when the group settled,
  * the `t` of the action it followed, and the boxes of what changed, in the CSS pixels of `view`), each box
- * covering what changed together (changedBoxes). What changed again after the same action, overlapping,
+ * covering what changed together (changedBoxes), `announced` where the page announced it. What changed again after the same action, overlapping,
  * as results drawn again for each key typed, is only its latest.
  */
 export function changeEvents(groups, view) {
   const found = [];
   for (const { t, after, boxes } of groups.toSorted((a, b) => a.t - b.t)) {
-    for (const box of changedBoxes(boxes, view)) {
+    for (const { announced, ...box } of changedBoxes(boxes, view)) {
       for (let i = found.length - 1; i >= 0; i--) if (found[i].after === after && overlap(found[i].box, box)) found.splice(i, 1);
-      found.push({ type: 'change', t, box, after });
+      found.push({ type: 'change', t, box, after, ...(announced && { announced }) });
     }
   }
   return found;

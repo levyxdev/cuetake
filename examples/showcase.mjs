@@ -319,7 +319,7 @@ export async function run(d) {
   await d.scroll(page.getByRole('region', { name: 'Activity' }), { block: 'end' });
   const activity = await page.locator('#log div').count();
   if (activity !== 5) throw new Error(`Activity lists ${activity} entries`);
-  await d.wait(2200);
+  await d.wait(1000);
 
   // 8. A full page load to Settings, clicked wide, whose server is slow.
   await d.click(page.getByRole('link', { name: 'Settings' }), { focus: false });

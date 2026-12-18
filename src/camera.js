@@ -320,10 +320,11 @@ const moveCost = (a, b, bounds, camera) => a.key === b.key ? 0 : far(a, b, bound
 
 /**
  * The plan of the camera over a Take (ADR 0022): from its `targets`, each `{ start, end, box, need: 'read' |
- * 'whole' | 'show', zoom?, fontSize?, must? }` in Final seconds (`start` when the camera sets off for it, so it is
- * there as the Target happens), the bounds of the View, the Edit's camera and the stage's `textScale`, the
- * Views the camera rests on and when it moves between them: `{ targets, rests }`, each Target with its
- * own View (`own`), and each rest `{ from, start, end, view: { x, y, zoom }, targets }`, the camera
+ * 'whole' | 'show', zoom?, fontSize?, must?, reached? }` in Final seconds (`start` when the camera may set
+ * off for it, so it is there as the Target happens, and for an action the Cursor glides to, `reached`, when
+ * the Cursor comes to rest on it, so a move for it comes to rest no sooner), the bounds of the View, the
+ * Edit's camera and the stage's `textScale`, the Views the camera rests on and when it moves between them:
+ * `{ targets, rests }`, each Target with its own View (`own`), and each rest `{ from, start, end, view: { x, y, zoom }, targets }`, the camera
  * setting off for it at `from`, at rest from `start` (moveSeconds) until it sets off for the next at
  * `end`, framing the `targets` it shows as they ask. A move to a View more than `farPan` Views away is
  * made through the wide shot, a rest of its own (`through`), left once the camera has come back wide.
@@ -403,6 +404,8 @@ export function planViews(targets, bounds, camera, { start = 0, duration, textSc
     return chosen;
   };
   const budget = camera.zoomedShare * Math.max(0, duration - start);
+  // When the Cursor comes to rest on the actions the camera sets off for at `t`.
+  const arriving = t => Math.max(-Infinity, ...ordered.filter(target => Math.abs(target.start - t) < 1e-9 && target.reached !== undefined).map(target => target.reached));
   // The rests of the Views chosen for the moments: each run of moments on one View, and a pass through the
   // wide shot between two far apart.
   const restsOf = chosen => {
@@ -419,9 +422,11 @@ export function planViews(targets, bounds, camera, { start = 0, duration, textSc
         rests.push({ from, start: from + back, end: from + back, view: wide, through: true });
         from += back;
       }
+      const move = before ? moveSeconds(camera, aimOf(rests.at(-1).view, bounds), aimOf(run.view, bounds), bounds) : 0;
+      // A move for an action the Cursor glides to comes to rest as the Cursor does (`reached`), not before.
+      if (before && !rests.at(-1).through) from = Math.min(Math.max(from, arriving(run.from) - move), next);
       if (rests.at(-1)) rests.at(-1).end = from;
-      const start = before ? from + moveSeconds(camera, aimOf(rests.at(-1).view, bounds), aimOf(run.view, bounds), bounds) : from;
-      rests.push({ from, start, end: next, view: run.view });
+      rests.push({ from, start: from + move, end: next, view: run.view });
     });
     return rests;
   };

@@ -183,7 +183,8 @@ const CLOCK_SLACK_S = 0.05;
  * in that Tab's CSS pixels, and `front` events note which Tab is in front from when. `tabTitle` events
  * note each Tab's title and favicon (an index of `favicons`, its data URLs) as its page changed them, and
  * `switch` events each switch the Director glided to the tab strip for (ADR 0018). Each click and drag
- * the Director glided to has `setOff`, when the Cursor set off for it (ADR 0019). Each element a
+ * the Director glided to has `setOff`, when the Cursor set off for it, and `reached`, when it came to rest
+ * there (ADR 0019). Each element a
  * Scenario masked is in `elements`, with its boxes over time, and each mask is a `mask` event. Each
  * `d.wait` and `d.at` is a `hold` event, a Hold the Scenario chose.
  */
@@ -240,18 +241,18 @@ export function timelineOf(take, stopped, observed, notes, startedAtMs) {
 const PRESS_MATCH_S = 0.5;
 
 /**
- * The probe's `events` with `setOff` on each click and drag the Director glided to: when the Cursor set
- * off for it, as the Director noted it (`aims`, with its press at `t` by the Director's clock), on the
- * click or drag in that Tab whose press the page timed nearest to it.
+ * The probe's `events` with `setOff` and `reached` on each click and drag the Director glided to: when
+ * the Cursor set off for it and came to rest there, as the Director noted them (`aims`, with its press at
+ * `t` by the Director's clock), on the click or drag in that Tab whose press the page timed nearest to it.
  */
 function setOff(events, aims) {
   const pressed = events.filter(event => event.type === 'click' || event.type === 'drag'), found = new Map();
   for (const aim of aims.filter(aim => aim.setOff !== undefined && aim.type !== 'glide')) {
     const match = pressed.filter(event => event.tab === aim.tab && !found.has(event) && Math.abs(event.t - aim.t) <= PRESS_MATCH_S)
       .toSorted((a, b) => Math.abs(a.t - aim.t) - Math.abs(b.t - aim.t))[0];
-    if (match) found.set(match, aim.setOff);
+    if (match) found.set(match, { setOff: aim.setOff, reached: aim.reached });
   }
-  return events.map(event => found.has(event) ? { ...event, setOff: found.get(event) } : event);
+  return events.map(event => found.has(event) ? { ...event, ...found.get(event) } : event);
 }
 
 /** The Apps a Scenario starts, as a list: `config.app` names one or several. */

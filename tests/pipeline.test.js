@@ -322,18 +322,20 @@ const camera = { ...DEFAULT_STYLE.camera, padding: 0, margin: 0, maxZoom: 2 };
 const zoomAt = (track, t, fps = 60) => viewport.width / track[Math.round(t * fps)].w;
 const centerAt = (track, t, fps = 60) => { const c = track[Math.round(t * fps)]; return { x: c.x + c.w / 2, y: c.y + c.h / 2 }; };
 
-test('a drag frames the smallest element holding both its ends, or the pointer\'s path where none was found', () => {
-  const board = { x: 260, y: 150, width: 1150, height: 560 };
+test('a drag frames what it grabbed to where it landed: what the drop changed nearest its release, else the release', () => {
+  // A card dragged from Backlog to In progress: it lands at the top of the column, a log row far below records it.
+  const card = { x: 286, y: 404, width: 336, height: 73 }, landed = { x: 668, y: 233, width: 336, height: 106 }, logged = { x: 292, y: 826, width: 1088, height: 46 };
   const timeline = { viewport: { width: 1440, height: 900 }, events: [
-    { type: 'drag', t: 1, end: 2, from: { x: 454, y: 178 }, to: { x: 836, y: 394 }, box: board, fontSize: 15 },
+    { type: 'drag', t: 1, end: 2, from: { x: 454, y: 440 }, to: { x: 836, y: 339 }, box: card, fontSize: 15, setOff: 0.2, reached: 0.8 },
+    { type: 'change', t: 2.1, box: logged, after: 1 }, { type: 'change', t: 2.1, box: landed, after: 1 },
     { type: 'drag', t: 4, end: 5, from: { x: 50, y: 10 }, to: { x: 10, y: 40 } },
-    // A list that runs past the bottom of the page: only what shows of it.
-    { type: 'drag', t: 7, end: 8, from: { x: 300, y: 500 }, to: { x: 300, y: 800 }, box: { x: 260, y: 400, width: 300, height: 2000 } },
+    // A thumb dragged past the bottom of the page: only what shows.
+    { type: 'drag', t: 7, end: 8, from: { x: 300, y: 500 }, to: { x: 300, y: 950 }, box: { x: 290, y: 490, width: 20, height: 20 } },
   ] };
-  expect(cameraTargets(timeline, [])).toEqual([
-    { t: 1, box: board, until: 2, fontSize: 15 },
+  expect(cameraTargets(timeline, []).filter(target => !target.change)).toEqual([
+    { t: 1, box: { x: 286, y: 233, width: 718, height: 244 }, until: 2, fontSize: 15, setOff: 0.2, reached: 0.8 },
     { t: 4, box: { x: 10, y: 10, width: 40, height: 30 }, until: 5 },
-    { t: 7, box: { x: 260, y: 400, width: 300, height: 500 }, until: 8 },
+    { t: 7, box: { x: 290, y: 490, width: 20, height: 410 }, until: 8 },
   ]);
 });
 
@@ -753,23 +755,26 @@ test('what a click changed beside it is read in the click\'s View, from the clic
   expect(take.report().unseen.read).toBe(0);
 });
 
-test('what a click changed far from it is read after the click, in a View of its own', () => {
-  const row = { x: 1000, y: 700, width: 300, height: 40 };
-  const take = filmed([clickOn(reportButton, 3), { type: 'change', t: 3.4, box: row, after: 3, tab: 0 }], { duration: 12 });
+test('what a click changed far from it, where the page announced it, is read after the click, in a View of its own', () => {
+  const row = { x: 1000, y: 700, width: 300, height: 40 }, toast = { type: 'change', t: 3.4, box: row, after: 3, tab: 0, announced: true };
+  const take = filmed([clickOn(reportButton, 3), toast], { duration: 12 });
   // The click is read for READ_FOR after its press, on its own View, before the camera heads for the row.
   for (let t = 3; t <= 3.95; t += 0.05) expect(holdsWhole(take.crop(t), reportButton) && take.zoom(t) > 2.45).toBe(true);
   const rested = take.final.plan.rests.find(rest => rest.targets.some(target => target.kind === 'change'));
   expect(rested.from).toBeGreaterThanOrEqual(4 - 1e-6);
   expect(rested.view.zoom).toBeGreaterThan(1.05);
   expect(holdsWhole(take.crop(rested.start + 0.2), row)).toBe(true);
-  // Without the change, the camera rests on nothing zoomed but the click.
+  // Without the change, or where the page only recorded it, as an activity log, the camera rests on nothing zoomed but the click.
   expect(filmed([clickOn(reportButton, 3)], { duration: 12 }).final.plan.rests.filter(rest => rest.view.zoom > 1).length).toBe(1);
+  const logged = filmed([clickOn(reportButton, 3), { ...toast, announced: undefined }], { duration: 12 });
+  expect(logged.final.plan.rests.filter(rest => rest.view.zoom > 1).length).toBe(1);
+  expect(logged.report().unseen).toEqual({ read: 0, whole: 0, targets: [] });
 });
 
 test('focus an App moves on its own as a Dialog closes does not cut short what the click changed', () => {
-  // OK closes a Dialog; the App gives focus back to its editor on its own, then the result shows in a pane far below.
+  // OK closes a Dialog; the App gives focus back to its editor on its own, then a result it announces shows in a pane far below.
   const editor = { x: 0, y: 80, width: 1440, height: 30 }, result = { x: 0, y: 700, width: 900, height: 120 };
-  const events = [clickOn(reportButton, 3), { type: 'focused', t: 3.3, box: editor, role: 'AXTextArea', fontSize: 16, tab: 0 }, { type: 'change', t: 3.4, box: result, after: 3, tab: 0 }];
+  const events = [clickOn(reportButton, 3), { type: 'focused', t: 3.3, box: editor, role: 'AXTextArea', fontSize: 16, tab: 0 }, { type: 'change', t: 3.4, box: result, after: 3, tab: 0, announced: true }];
   const take = filmed(events, { duration: 12 });
   // Read once the click and the focus have been read, in a View of its own.
   expect(take.final.plan.targets.find(target => target.kind === 'change')).toMatchObject({ start: 4.3 });
@@ -782,9 +787,9 @@ test('focus an App moves on its own as a Dialog closes does not cut short what t
 });
 
 test('a click that closes its Dialog is read no longer than the Dialog shows, so what it changed is read after it', () => {
-  // OK on a Dialog closes it at 3.2; the result shows far below at 3.4; the next click sets off at 5.2.
+  // OK on a Dialog closes it at 3.2; a result announced shows far below at 3.4; the next click sets off at 5.2.
   const dialog = { x: 500, y: 300, width: 400, height: 200 }, ok = { x: 800, y: 450, width: 80, height: 30 }, result = { x: 100, y: 700, width: 500, height: 80 };
-  const events = [{ type: 'dialog', t: 1, end: 3.2, box: dialog, tab: 0 }, clickOn(ok, 3), { type: 'change', t: 3.4, box: result, after: 3, tab: 0 }, clickOn(reportButton, 6.4)];
+  const events = [{ type: 'dialog', t: 1, end: 3.2, box: dialog, tab: 0 }, clickOn(ok, 3), { type: 'change', t: 3.4, box: result, after: 3, tab: 0, announced: true }, clickOn(reportButton, 6.4)];
   const take = filmed(events, { duration: 12 });
   expect(take.final.plan.targets.find(target => target.kind === 'action' && target.t === 3).end).toBeLessThan(3.5);
   const change = take.final.plan.targets.find(target => target.kind === 'change');
@@ -798,8 +803,8 @@ test('what an Enter after typing changed follows the typing; a far change with n
   // A card added under the field by the Enter pressed at 4.2, after the typing: read with it at the typing's text size.
   const card = { x: 200, y: 200, width: 300, height: 60 }, added = filmed([typing, { type: 'change', t: 4.3, box: card, after: 4.2, tab: 0 }], { duration: 10 });
   expect(added.final.plan.targets.find(target => target.kind === 'change')).toMatchObject({ fontSize: 16, start: 4.3 });
-  // A row at the foot of the page that a click 0.8 s later leaves no time to reach: the camera stays for the click.
-  const row = { type: 'change', t: 4.4, box: { x: 1000, y: 820, width: 300, height: 40 }, after: 3, tab: 0 };
+  // A toast at the foot of the page that a click 0.8 s later leaves no time to reach: the camera stays for the click.
+  const row = { type: 'change', t: 4.4, box: { x: 1000, y: 820, width: 300, height: 40 }, after: 3, tab: 0, announced: true };
   const hurried = filmed([clickOn(reportButton, 3), row, clickOn({ ...reportButton, x: 400 }, 6)], { duration: 10 });
   expect(hurried.final.plan.targets.some(target => target.kind === 'change')).toBe(false);
 });
@@ -1978,17 +1983,39 @@ test('the camera report gives the share of the Take the camera was zoomed, not o
   expect(reported([clickOn(reportButton, 2)], { lead: 3 }).zoomedShare).toBe(zoomedShare);
 });
 
-test('the camera report gives how long an action went unread, and the smallest text the camera zoomed in on', () => {
+test('the camera report gives how long an action went unread at the zoom it asks for, and the smallest text the camera zoomed in on', () => {
   // 16 CSS px text reads at 40 1080p pixels at zoom 2.5, which the camera reaches by the press.
   const read = reported([clickOn(reportButton, 2)]);
   expect(read.unseen).toEqual({ read: 0, whole: 0, targets: [] });
   expect(read.smallestText).toBeCloseTo(40, 0);
-  // 10 CSS px text would need zoom 4, past maxZoom 3: shown at 30, it goes unread from the press until a second after.
+  // 10 CSS px text would need zoom 4, past maxZoom 3: read at the most the camera zooms, it shows at 30.
   const small = reported([clickOn(reportButton, 2, 10)]);
-  expect(small.unseen.read).toBeCloseTo(1, 1);
-  expect(small.unseen.targets).toEqual([{ t: 2, need: 'read', seconds: small.unseen.read }]);
+  expect(small.unseen.read).toBe(0);
   expect(small.smallestText).toBeCloseTo(30, 0);
+  // A shot across the page at 2.6 s takes the camera from the click before it has been read.
+  const far = { t: 2.6, until: 6, box: { x: 1100, y: 700, width: 200, height: 40 }, zoom: 3, tab: 0 };
+  const taken = reported([clickOn(reportButton, 2)], { focus: [far] }).unseen.targets.find(target => target.t === 2);
+  expect(taken).toMatchObject({ need: 'read', seconds: expect.closeTo(0.3, 1) });
   expect(reported([]).smallestText).toBeNull();
+});
+
+test('the camera\'s move for an action comes to rest as the Cursor does, set off as late as that asks', () => {
+  // The Cursor glides 1.3 s, from 4.5 s, onto a button a short pan away, and presses at 6 s.
+  const next = { ...reportButton, x: 700 }, glided = { ...clickOn(next, 6), setOff: 4.5, reached: 5.8 };
+  const restOn = take => take.final.plan.rests.find(rest => rest.targets.some(target => target.kind === 'action' && target.t === 6));
+  const together = restOn(filmed([clickOn(reportButton, 2), glided], { duration: 12 }));
+  expect(together.from).toBeGreaterThan(4.6);
+  expect(together.start).toBeCloseTo(5.8, 2);
+  // A glide no longer than the move: the camera sets off with the Cursor.
+  expect(restOn(filmed([clickOn(reportButton, 2), { ...glided, reached: 4.6 }], { duration: 12 })).from).toBeCloseTo(4.5, 2);
+});
+
+test('a click that brings a Dialog is read until the Dialog shows, which is what it did', () => {
+  const sheet = { x: 420, y: 200, width: 600, height: 400 };
+  const take = filmed([clickOn(reportButton, 2), { type: 'dialog', t: 2.1, end: 9, box: sheet, tab: 0 }], { duration: 14 });
+  const click = take.final.plan.targets.find(target => target.kind === 'action');
+  expect(click.end).toBeLessThan(2.6);
+  expect(take.report().unseen.targets.filter(target => target.t === 2)).toEqual([]);
 });
 
 test('the camera report counts a Dialog shown only in part during its beat as unseen', () => {
@@ -4305,7 +4332,7 @@ test('in a Take of Apps, a new line typed into a field of one line submits it, a
   expect(typed.t).toBeLessThanOrEqual(typing.end);
 });
 
-test('in a Take of Apps, a drag notes the smallest element holding both its ends, and none where another app\'s window lies over one', async () => {
+test('in a Take of Apps, a drag notes what it grabs, the smallest element where it starts, and when the Cursor came to rest there', async () => {
   const board = { x: 40, y: 80, width: 700, height: 500 };
   const app = [{ role: 'AXWindow', subrole: 'AXStandardWindow', title: 'Board', focused: true, frame: { x: 0, y: 0, width: 800, height: 620 }, children: [
     { role: 'AXGroup', frame: board, children: [
@@ -4316,9 +4343,8 @@ test('in a Take of Apps, a drag notes the smallest element holding both its ends
   const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] };
   const d = createAppDirector({ startedAt: Date.now(), helper: fakeHelper(app, { covered: ({ x }) => x > 760 && 'Notes' }) }, notes);
   await d.drag({ x: 200, y: 120 }, { x: 560, y: 300 }, { duration: 50 });
-  expect(notes.events.at(-1)).toMatchObject({ type: 'drag', box: board });
-  await d.drag({ x: 200, y: 120 }, { x: 780, y: 300 }, { duration: 50 });
-  expect(notes.events.at(-1).box).toBeUndefined();
+  expect(notes.events.at(-1)).toMatchObject({ type: 'drag', box: { x: 50, y: 90, width: 320, height: 60 } });
+  expect(notes.events.at(-1).reached).toBeGreaterThanOrEqual(notes.events.at(-1).setOff);
 });
 
 test('d.wait and d.at are Holds the Timeline keeps, but the Director\'s own pauses and a Line it waits on are not', async () => {

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { pageChanges } from './tabs.js';
 import { SETTLE } from './cursor.js';
+import { union } from './camera.js';
 
 /**
  * An Edit holds every choice Render makes; a Scenario's config only seeds the first one. Styling is
@@ -123,6 +124,11 @@ export function withDefaults(edit) {
   return merge({ schemaVersion: EDIT_VERSION, ...DEFAULT_STYLE, output: { ...DEFAULT_STYLE.output, fps: 60 }, camera: { ...DEFAULT_STYLE.camera, targets: [], scrolls: [], dialogs: [] }, tabs: { ...DEFAULT_STYLE.tabs, placement: [] }, shortcuts: [], fastForward: [], masks: [], cursorHidden: [], sound: { volume: 1, heard: [] }, narration: { volume: 1, lines: [] }, loop: false }, edit);
 }
 
+/** A point as a box with no size. */
+const spot = ({ x, y }) => ({ x, y, width: 0, height: 0 });
+/** How far `point` lies from `box`, 0 inside it. */
+const apart = (box, point) => Math.hypot(Math.max(box.x - point.x, 0, point.x - box.x - box.width), Math.max(box.y - point.y, 0, point.y - box.y - box.height));
+
 /** The part of `box` inside a viewport `view` ({ width, height }), or `box` itself without one. */
 const within = (box, view) => {
   if (!view) return box;
@@ -135,11 +141,13 @@ const FOCUS_AFTER_CLICK = 1;
 
 /**
  * Camera targets: observed clicks, typing and drags, and each element an App focused, each in the CSS
- * pixels of its Tab (a drag's box is the part inside its Tab of the smallest element holding both its
- * ends, or the box the pointer's path spans where Capture found none) with the font size of its text (`fontSize`, CSS px) where Capture read one, a click
- * or drag with `setOff`, when the Cursor set off for it, where the Timeline has one, and each menu or
+ * pixels of its Tab (a drag's box is the part inside its Tab of the box spanning what it grabbed, or where
+ * it was pressed, and where it landed: what the drop changed nearest its release, or the release) with
+ * the font size of its text (`fontSize`, CSS px) where Capture read one, a click or drag with `setOff`
+ * and `reached`, when the Cursor set off for it and came to rest there, where the Timeline has them, and each menu or
  * list that opened beside a click (`menu`), `beside` it, a Target to read from as it opened (final-camera.js),
- * and what an action changed on the page (`change`), a `change` read `after` that action (final-camera.js),
+ * and what an action changed on the page (`change`), a `change` read `after` that action, `announced` where
+ * the page announced it (final-camera.js),
  * focus an App moved on its own marked `moved`, since it is no action a change follows,
  * and the end of each glide of the Cursor with no press after it, a hover or a move (`glide`, its `box`
  * the hovered element's or the point it came to, at `t` when it came to rest, with its `setOff`), a `glide`
@@ -156,20 +164,21 @@ export function cameraTargets(timeline, focus, wide = []) {
   const byClick = focused => timeline.events.some(event => event.type === 'click' && event.box && event.tab === focused.tab && event.t <= focused.t && focused.t - event.t <= FOCUS_AFTER_CLICK && holds(focused.box, event.box));
   const automatic = timeline.events.filter(event => !inside(event.type === 'change' ? event.after : event.t, wide)).flatMap(event => {
     const tab = event.tab === undefined ? {} : { tab: event.tab }, text = event.fontSize === undefined ? {} : { fontSize: event.fontSize };
-    const setOff = event.setOff === undefined ? {} : { setOff: event.setOff };
+    const setOff = { ...(event.setOff !== undefined && { setOff: event.setOff }), ...(event.reached !== undefined && { reached: event.reached }) };
     if (event.type === 'focused' && byClick(event)) return [];
     if (event.type === 'click' && event.box) return [{ t: event.t, box: event.box, ...text, ...tab, ...setOff }];
     if (event.type === 'focused' && event.box) return [{ t: event.t, box: event.box, ...text, ...tab, moved: true }];
     if (event.type === 'type' && event.box) return [{ t: event.t, box: event.box, until: event.end, ...text, ...tab }];
     if (event.type === 'drag') {
-      const x = Math.min(event.from.x, event.to.x), y = Math.min(event.from.y, event.to.y);
-      const path = { x, y, width: Math.abs(event.to.x - event.from.x), height: Math.abs(event.to.y - event.from.y) };
-      const view = tabs.get(event.tab)?.viewport ?? timeline.viewport;
-      return [{ t: event.t, box: event.box ? within(event.box, view) : path, until: event.end, ...text, ...tab, ...setOff }];
+      // From what it grabbed to where it landed: what the drop changed nearest its release, else the release.
+      const dropped = timeline.events.filter(other => other.type === 'change' && other.after === event.t && other.tab === event.tab && other.box)
+        .map(change => change.box).toSorted((a, b) => apart(a, event.to) - apart(b, event.to))[0];
+      const view = tabs.get(event.tab)?.viewport ?? timeline.viewport, ends = [event.box ?? spot(event.from), dropped ?? spot(event.to)];
+      return [{ t: event.t, box: within(union(ends), view), until: event.end, ...text, ...tab, ...setOff }];
     }
     if (event.type === 'glide') return [{ t: event.t, box: event.box, ...tab, ...setOff, glide: true }];
     if (event.type === 'menu' && event.box) return [{ t: event.t, box: event.box, ...tab, beside: true }];
-    if (event.type === 'change' && event.box) return [{ t: event.t, box: event.box, after: event.after, ...tab, change: true }];
+    if (event.type === 'change' && event.box) return [{ t: event.t, box: event.box, after: event.after, ...tab, change: true, ...(event.announced && { announced: true }) }];
     return [];
   });
   return [...automatic, ...focus.map(target => ({ ...target, still: true }))].sort((a, b) => a.t - b.t);
