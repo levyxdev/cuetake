@@ -828,6 +828,51 @@ test('after a page change the Director holds the next action the camera follows 
   } finally { await cleanup(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 60_000);
 
+test('a human check stops Capture, waits for the user in a headed window, and the Take is recorded again past it', async () => {
+  // A check as Cloudflare answers one, `cf-mitigated: challenge`, that passes on its own as its non-interactive check does:
+  // its page sets a cookie and reloads. Only the start page and /next are held back.
+  const asked = [];
+  const server = createServer((request, response) => {
+    response.setHeader('content-type', 'text/html');
+    const cleared = /cleared=1/.test(request.headers.cookie ?? '');
+    if (request.url !== '/favicon.ico') asked.push(`${request.url} ${cleared ? 'cleared' : 'held'}`);
+    if (!cleared && request.url !== '/favicon.ico') {
+      response.writeHead(403, { 'cf-mitigated': 'challenge' });
+      return response.end('<title>Just a moment...</title><script>setTimeout(() => { document.cookie = "cleared=1; path=/"; location.reload(); }, 300)</script>');
+    }
+    response.end(request.url === '/next' ? '<body style="margin:0;background:rgb(30,180,60)"><h1>Next</h1></body>' : '<body style="margin:0"><h1>Start</h1><a href="/next">Next</a></body>');
+  });
+  await new Promise(done => server.listen(0, done));
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-check-'));
+  try {
+    const config = {
+      name: 'check', url: `http://127.0.0.1:${server.address().port}/`, viewport: { width: 640, height: 400 }, capture: { fps: 30, resolutionScale: 1 },
+      output: { width: 640, height: 400 }, frame: { padding: 0, radius: 0, chrome: false, background: [], effects: [] }, camera: { endWide: 0 },
+    };
+    await fs.writeFile(join(dir, 'check.mjs'), `export const config = ${JSON.stringify(config)};
+export async function run(d) {
+  await d.wait(300);
+  await d.click(d.page.getByRole('link'), { focus: false });
+  await d.page.getByRole('heading', { name: 'Next' }).waitFor();
+  await d.wait(300);
+}
+`);
+    const take = join(dir, 'take');
+    const result = await recordScenario(join(dir, 'check.mjs'), take);
+    expect(result.checked.hosts).toEqual([`127.0.0.1:${server.address().port}`]);
+    // Held back headless at the start page, passed in the headed window, then recorded past it with the cookie.
+    expect(asked.slice(0, 3)).toEqual(['/ held', '/ held', '/ cleared']);
+    expect(asked.slice(3)).toEqual(['/ cleared', '/next cleared']);
+    const timeline = JSON.parse(await fs.readFile(join(take, 'timeline.json'), 'utf8'));
+    expect(timeline.events.filter(event => event.type === 'navigate').map(event => new URL(event.url).pathname)).toEqual(['/next']);
+    expect((await fs.readdir(take)).filter(name => name.startsWith('recording-'))).toEqual([]);
+    expect(result.verification.passed).toBe(true);
+  } finally {
+    server.close();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}, 120_000);
+
 test('a click returns before the page it loads commits, so a fast-forward after it covers a slow load and shortens the Final', async () => {
   // The server takes 2 s to answer for /slow.
   const server = createServer((request, response) => {

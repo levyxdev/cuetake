@@ -36,20 +36,64 @@ async function fitWindow(page, viewport) {
   } finally { await cdp.detach().catch(() => {}); }
 }
 
+/**
+ * Starts the browser Capture records in, unless it runs: headless unless `headed`. Chromium's new
+ * headless mode (channel 'chromium') supports tab capture, but only captures at device scale when the
+ * scale is also forced on the browser. Under Playwright's --mute-audio tab capture records silence;
+ * suppressLocalAudioPlayback keeps the speakers quiet instead.
+ */
+async function launch(headed, resolutionScale) {
+  browser ||= await chromium.launch({
+    headless: !headed, channel: 'chromium', ignoreDefaultArgs: ['--mute-audio'],
+    args: [...captureArgs, '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', ...(headed ? [] : [`--force-device-scale-factor=${resolutionScale}`])],
+  });
+}
+
+/**
+ * Whether `response` is a page of a Tab that a human check holds back: Cloudflare marks the response of
+ * its challenge page `cf-mitigated: challenge`, its documented signal. Subresources and frames do not count.
+ */
+function isCheck(response) {
+  if (response.headers()['cf-mitigated'] !== 'challenge') return false;
+  try { return response.request().isNavigationRequest() && !response.frame().parentFrame(); } catch { return false; }
+}
+
+/**
+ * Opens `url` in a window of a headed browser, the one Capture records in next (cleanup first closes a
+ * headless one), for the user to pass the human check that holds it back, in a context with
+ * `storageState`. Resolves with the context's state, the cookies the check left included, once the page
+ * answers without the check; rejects when the user closes the window first.
+ */
+export async function passCheck(url, { storageState, viewport, resolutionScale }) {
+  await launch(true, resolutionScale);
+  const context = await browser.newContext({ viewport, deviceScaleFactor: resolutionScale, ...(storageState ? { storageState } : {}) });
+  try {
+    const page = await context.newPage();
+    const passed = new Promise((resolve, reject) => {
+      page.on('response', response => {
+        let main = false;
+        try { main = response.request().isNavigationRequest() && !response.frame().parentFrame(); } catch {}
+        if (main && !isCheck(response) && response.status() < 400) resolve();
+      });
+      page.once('close', () => reject(new Error(`The window of the human check on ${new URL(url).host} was closed before the check let the page through; nothing was recorded`)));
+    });
+    passed.catch(() => {});
+    await page.bringToFront();
+    await page.goto(url, { waitUntil: 'commit', timeout: 0 }).catch(() => {});
+    await passed;
+    return await context.storageState({ indexedDB: true });
+  } finally { await context.close().catch(() => {}); }
+}
+
 export async function startRecording(url, options = {}) {
   const width = options.width || 1440, height = options.height || 900;
   const { resolutionScale } = options;
-  // Headless by default. Chromium's new headless mode (channel 'chromium') supports tab capture,
-  // but only captures at device scale when the scale is also forced on the browser. Under Playwright's
-  // --mute-audio tab capture records silence; suppressLocalAudioPlayback keeps the speakers quiet instead.
-  browser ||= await chromium.launch({
-    headless: !options.headed, channel: 'chromium', ignoreDefaultArgs: ['--mute-audio'],
-    args: [...captureArgs, '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', ...(options.headed ? [] : [`--force-device-scale-factor=${resolutionScale}`])],
-  });
+  await launch(options.headed, resolutionScale);
   insets ??= await windowInsets();
   const { outputDir } = options;
   await mkdir(outputDir, { recursive: true });
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: resolutionScale, ...(options.storageState ? { storageState: options.storageState } : {}) });
+  if (options.onCheck) context.on('response', response => { if (isCheck(response)) options.onCheck(response.url()); });
   const sessionId = randomUUID().slice(0, 8);
   try {
     const page = await context.newPage();
@@ -123,9 +167,11 @@ export async function stopRecording(sessionId) {
   return { durationSeconds, tabs: stopped, fronts };
 }
 
+/** Closes every session and the browser. What it closes is taken at the call, so a browser launched while it runs is left open. */
 export async function cleanup() {
-  for (const session of sessions.values()) await session.context.close().catch(() => {});
+  const open = browser, contexts = [...sessions.values()].map(session => session.context);
   sessions.clear();
-  await browser?.close().catch(() => {});
   browser = insets = null;
+  for (const context of contexts) await context.close().catch(() => {});
+  await open?.close().catch(() => {});
 }

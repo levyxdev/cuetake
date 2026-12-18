@@ -47,6 +47,10 @@ Reuse a named auth profile when the user has authorized that account for the dem
 
 `prepare` must verify an authenticated page anchor before capture. If redirected to sign-in, stop and refresh the profile instead of recording login. Do not read the user's normal Chrome profile, print tokens, or put auth files into output/source control. A stored file proves only that state exists; the application decides whether the session is still valid.
 
+## Human check
+
+A page behind a Cloudflare check ("Just a moment...", "Verify you are human") is recorded, never left out of the demo for it. Capture notices the check, before or while it records, stops, and opens the page in a browser window for the user to pass it; once the page lets them through, it records the Take again from the start in that window, which shows while it records, so nothing of the check reaches the Final. `record` then reports the hosts under `checked`. Run `record` in the background, and when it prints that a host holds the page behind a human check, tell the user to pass it in the window that opened and not to touch the window afterwards. Never pass the check yourself. If the user closes the window, or the host asks again after it was passed, `record` fails, naming the host; ask the user how to go on.
+
 ## Commands
 
 `<skill>` is this skill's folder.

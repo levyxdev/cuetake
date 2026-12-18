@@ -4,7 +4,7 @@ import { dirname, extname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { doctor } from './environment.js';
 import { z } from 'zod';
-import { startRecording, getRecordingPage, beginCapture, stopRecording, cleanup } from './recorder.js';
+import { startRecording, getRecordingPage, beginCapture, stopRecording, cleanup, passCheck } from './recorder.js';
 import { renderFinal, renderLoop, inspectFinal, inspectLoop, composePreview, measureLines, chromeHeight } from './render.js';
 import { outputSize, atShortSide } from './stage.js';
 import { resolveAuthProfile } from './auth.js';
@@ -299,36 +299,67 @@ function refuseForApp(given, options) {
   if (options.headed) throw new Error('--headed is for web pages: an App always shows on the screen');
 }
 
-/** Captures a start page: the Tabs' Sources, capture.json and poster.png in `dir`; returns the Timeline, the Director's notes and the evidence. */
+/**
+ * Captures a start page: the Tabs' Sources, capture.json and poster.png in `dir`; returns the Timeline,
+ * the Director's notes, the evidence, and the hosts whose human check the user passed (`checked`).
+ *
+ * A human check that holds back a page of a Tab, before or while it records, stops the attempt at once:
+ * what it recorded is discarded, the page opens in a headed window for the user to pass the check
+ * (recorder.js passCheck), and the Take is recorded again from the start in that headed browser, with
+ * the cookies the check left, so nothing of the check reaches the Take. The check's clearance holds only
+ * for the browser that earned it, so the Take is recorded headed from then on. A host that asks again
+ * once passed stops the Take.
+ */
 async function capturePage(scenario, config, dir, { authState, headed, voiced }) {
+  const checked = [];
+  try {
+    for (let state = authState; ;) {
+      let held = null, captured;
+      try {
+        captured = await captureOnce(scenario, config, dir, { authState: state, headed: headed || checked.length > 0, voiced, onCheck: url => { held ??= url; cleanup(); } });
+      } catch (error) {
+        if (!held) throw error;
+      }
+      if (!held) return { ...captured, checked };
+      const host = new URL(held).host;
+      if (checked.includes(host)) throw new Error(`${host} asked for its human check again after it was passed; Capture cannot record past it`);
+      await cleanup();
+      for (const name of await fs.readdir(dir)) if (/^recording-.*\.mp4$/.test(name)) await fs.rm(join(dir, name), { force: true });
+      console.error(`${host} holds the page behind a human check (Cloudflare). Pass it in the browser window that opened; the Take is then recorded again from the start, with the window showing. Closing the window stops the Take.`);
+      state = await passCheck(held, { storageState: state, viewport: config.viewport, resolutionScale: config.capture.resolutionScale });
+      checked.push(host);
+    }
+  } finally { await cleanup(); }
+}
+
+/** One attempt of capturePage, which `onCheck(url)` hears of a human check from. */
+async function captureOnce(scenario, config, dir, { authState, headed, voiced, onCheck }) {
   // The camera, Tabs, frame and output as the first Edit will hold them (createEdit), and the chrome as
   // Render will draw it, so the Director paces the actions for that camera.
   const edit = withDefaults({ camera: config.camera, tabs: config.tabs, frame: config.frame, output: config.output });
   const chrome = await chromeHeight(edit, dir, config.viewport.width);
-  try {
-    const session = await startRecording(config.url, {
-      ...config.viewport, ...config.capture, outputDir: dir, deferCapture: true, storageState: authState, headed,
-    });
-    const page = getRecordingPage(session.sessionId);
-    if (scenario.prepare) await scenario.prepare(page);
-    await page.evaluate(() => document.fonts.ready);
-    const capture = await beginCapture(session.sessionId);
-    const startedAtMs = Date.parse(capture.startedAt);
-    const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], elements: [], masks: [] };
-    const ran = new AbortController();
-    const director = createDirector(capture.tabs, { startedAt: startedAtMs, fps: config.capture.fps, voiced, ...config.director, signal: ran.signal, edit, chrome }, notes);
-    const evidence = await scenario.run(director).then(async evidence => { await director[FINISH](); return evidence; }).finally(() => ran.abort());
-    const finishedAtMs = Date.now();
-    await capture.tabs.started();
-    await capture.tabs.front.page.screenshot({ path: join(dir, 'poster.png') });
-    const observed = new Map();
-    for (const tab of capture.tabs.list()) if (tab.recorded) observed.set(tab.id, await collectTimeline(tab.page, startedAtMs, finishedAtMs));
-    const stopped = await stopRecording(session.sessionId);
-    for (const tab of stopped.tabs) await fs.rename(tab.path, join(dir, `source-${tab.id}.mp4`));
-    await writeJson(join(dir, 'capture.json'), { tabs: stopped.tabs.map(tab => ({ tab: tab.id, ...tab.stats })) });
-    const timeline = timelineOf({ url: capture.url, viewport: config.viewport, scale: config.capture.resolutionScale }, stopped, observed, notes, startedAtMs);
-    return { timeline, notes, evidence };
-  } finally { await cleanup(); }
+  const session = await startRecording(config.url, {
+    ...config.viewport, ...config.capture, outputDir: dir, deferCapture: true, storageState: authState, headed, onCheck,
+  });
+  const page = getRecordingPage(session.sessionId);
+  if (scenario.prepare) await scenario.prepare(page);
+  await page.evaluate(() => document.fonts.ready);
+  const capture = await beginCapture(session.sessionId);
+  const startedAtMs = Date.parse(capture.startedAt);
+  const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], elements: [], masks: [] };
+  const ran = new AbortController();
+  const director = createDirector(capture.tabs, { startedAt: startedAtMs, fps: config.capture.fps, voiced, ...config.director, signal: ran.signal, edit, chrome }, notes);
+  const evidence = await scenario.run(director).then(async evidence => { await director[FINISH](); return evidence; }).finally(() => ran.abort());
+  const finishedAtMs = Date.now();
+  await capture.tabs.started();
+  await capture.tabs.front.page.screenshot({ path: join(dir, 'poster.png') });
+  const observed = new Map();
+  for (const tab of capture.tabs.list()) if (tab.recorded) observed.set(tab.id, await collectTimeline(tab.page, startedAtMs, finishedAtMs));
+  const stopped = await stopRecording(session.sessionId);
+  for (const tab of stopped.tabs) await fs.rename(tab.path, join(dir, `source-${tab.id}.mp4`));
+  await writeJson(join(dir, 'capture.json'), { tabs: stopped.tabs.map(tab => ({ tab: tab.id, ...tab.stats })) });
+  const timeline = timelineOf({ url: capture.url, viewport: config.viewport, scale: config.capture.resolutionScale }, stopped, observed, notes, startedAtMs);
+  return { timeline, notes, evidence };
 }
 
 /**
@@ -508,6 +539,7 @@ export async function recordScenario(scenarioPath, outputDir, options = {}) {
     ...(look && { look: { name: look.name, from: options.look ? '--look' : "the Scenario's look" } }),
     ...(lowered && { capture: { resolutionScale, note: `Chromium draws without a GPU here (${gpu.renderer}), so Capture used resolutionScale 1; set capture.resolutionScale to ${CAPTURE_SCALE} in the Scenario to override` } }),
     ...(config.app && { capture: { resolutionScale: config.capture.resolutionScale, note: 'The Desktop records at the scale of the display it sits on' } }),
+    ...(captured.checked?.length && { checked: { hosts: captured.checked, note: 'A human check held back these hosts; the user passed it in a window and the Take was recorded again from the start, headed, without it' } }),
     ...(final.lowered && { output: { width: final.width, height: final.height, note: `Chromium draws without a GPU here, so the Final is ${final.width}×${final.height}, 1080 pixels on its short side, which Render composes several times faster; to raise it, set output in edit.json and run cuetake render, or name output in the Scenario` } }),
     ...(config.app && appReport(captured) && { app: appReport(captured) }),
     ...(unplaced.length && { unplaced: { lines: unplaced, note: 'These Lines were never said and have no start; add d.say, a start in edit.json, or a startCard or endCard to speak them on a card' } }),

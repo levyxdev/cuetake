@@ -43,7 +43,9 @@ uninstall removes CueTake's npx cache and its browser, unless another Playwright
   --takes and --scenarios; a project Home is never touched. --dry-run lists what would go and removes nothing.
 record captures, renders and verifies a new take in <home>/takes/<name>/<time>, or in --out; an existing
   directory is never overwritten.
-  Capture runs headless; --headed shows the browser window while recording.
+  Capture runs headless; --headed shows the browser window while recording. A Cloudflare
+  check stops it: the page opens in a window for the user to pass it, and the Take is
+  recorded again from the start in that window.
   A Scenario naming an app instead of a url records a desktop App on macOS: its windows on a Desktop.
   An App the user already runs stops it; --use-running, with the user's consent, records it as it is,
   leaves it running and puts its windows back.

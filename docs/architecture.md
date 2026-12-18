@@ -60,6 +60,6 @@ A Take whose Edit names a `loop` also gets a Loop (`loop.js`): once the Final is
 - `auth.js`: the `login` command and Auth profile storage.
 - `cli.js`: the command interface, the only entry point.
 
-Source capture is variable frame rate and does not guarantee 60 distinct frames per second. Login and full navigations may happen during preparation; after recording begins, the document must remain alive (SPA changes are supported). Capture runs in Chromium's new headless mode by default (`--headed` shows the window); both are verified on macOS, recording each Tab's Sound without playing it aloud while it is captured. Login always uses a headed window.
+Source capture is variable frame rate and does not guarantee 60 distinct frames per second. Login and full navigations may happen during preparation; after recording begins, the document must remain alive (SPA changes are supported). Capture runs in Chromium's new headless mode by default (`--headed` shows the window); a response marked `cf-mitigated: challenge` stops it, the user passes the check in a headed window, and the Take is recorded again from the start in that headed browser, since the clearance holds only for the browser that earned it; both are verified on macOS, recording each Tab's Sound without playing it aloud while it is captured. Login always uses a headed window.
 
 No persistent background service, global browser profile modifications, desktop capture, or software GUI is required. Publishing and clean-machine installation remain release work; see [distribution.md](distribution.md).
