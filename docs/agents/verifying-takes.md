@@ -18,7 +18,7 @@ Tests cannot tell whether a camera eases, a click is seen whole or a Mask stays 
 
 ## Camera
 
-For a change to the camera, also render again, without recording, the fixed Takes it is measured on: `showcase-dialogs`, `showcase-app-dialogs` and `showcase-tabs` in the user's Home, and the showcase. Before the change, note each one's `camera` report from its `render.json` (camera-report.js), and render again after it. Done when each Final shows what the change is meant to, by eye, and its report is no worse than before (`outAndIn`, `unseen.read` and `unseen.whole` no higher, `smallestText` no lower, `zoomedShare` no higher), or the user agrees to a number that got worse.
+For a change to the camera, also measure the fixed Takes, the latest of `showcase-dialogs`, `showcase-app-dialogs`, `showcase-tabs` and `showcase` in the user's Home, without recording them. `bun scripts/camera-report.js` prints each one's `camera` report (camera-report.js) as this checkout measures it, writing nothing to the Takes: run it with `--save <scratch>/before.json` before the change, and with `--against <scratch>/before.json` after it, which marks each number that got worse. To see a Final by eye, copy its Take into the scratch folder and `bun src/cli.js render` the copy; the user's Takes are never rendered over. Done when each Final shows what the change is meant to, by eye, and nothing is worse (`outAndIn`, `unseen.read`, `unseen.whole` and `zoomedShare` no higher, `smallestText` no lower), or the user agrees to a number that got worse.
 
 ## Sound of Apps
 
