@@ -1,6 +1,7 @@
 import { chromium } from 'playwright';
 import fs from 'node:fs/promises';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { userHome } from './home.js';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -34,23 +35,43 @@ export async function saveAuthState(source, profile) {
   } finally { await fs.rm(temporary, { force: true }); }
   return { profile, saved: true, note: 'Auth profile saved locally. Confirm authentication against the target page before recording.' };
 }
-/** Opens a headed login window and saves its state when the user closes the window. */
+/**
+ * Opens a headed login window on a temporary browser profile and saves its state once the user closes the window.
+ * Reading localStorage and IndexedDB opens a page for each origin no page shows, which would flash a window while the
+ * user signs in, so only cookies are read then. Chromium writes the rest to the profile, read headless afterwards.
+ */
 export async function login(url, profile) {
   profilePath(profile);
   if (!/^https?:$/.test(new URL(url).protocol)) throw new Error('Login requires HTTP(S)');
-  const browser = await chromium.launch({ headless: false });
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-login-'));
   try {
-    const context = await browser.newContext();
-    const page = await context.newPage();
+    const context = await chromium.launchPersistentContext(dir, { headless: false, channel: 'chromium' });
+    const origins = new Set();
+    const track = page => page.on('framenavigated', frame => {
+      const { protocol, origin } = new URL(frame.url());
+      if (frame === page.mainFrame() && /^https?:$/.test(protocol)) origins.add(origin);
+    });
+    context.pages().forEach(track);
+    context.on('page', track);
+    const page = context.pages()[0] ?? await context.newPage();
     await page.goto(url, { waitUntil: 'domcontentloaded' });
     console.error('Complete login in the opened browser, then close its window. No recording is active.');
-    // The window can close at any moment, so keep the latest readable state and save that.
-    let state, open = true;
-    const closed = new Promise(resolve => { page.once('close', resolve); browser.once('disconnected', resolve); }).then(() => { open = false; });
+    // Session cookies never reach the profile, and the browser can quit with the window, so keep the latest cookies.
+    let cookies = [], open = true;
+    const closed = new Promise(resolve => { page.once('close', resolve); context.once('close', resolve); }).then(() => { open = false; });
     while (open) {
-      state = await context.storageState({ indexedDB: true }).catch(() => state);
+      cookies = await context.cookies().catch(() => cookies);
       await Promise.race([closed, sleep(1000)]);
     }
-    return await saveAuthState(state, profile);
-  } finally { await browser.close().catch(() => {}); }
+    cookies = await context.cookies().catch(() => cookies);
+    await context.close().catch(() => {});
+    const reader = await chromium.launchPersistentContext(dir, { headless: true, channel: 'chromium', serviceWorkers: 'block' });
+    try {
+      const blank = reader.pages()[0] ?? await reader.newPage();
+      await blank.route('**/*', route => route.fulfill({ contentType: 'text/html', body: '<html></html>' }));
+      for (const origin of origins) await blank.goto(origin);
+      const state = await reader.storageState({ indexedDB: true });
+      return await saveAuthState({ ...state, cookies }, profile);
+    } finally { await reader.close().catch(() => {}); }
+  } finally { await fs.rm(dir, { recursive: true, force: true }); }
 }
