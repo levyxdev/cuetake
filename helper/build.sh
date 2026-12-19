@@ -8,3 +8,4 @@ built=$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)
 mkdir -p bin
 cp "$built/cuetake-capture" bin/cuetake-capture
 lipo -archs bin/cuetake-capture
+git rev-parse HEAD > bin/built-from

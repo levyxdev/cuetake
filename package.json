@@ -17,7 +17,8 @@
     "start": "bun src/cli.js",
     "test": "bun test tests/pipeline.test.js",
     "doctor": "bun src/cli.js doctor",
-    "build:helper": "sh helper/build.sh"
+    "build:helper": "sh helper/build.sh",
+    "prepublishOnly": "sh helper/check.sh"
   },
   "keywords": [
     "browser",
