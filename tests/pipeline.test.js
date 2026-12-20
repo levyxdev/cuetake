@@ -24,7 +24,7 @@ import { shortcutKeys, keycapShows, keycapTrack } from '../src/shortcuts.js';
 import { timeMap, fastForwardProblems, retimed, linesInFinal, badgeAt } from '../src/time-map.js';
 import { windowMaps, tabTrack, inWindow, carried, seenBy, tabStrip, stripSwitches } from '../src/tabs.js';
 import { tabBoxes } from '../src/styles/browser.js';
-import { maskTrack, maskProblems, maskWarnings, mergedPast } from '../src/masks.js';
+import { BRIEF_MASK, maskTrack, maskProblems, maskWarnings, mergedPast } from '../src/masks.js';
 import { DRIFT, follower } from '../src/follow.js';
 import { soundProblems, heardInFinal, audioPowers, soundWarnings } from '../src/sound.js';
 import { clickPlays, clickSamples, clickSoundProblems, CLICK_LENGTH, RELEASE, UNDER_LINE } from '../src/click-sound.js';
@@ -4147,6 +4147,25 @@ test('verification warns about a mask whose element never showed during its span
     "Mask 0 (blur from 2.50 s) found no getByTestId('email') on the page during its span, so it drew nothing; check the locator, or when the element shows",
     "Mask 1 (spotlight) found no getByText('Total') on the page during its span, so it drew nothing; check the locator, or when the element shows",
   ]);
+});
+
+test('verification warns about a spotlight or highlight the Final showed too briefly to read, naming its element and when it showed', () => {
+  const elements = [{ id: 0, tab: 0, name: "getByTestId('total')", boxes: [[0, [10, 10, 50, 20]]] }];
+  const box = { x: 0, y: 0, width: 10, height: 10 };
+  const masks = [
+    { effect: 'spotlight', element: 0, start: 2, end: 2.65 },
+    { effect: 'highlight', box, start: 4, end: 4.86 },
+    { effect: 'highlight', element: 0, start: 6, end: 7.5 },
+    { effect: 'blur', element: 0, start: 8, end: 8.5 },
+    { effect: 'spotlight', element: 0, start: 9, end: 9.5 },
+  ];
+  // What render.json says of each Mask at 30 fps: the first spotlight shows from its start, the highlight's element only from 4.2 s, and the last spotlight never shows.
+  const drawn = [{ frames: [60, 79] }, { frames: [126, 145] }, { frames: [180, 224] }, { frames: [240, 254] }, { frames: null }];
+  expect(maskWarnings(masks, elements, drawn, 30)).toEqual([
+    `Mask 0 (spotlight from 2.00 s) on getByTestId('total') showed for only 0.67 s from 2.00 s (Final), less than the ${BRIEF_MASK.toFixed(2)} s a viewer needs to find and read what it points at: hold it longer before its end(), past the next word, and outside d.fastForward (directing.md, Waiting and emphasis)`,
+    `Mask 1 (highlight from 4.00 s) on its box showed for only 0.67 s from 4.20 s (Final), less than the ${BRIEF_MASK.toFixed(2)} s a viewer needs to find and read what it points at: hold it longer before its end(), past the next word, and outside d.fastForward (directing.md, Waiting and emphasis)`,
+  ]);
+  expect(maskWarnings(masks, elements)).toEqual([]);
 });
 
 test('verification warns about a mask whose passage never showed during its span, naming the passage', () => {

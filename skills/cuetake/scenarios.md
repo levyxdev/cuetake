@@ -181,7 +181,7 @@ Each Mask is copied into `edit.json` as `masks: [{ "effect": "blur", "element": 
 ]
 ```
 
-Check with `preview --at` that nothing private shows before rendering: Previews draw Masks as the Final does. Render refuses a Mask it cannot draw, naming it, and verification warns when a Mask's element, or its passage, never showed during its span, or already showed before a blur or cover began. `render.json` lists each Mask with the first and last frame it was drawn on, and `alreadyShown` where its element showed as it began.
+Check with `preview --at` that nothing private shows before rendering: Previews draw Masks as the Final does. Render refuses a Mask it cannot draw, naming it, and verification warns when a Mask's element, or its passage, never showed during its span, already showed before a blur or cover began, or showed under a spotlight or highlight for less than 1.25 s of the Final. `render.json` lists each Mask with the first and last frame it was drawn on, and `alreadyShown` where its element showed as it began.
 
 ## Tabs
 

@@ -253,22 +253,37 @@ export const passageToJson = text => text instanceof RegExp ? { regexp: text.sou
 const passageName = text => typeof text === 'string' ? `'${text}'` : `/${text.regexp}/${text.flags}`;
 
 /**
+ * Final seconds a spotlight or highlight must show for the viewer to find and read what it points at:
+ * a spotlight spends its first and last `ease` fading, a highlight its first `sweep` crossing its box
+ * (directing.md, Waiting and emphasis).
+ */
+export const BRIEF_MASK = 1.25;
+
+/** The Mask effects that point at something for the viewer to read, which must show long enough (BRIEF_MASK). */
+const POINTS = new Set(['highlight', 'spotlight']);
+
+/**
  * Warnings for masks that drew nothing: each that follows an element its locator never matched on the
  * page during its span, or a passage never found in it, which usually means a locator or passage that
- * misses, or a span before it shows; and for each blur or cover that began when its element already
- * showed, as render.json says of it in `rendered` (`alreadyShown`), which the Final shows uncovered before.
+ * misses, or a span before it shows; for each blur or cover that began when its element already
+ * showed, as render.json says of it in `rendered` (`alreadyShown`), which the Final shows uncovered
+ * before; and for each spotlight or highlight the Final drew on fewer than BRIEF_MASK seconds of frames,
+ * from the first and last frame render.json says it was drawn on (`frames`) at the Final's `fps`.
  */
-export function maskWarnings(masks = [], elements = [], rendered = []) {
+export function maskWarnings(masks = [], elements = [], rendered = [], fps) {
   const byId = new Map(elements.map(element => [element.id, element]));
   return masks.flatMap((mask, i) => {
-    const element = byId.get(mask.element);
-    if (!element) return [];
-    const { name, text } = element, followed = text === undefined ? name : `${passageName(text)} in ${name}`;
+    const element = byId.get(mask.element), frames = rendered[i]?.frames;
+    const followed = element && (element.text === undefined ? element.name : `${passageName(element.text)} in ${element.name}`);
+    const shown = frames && fps ? (frames[1] - frames[0] + 1) / fps : Infinity;
+    const brief = POINTS.has(mask.effect) && shown < BRIEF_MASK
+      ? [`${nameOf(mask, i)} on ${followed ?? 'its box'} showed for only ${shown.toFixed(2)} s from ${(frames[0] / fps).toFixed(2)} s (Final), less than the ${BRIEF_MASK.toFixed(2)} s a viewer needs to find and read what it points at: hold it longer before its end(), past the next word, and outside d.fastForward (directing.md, Waiting and emphasis)`] : [];
+    if (!element) return brief;
     const { start = 0, end = Infinity } = mask, { boxes } = element;
     const seen = boxes.length && (boxes[heldAt(boxes, start)].length > 1 || boxes.some(([t, ...shown]) => t > start && t < end && shown.length));
     if (seen) return hides(mask.effect) && start > 0 && rendered[i]?.alreadyShown
-      ? [`${nameOf(mask, i)} began when ${followed} already showed, so the Final shows it uncovered before ${start.toFixed(2)} s of the Take: call d.mask before the step that shows it and record again, or start the Mask earlier in edit.json`] : [];
-    return [text === undefined
+      ? [`${nameOf(mask, i)} began when ${followed} already showed, so the Final shows it uncovered before ${start.toFixed(2)} s of the Take: call d.mask before the step that shows it and record again, or start the Mask earlier in edit.json`] : brief;
+    return [element.text === undefined
       ? `${nameOf(mask, i)} found no ${followed} on the page during its span, so it drew nothing; check the locator, or when the element shows`
       : `${nameOf(mask, i)} found no ${followed} on the page during its span, so it drew nothing; check the passage and the locator, or when the passage shows`];
   });
