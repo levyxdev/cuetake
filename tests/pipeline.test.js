@@ -2359,14 +2359,14 @@ test('the window sits centered inside the padding with its chrome above the page
   expect(layout(framed({ padding: 0 }, { width: 2880, height: 1800 }), pageViewport).page).toEqual({ x: 0, y: 0, w: 2880, h: 1800 });
 });
 
-// The Looks for a vertical feed: their Final in output pixels, and where the window's top sits and how far
-// down the feed's own interface leaves the Final clear, in 1080p pixels.
+// The Looks for a vertical feed: their Final in output pixels, where the window's top sits and how far
+// down the feed's own interface leaves the Final clear, in 1080p pixels, and their padding at each side.
 const feedLooks = [
-  { name: 'vertical', width: 1800, height: 3900, top: 570, clear: 1708 },
-  { name: 'vertical-3x4', width: 2160, height: 2880, top: 320, clear: 1360 },
+  { name: 'vertical', width: 1800, height: 3900, top: 570, clear: 1708, side: 0 },
+  { name: 'vertical-3x4', width: 2160, height: 2880, top: 320, clear: 1360, side: 0.03 },
 ];
 
-test.each(feedLooks)('under the $name Look the window sits $top down the frame, across its width, or as large as fits and centered', async ({ name, width, height, top }) => {
+test.each(feedLooks)('under the $name Look the window sits $top down the frame, across its width, or as large as fits and centered', async ({ name, width, height, top, side }) => {
   const { look } = await loadLook(name);
   const edit = withDefaults(look), unit = width / 1080;
   expect(look.output).toEqual({ width, height });
@@ -2374,14 +2374,14 @@ test.each(feedLooks)('under the $name Look the window sits $top down the frame, 
   for (const chrome of [44, 0]) {
     const { window } = layout(edit, look.viewport, chrome);
     expect(window.y).toBeCloseTo(top * unit, 6);
-    expect(window.x).toBeCloseTo(0.03 * width, 6);
-    expect(window.w).toBeCloseTo(width * 0.94, 6);
+    expect(window.x).toBeCloseTo(side * width, 6);
+    expect(window.w).toBeCloseTo(width * (1 - 2 * side), 6);
   }
   // A tall portrait App window is height-limited: still at the top, centered across the width.
   const tall = layout(edit, { width: 230, height: 900 }).window;
   expect(tall.y).toBeCloseTo(top * unit, 6);
   expect(tall.y + tall.h).toBeLessThanOrEqual(height);
-  expect(tall.w).toBeLessThan(width * 0.94);
+  expect(tall.w).toBeLessThan(width * (1 - 2 * side));
   expect(tall.x + tall.w / 2).toBeCloseTo(width / 2, 6);
 });
 
@@ -2428,13 +2428,14 @@ function drawnBoxes(draw, what) {
   return boxes;
 }
 
-test.each(feedLooks)('under the $name Look the Subtitles sit 40 below the window, and keycaps centered below them, all above $clear', async ({ name, width, height, top, clear }) => {
+test.each(feedLooks)('under the $name Look the Subtitles sit 40 below the window, and keycaps centered below them, all above $clear', async ({ name, width, height, top, clear, side }) => {
   const { look } = await loadLook(name);
   const { edit } = forRender(withDefaults(look), tmpdir()), frame = { width: 1080, height: height * 1080 / width };
   // A page with the browser chrome, and a tall portrait App window the window shrinks to fit.
   const page = windowBox(layout(edit, look.viewport, 44)), tall = windowBox(layout(edit, { width: 230, height: 900 }));
-  expect(page.x).toBeCloseTo(32.4, 6); expect(page.y).toBeCloseTo(top, 6);
-  expect(page.width).toBeCloseTo(1015.2, 6); expect(page.height).toBeCloseTo(1015.2 * 1004 / 1280, 6);
+  const across = 1080 * (1 - 2 * side);
+  expect(page.x).toBeCloseTo(1080 * side, 6); expect(page.y).toBeCloseTo(top, 6);
+  expect(page.width).toBeCloseTo(across, 6); expect(page.height).toBeCloseTo(across * 1004 / 1280, 6);
   for (const window of [page, tall]) {
     const [band] = drawnBoxes(drawSubtitles, { ...frame, window, rows: ['Open the editor.'], params: { ...edit.subtitles, band: '#000000' } });
     expect(band.y).toBeCloseTo(window.y + window.height + 40, 6);
@@ -2831,7 +2832,7 @@ test('a Scenario\'s Title reaches the Edit kept apart from the Look\'s Title sty
   expect(editOf({ ...page, title: words }, null).title).toEqual({ html: words });
   expect(editOf({ ...page, title: words }, { title: { css: 'title', fontSize: 60 } }).title).toEqual({ css: 'title', fontSize: 60, html: words });
   expect(editOf({ ...page, title: words }, { title: false }).title).toEqual({ html: words });
-  expect(editOf({ ...page, title: words }, (await loadLook('vertical')).look).title).toEqual({ css: 'title', top: 301, html: words });
+  expect(editOf({ ...page, title: words }, (await loadLook('vertical')).look).title).toEqual({ css: 'title', top: 349, html: words });
   // A Look's Title is styling only: words written into one never reach a Take.
   expect(editOf(page, { title: { css: 'brand.css', html: 'Other words' } }).title).toEqual({ css: 'brand.css' });
 });

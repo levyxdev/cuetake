@@ -2,8 +2,8 @@
   "output": { "width": 1800, "height": 3900 },
   "viewport": { "width": 1280, "height": 960 },
   "camera": { "maxZoom": 5, "padding": 16, "inWindow": true },
-  "frame": { "padding": [0.5277777777777778, 0.03, 0.9, 0.03], "align": "top" },
+  "frame": { "padding": [0.5277777777777778, 0, 0.85, 0], "radius": 0, "align": "top" },
   "subtitles": { "fontSize": 52, "below": 40 },
   "keycaps": { "below": 156, "align": "center" },
-  "title": { "css": "title", "top": 301 }
+  "title": { "css": "title", "top": 349 }
 }

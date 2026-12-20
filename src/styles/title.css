@@ -1,6 +1,6 @@
 /*
- * The Title: the Take's words, in `.title`, centered in the band between the top of the Final and the
- * window, and kept `top` from the top of the Final when the band is tall enough; by default bold and
+ * The Title: the Take's words, in `.title`, centered between `top` and the window, or nearer the top
+ * of the Final when that would leave less than two lines of room above the window; by default bold and
  * white with a soft shadow, its `<b>` words turning from white to the accent. The page is the band in
  * 1080p pixels; each parameter of the item is a custom property on :root, such as var(--fontSize), and
  * CueTake sets --accent, the Background's hue lit (the shader's uAccent). Fonts in `files` are font
@@ -12,7 +12,7 @@ html, body { margin: 0; height: 100%; }
 body {
   box-sizing: border-box;
   display: flex; align-items: center; justify-content: center;
-  padding: min(calc(var(--top) * 1px), 50vh) 54px 0;
+  padding: min(calc(var(--top) * 1px), calc(100vh - var(--fontSize) * 2.4px)) 54px 0;
 }
 .title {
   font: var(--weight) calc(var(--fontSize) * 1px) / 1.2 -apple-system, "PingFang SC", "Helvetica Neue", system-ui, sans-serif;
