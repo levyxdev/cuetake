@@ -1,16 +1,21 @@
 # Login before recording
 
-The default recorder launches an isolated browser context. It does not inherit the user's ordinary Chrome login. Use a named CueTake auth profile to restore an authorized session.
+Capture runs in an isolated browser that does not inherit the user's Chrome login. A named Auth profile restores a session the user has authorized for the demo.
 
-## Sequence
+1. Run `login <profile> <login-url>` in the background. It opens a separate browser window; nothing is recorded.
+2. The user completes the login, SSO and 2FA included, then closes the window. The command then saves the profile and prints `saved: true`.
+3. Record with `record <scenario.mjs> --auth-profile <profile>`.
+4. In the Scenario's `prepare`, wait for something only a signed-in page shows. If it is absent, or the site redirects to sign-in, fail there and renew the profile: never record the login itself.
 
-1. `cuetake login product-demo https://your-app.example/login` opens a separate headed browser. No recording starts. Run it in the background; it exits when the window closes.
-2. The user completes login, including SSO/2FA, then closes the window. The command then reads the login state without showing another window, and prints `saved: true`.
-3. Record with `cuetake record <scenario.mjs> --auth-profile product-demo`.
-4. In the scenario's `prepare`, wait for a reliable authenticated anchor. If it is absent or the site redirects to login, fail before capture and renew the profile.
+A saved profile proves only that state exists; the application decides whether the session is still valid.
 
-The state loader uses Playwright `storageState`, including cookies, localStorage, and IndexedDB. See [Playwright authentication](https://playwright.dev/docs/auth).
+## Keeping it safe
 
-Files live in `~/.local/share/cuetake/auth/<profile>.json` (or `CUETAKE_AUTH_DIR`); `cuetake uninstall --auth` deletes them all. The directory is created with mode 0700; files are atomically saved with mode 0600. Files contain reusable session secrets and are not encrypted by CueTake. Never commit them, include them in a shared take, or paste their contents into agent messages. The take records only an authenticated-state boolean.
+- Profiles live in `~/.local/share/cuetake/auth/<profile>.json` (or `CUETAKE_AUTH_DIR`), readable only by the user. They hold reusable session secrets, unencrypted.
+- Never commit one, include it in a shared Take, print its tokens or paste its contents into a message. Never read the user's own Chrome profile.
+- Credentials and copied browser state never go into a Scenario.
+- `uninstall --auth` deletes every profile.
 
-A Cloudflare check needs no profile: Capture hands it to the user in a window ([SKILL.md](SKILL.md), Human check). SessionStorage, device-bound sessions, passkeys, a CAPTCHA inside a form, and some anti-automation SSO flows may require a different preparation path. A saved state does not bypass those controls or guarantee a session has not expired. The preferred flow remains authenticate before capture; refresh/re-authenticate when the site requires it.
+## What a profile cannot do
+
+It restores cookies, localStorage and IndexedDB (Playwright's `storageState`). SessionStorage, device-bound sessions, passkeys, a CAPTCHA inside a form and some anti-automation SSO flows need another way in: ask the user. A Cloudflare check needs no profile ([SKILL.md](SKILL.md), Human check).

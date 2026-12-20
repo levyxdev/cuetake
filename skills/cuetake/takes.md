@@ -1,40 +1,72 @@
 # Take folders and editing a Take
 
-Read this after `record` finishes, to find a file in a Take or to change a Take without recording again. What happens on the page is fixed at Capture; changing it means writing the Scenario again ([scenarios.md](scenarios.md)).
+What happens on the page is fixed at Capture. Everything else lives in `edit.json`: change it, then run `render <take>`, which also verifies. Copy a Take folder before editing it to keep several versions.
 
 ```text
 <home>/takes/<scenario>/<take>/   or the --out directory
-  project.json       Scenario config, status, application evidence, duration
-  scenario.mjs       Snapshot of the original scenario module
-  source-<tab>.mp4   Source of each Tab (0 is the first page): the original high-resolution capture, in H.264, HEVC or VP9 by what the machine encodes at that size (capture.json names it), with the Tab's Sound in Opus; a Take of an App has source-0.mp4, its Desktop in H.264 with the Apps' Sound in AAC
-  capture.json       Per Tab: video and audio track settings (`audio` null when the browser gave no audio track, or the Mac runs a macOS older than 14.2 for a Take of Apps, so the Source has no Sound), the encoder its Source was written with, the Source's size in device pixels, its frames, the frames the encoder dropped and those that reached it while it was behind, those left out because the browser sent them at another size (`wrongSizeFrames`), and the page's animation frames per second, in seconds from its own start
-  timeline.json      Timeline: for a Take of Apps, the Apps (`apps`), the Desktop's size it ended up with (`viewport`) and their windows on the Desktop over time (`windows`, each naming its App, and a sheet, dialog window or standard window its `dialog`), the Director's pointer path and input, the system cursor's shapes, each element the App focused (`focused` events), each window the App opened as a Dialog or menu (`dialog`, `menu`), and what each click, drag, typing and Shortcut changed in it, from what Accessibility told (`change`, as on a page), in Desktop points; the Tabs (`tabs`: opener, when each opened, closed and started recording, viewport) and which is in front (`front` events), pointer path, cursor shapes, clicks and drags with their release, each drag with the box of what it grabbed, each click and drag the Director glided to with when the Cursor set off (`setOff`) and came to rest there (`reached`), typing, Shortcuts, focus, said Lines, fast-forwards, the Holds of `d.wait` and `d.at` (`hold`), masks, where the Cursor is hidden (`cursorHidden`), where Sound is heard (`soundHeard`), navigations (`navigate`), each Dialog (`dialog`, its box once it settled, from when it showed to when it closed, or a whole popup window, `window: true`), each menu a click opened beside it (`menu`, its box), and what each click, drag, typing and Shortcut changed on the page (`change`, its box once it settled, `after`, the `t` of the action it followed, and `announced` where the page announced it, in a live region or floating over it as a toast), in seconds and each Tab's top-level CSS pixels, the boxes of each masked element over time, or of each line of the passage a Mask follows in it (`elements`), plus any input inside an iframe it could not place exactly (`frameInput`)
-  edit.json          Edit: camera targets, scrolls and settings, cursor, click effect, Shortcuts and keycaps, frame, how Tabs switch and where popups sit, fast-forwards, Masks, where the Cursor is hidden, where Sound is heard and how loud, Line starts and volumes, Subtitles, the Title, the Start card, the End card, the Loop, output
-  narration/         The Narration: narration.json (text, word timings) and each Line's audio, named by its id
-  subtitles.srt/.vtt Subtitles of the placed Lines, from the last Render
-  styles/            Shaders, drawing code and images the Edit names
-  poster.png         The Tab in front at the end, at native capture resolution
-  preview.png        Preview: the current Edit beside candidate Looks, from the last `preview`
-  final.mp4          Final: H.264 camera composition
-  loop.mp4/.gif      Loop, when edit.json names a `loop`: a short, muted video whose end meets its start, for a page or README that autoplays it
-  render.json        Encoder, rate control and GPU used by the last Render, the frames each Mask was drawn on and whether its element already showed as it began (`alreadyShown`), each Loop file with its size, where Sound is heard, where click sounds play and each keycap show with the frames it was drawn on and how light the Final was behind it, and how the camera did (`camera`); its times are seconds of the Final
-  verification.json Output metadata, decode result, capture observations per Tab, and warnings when the browser or the encoder fell behind, the browser sent frames sized unlike the Source, iframe input could not be placed exactly, a Mask found no element or passage, began when it already showed, or showed a spotlight or highlight for less than 1.25 s, a span of Sound is nearly silent, how loud the Sound is against the Lines, or, for an App, someone used the Mac during the Take, the Take's Dead time (`deadTime`), and how the camera did (`camera`, as in render.json)
+  project.json        Scenario config, status, application evidence, duration, and `error` for a failed Take
+  scenario.mjs        Snapshot of the Scenario: a record, not runnable on its own
+  source-<tab>.mp4    Source of each Tab (0 is the first page, or an App's Desktop), with its Sound
+  capture.json        Per Tab: track settings, encoder, the Source's size, frames kept and dropped
+  timeline.json       Timeline: everything Capture observed, with its time
+  edit.json           Edit: every decision Render makes
+  narration/          The Narration: narration.json and each Line's audio
+  subtitles.srt/.vtt  Subtitles of the placed Lines, from the last Render
+  styles/             Shaders, drawing code and images the Edit names
+  poster.png          The Tab in front at the end, at capture resolution
+  preview.png         The last `preview`
+  final.mp4           Final
+  loop.mp4/.gif       Loop, when the Edit names a `loop`
+  render.json         What the last Render did, in Final seconds
+  verification.json   The verification report: warnings, `deadTime`, how the camera did
 ```
 
-A copied scenario snapshot may import helper modules from its original project. It is a record of the scenario, not a bundled runnable archive. The Scenario itself stays in the Home's `scenarios/` folder.
+Times in `edit.json` and `timeline.json` are Source seconds, from the start of Capture. Times in `render.json` and the verification report are Final seconds: fast-forwards and a Start card shift them. Boxes are CSS pixels of their Tab, or Desktop points for an App.
 
-Times in `edit.json` and `timeline.json` are Source seconds, from the start of Capture; a fast-forward only changes when they happen in the Final. To edit a completed take, change `edit.json` (camera settings, target boxes and times, fast-forwards, Masks, where Sound is heard, the Shortcuts shown as `shortcuts: [{ "t": 2.4, "keys": ["Meta", "K"] }]`, and the styling in [styling.md](styling.md)), then run `cuetake render <take>`. To compare styling first, run `cuetake preview <take> --look <name|file.json>...`, which composes stills without touching `edit.json` or the Final. A Look is a partial Edit holding any styling and camera settings, but not camera targets, Shortcuts, fast-forwards, Masks, `cursorHidden`, `sound.heard`, `frame.url`, `frame.urls`, the Title's words (`title.html`), each card's words and logo (`startCard.html`, `startCard.logo`, `endCard.html`, `endCard.logo`), `tabs.placement` or `output.fps`. It may also name the `viewport` a page is captured at, which `cuetake look save` writes from a Take of a page ([styling.md](styling.md)). `cuetake look apply` merges one into `edit.json`, leaving the Take's viewport as it was captured, and `cuetake record --look`, or the Scenario config's `look`, seeds a new take's Edit with it under the Scenario config and captures a page, or an App's Desktop, at its viewport. The Scenario config only seeds the first Edit. Changing what happens on the page requires recording again. `render` automatically runs verification; `verify` checks without rendering.
+## What the Edit holds
 
-`edit.json` also carries `output.fps`, the Final's frame rate, which a new Take takes from `capture.fps`, and `frame.url`, the address bar's text, which defaults to the host the page was on when Capture started; a Scenario's `frame.url` replaces that host's name. When a page navigates to another host, `frame.urls` lists each change as `{ "t": 3.2, "url": "checkout.stripe.com", "tab": 0 }`, in Source time from when the Tab took the new address; a Tab the demo opens starts with the address it opened on, or empty until its first page commits. Edit or remove one and render again. `title.html` holds the Title's words, from the Scenario's `title`; change them and render again, or name a Look that styles them ([styling.md](styling.md)). `startCard` opens a Final for YouTube or a website on the product's name and what the demo shows before the Take, and `endCard` closes a promotional Final on a logo, an address and a call to action after it: write its words and logo into it, as [styling.md](styling.md) shows, and render again. `tabs.placement: [{ "tab": 2, "x": 100, "y": 60 }]` moves a popup window, its page's top left in its opener's CSS pixels; by default it is centered over its opener and scaled down to fit. `camera.dialogs` lists each Dialog the camera eases out to ([directing.md](directing.md), A Dialog), from the Timeline's `dialog` events: `{ "start": 2.6, "end": 10.1, "box": { "x": 480, "y": 256, "width": 480, "height": 388 }, "tab": 0 }` in Source seconds and the Tab's CSS pixels, a popup window's box its page, `window: true`, which the camera frames with its chrome. Change a box, or remove one to keep the camera on the actions, and render again. A menu a click opened is a camera target with `beside: true`, read from as it opened, with the click when one view reads both. Encoders without a quantizer mode fall back to a bitrate, recorded in `render.json`.
+Capture copies what the Scenario did into the Edit. Retime, remove or add any entry there; an entry without `end` lasts to the end of the Take.
+
+| Edit field | From | Entry |
+| --- | --- | --- |
+| `camera.targets` | Clicks, typing, drags | `{ "t", "box", "until", "tab" }`. Set `zoom` to fix one's zoom. A `d.focus` shot has `still: true`, its `zoom`, and `until` when it ends: without `until` it stays until something else takes the camera. |
+| `camera.scrolls` | `d.scroll` | `{ "start", "end" }`: the camera stays wide. Remove one to keep a zoom through that scroll. |
+| `camera.dialogs` | Dialogs | `{ "start", "end", "box", "tab" }`. Change a box, or remove one to keep the camera on the actions. |
+| `camera.*` | Scenario config | The settings in [directing.md](directing.md), Camera settings. |
+| `fastForward` | `d.fastForward` | `{ "start": 3.2, "end": 9.8, "rate": 4 }`, and `"badge"` to force the badge on or off. Spans never overlap. |
+| `cursorHidden` | `d.hideCursor` | `{ "start": 12.3, "end": 15 }` |
+| `shortcuts` | Each Shortcut | `{ "t": 2.4, "keys": ["Meta", "K"], "name": "Search" }`. `"show": false` hides one; `"show": true` shows one even when `keycaps.singleKeys` is off. |
+| `masks` | `d.mask` | `{ "effect": "blur", "element": 0, "start": 0 }` with its parameters. `element` points into the Timeline, so changing a locator or passage means recording again. |
+| `sound` | `d.unmute` | `{ "volume": 1, "heard": [{ "start": 4.2, "end": 9.6 }] }`. Spans obey the rules in [scenarios.md](scenarios.md), Sound. |
+| `narration` | `d.say` | `{ "volume", "lines": [{ "id", "start", "volume" }] }` ([narration.md](narration.md)) |
+| `frame.url`, `frame.urls` | The page's host | The address bar's text, and each change of it: `{ "t": 3.2, "url": "checkout.stripe.com", "tab": 0 }`. |
+| `tabs.placement` | Popups | `[{ "tab": 2, "x": 100, "y": 60 }]` moves a popup window; by default it is centered over its opener. |
+| `title`, `startCard`, `endCard` | Scenario `title` | Their words and logo ([styling.md](styling.md)). |
+| `output.fps` | `capture.fps` | The Final's frame rate. |
+| `loop` | Scenario `loop` | See below. |
+| Everything else | Scenario config, Look | Styling ([styling.md](styling.md)). |
+
+To mask or highlight what the Scenario did not, add a fixed box:
+
+```json
+"masks": [
+  { "effect": "cover", "box": { "x": 1100, "y": 16, "width": 220, "height": 36 }, "start": 2.5, "end": 9, "tab": 0 },
+  { "effect": "highlight", "box": { "x": 320, "y": 240, "width": 180, "height": 22 }, "start": 4, "end": 6, "blend": "screen" }
+]
+```
+
+Render and `verify` refuse an entry they cannot honor, such as overlapping spans or a Line where Sound is heard, and name it with the seconds involved. `verify <take>` checks without rendering.
 
 ## A Loop for a README or a page
 
-A README, a docs page or a landing page plays its demo muted, on a loop. `loop` in `edit.json`, or in the Scenario config, which seeds it, makes `render` write the Loop beside the Final: `loop.gif` for a README, since GitHub autoplays an image but not a video, and `loop.mp4` (H.264, no audio track) for a page's `<video autoplay muted loop playsinline>`. It shows the Take with its camera, Cursor, keycaps and Title, and no Lines, Sound, click sounds, Subtitles or cards. Over its last `back` seconds (1.5) of the Final the Cursor glides back to where it was at the Loop's start and the camera heads back to its framing there, so the end meets the start. The page shows what was recorded, so it meets its start only where the Take does: end the Scenario with the page as it began (scrolled back, what it opened closed), or loop a span that does.
+A README, a docs page or a landing page plays its demo muted, on a loop. `loop` in the Scenario config or in `edit.json` makes `render` write the Loop beside the Final:
 
 ```json
 "loop": { "start": 2.4, "end": 11, "gif": { "width": 800, "fps": 25 }, "mp4": { "width": 1280, "fps": 30 } }
 ```
 
-`{}` loops the whole Take; `start` and `end` (Source seconds) loop a span, which a fast-forward inside still plays faster. Each format keeps the defaults above for the fields it leaves out, and `false` skips it; `fps` is a whole number. A GIF plays at most 50 fps, holding each frame whole hundredths of a second, and is far larger than the MP4 at the same size: keep it near a README's 800 px and its span short. `render.json` and the verification report list each file with its size in `bytes`; tell the user the size, and suggest a shorter span, a smaller `width` or a lower `fps` when it is too large for where it goes. A Look never holds a `loop`, since its span belongs to one Take. Removing `loop`, or a format, and rendering again removes its file.
-
-Copy a Take folder before editing it to keep several versions.
+- `loop.gif` is for a README, since GitHub autoplays an image but not a video. `loop.mp4` is for a page's `<video autoplay muted loop playsinline>`.
+- `{}` loops the whole Take with the defaults above. `start` and `end` (Source seconds) loop a span. `false` for a format skips it.
+- It shows the camera, Cursor, keycaps and Title, without Lines, Sound, Subtitles or cards.
+- Over its last `back` seconds (1.5) the Cursor and the camera return to where they were at its start. The page itself shows what was recorded, so end the Scenario with the page as it began (scrolled back, what it opened closed), or loop a span that does.
+- A GIF is far larger than the MP4: keep it near 800 px wide and its span short. Tell the user each file's size, from `render.json`, and suggest a shorter span, a smaller `width` or a lower `fps` when it is too large for where it goes.
