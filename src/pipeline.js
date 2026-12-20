@@ -329,6 +329,9 @@ async function capturePage(scenario, config, dir, { authState, headed, voiced })
       state = await passCheck(held, { storageState: state, viewport: config.viewport, resolutionScale: config.capture.resolutionScale });
       checked.push(host);
     }
+  } catch (error) {
+    if (await cleanup()) error.message += '\nThe browser dropped its connection to CueTake, as Chromium does when one message to it passes 100 MiB: a response that route.fulfill answers with a body over about 74 MiB does. Let such a request reach its server, or serve the file from a local server, rather than fulfill it.';
+    throw error;
   } finally { await cleanup(); }
 }
 

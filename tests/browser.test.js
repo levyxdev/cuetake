@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { saveAuthState, resolveAuthProfile } from '../src/auth.js';
 import { installProbe, collectTimeline } from '../src/probe.js';
 import { maskWarnings } from '../src/masks.js';
@@ -43,6 +43,34 @@ const previewOf = (dir, tiles) => { const files = {}; return { files, tiles: til
 /** An Edit for a 320×240 viewport, with the page filling the output unless `over` adds a frame. */
 // Without styling, and without the Cursor's fade as the camera heads back wide at the end, unless a test asks for it.
 const bare = (over = {}) => withDefaults(merge({ output: { width: 320, height: 240, fps: 30 }, frame: { padding: 0, radius: 0, chrome: false, background: [], effects: [] }, camera: { endWide: 0 } }, over));
+
+test('record fails and exits, saying why, when a body route.fulfill answers with drops the browser connection', async () => {
+  const server = createServer((request, response) => response.end('<h1>Start</h1>'));
+  await new Promise(done => server.listen(0, done));
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-dropped-'));
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/`;
+    const config = { name: 'dropped', url, viewport: { width: 640, height: 400 }, capture: { fps: 30, resolutionScale: 1 }, output: { width: 640, height: 400 } };
+    // Over 74 MiB, the body passes Chromium's 100 MiB message limit once base64 makes it a third larger.
+    await fs.writeFile(join(dir, 'dropped.mjs'), `export const config = ${JSON.stringify(config)};
+export async function prepare(page) {
+  await page.route('**/big.mp4', route => route.fulfill({ body: Buffer.alloc(80 * 1024 * 1024), contentType: 'video/mp4' }));
+}
+export async function run(d) {
+  await d.fastForward(() => d.page.goto(${JSON.stringify(`${url}big.mp4`)}));
+}
+`);
+    const cli = spawn('node', [join(import.meta.dir, '../src/cli.js'), 'record', join(dir, 'dropped.mjs'), '--out', join(dir, 'take')]);
+    let stderr = '';
+    cli.stderr.on('data', chunk => { stderr += chunk; });
+    const code = await new Promise(done => cli.on('exit', done));
+    expect(code).toBe(1);
+    expect(stderr).toContain('The browser dropped its connection to CueTake, as Chromium does when one message to it passes 100 MiB');
+  } finally {
+    server.close();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}, 90_000);
 
 test('local auth state restores cookie and localStorage without adding it to take artifacts', async () => {
   const directory = await fs.mkdtemp(join(tmpdir(), 'cuetake-auth-'));

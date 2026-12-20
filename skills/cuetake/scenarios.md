@@ -50,6 +50,8 @@ Only `name` and `url` are required in config; a Scenario of a desktop App names 
 
 `run` may navigate, submit forms and reload: one Take records through each, and the Timeline notes each navigation of a Tab's page as a `navigate` event, from its request until the page has loaded. Which navigations change the page, how the camera steps back and rests wide for each, and how the Take holds the next action for it, is in [directing.md](directing.md), A page change. Login still happens in `prepare`, before capture. Capture runs headless; pass `--headed` to `record` to watch it. A Cloudflare check on any page makes Capture record headed past it, once the user passes it ([SKILL.md](SKILL.md), Human check). Headless Chromium renders the generic `monospace` family as Courier rather than Menlo, so record with `--headed` when a page relies on it. Capture is variable frame rate: static scenes reduce cadence and moving scenes can drop frames, so report the observed stats in `capture.json`, not a promise of 60 independent page frames each second.
 
+`prepare` may answer requests with `page.route`, as `examples/showcase.mjs` does, but Chromium takes each body `route.fulfill` answers with in one message of at most 100 MiB, and base64 makes it a third larger: a body over about 74 MiB, such as a large video, drops the browser's connection and fails the Take. Let such a request reach its own server, or serve the file from a local server.
+
 ## Director
 
 In a Take of a page, `director.seed` picks where the Cursor rests on the right side of the viewport, near mid-height. The first move starts there. If you hide the Cursor at the start, `await d.showCursor()` fades it in at that same spot.

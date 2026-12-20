@@ -9,6 +9,8 @@ import { isPopup } from './tabs.js';
 
 let browser = null, insets = null;
 const sessions = new Map();
+// Browsers that dropped their DevTools connection while CueTake used them, and those CueTake closes itself.
+const dropped = new WeakSet(), closing = new WeakSet();
 
 /**
  * How much bigger than its page a browser window is, in CSS pixels: the tab strip and toolbar Chromium
@@ -43,10 +45,12 @@ async function fitWindow(page, viewport) {
  * suppressLocalAudioPlayback keeps the speakers quiet instead.
  */
 async function launch(headed, resolutionScale) {
-  browser ||= await chromium.launch({
+  if (browser) return;
+  const launched = browser = await chromium.launch({
     headless: !headed, channel: 'chromium', ignoreDefaultArgs: ['--mute-audio'],
     args: [...captureArgs, '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', ...(headed ? [] : [`--force-device-scale-factor=${resolutionScale}`])],
   });
+  launched.on('disconnected', () => { if (!closing.has(launched)) dropped.add(launched); });
 }
 
 /**
@@ -167,11 +171,18 @@ export async function stopRecording(sessionId) {
   return { durationSeconds, tabs: stopped, fronts };
 }
 
-/** Closes every session and the browser. What it closes is taken at the call, so a browser launched while it runs is left open. */
+/**
+ * Closes every session and the browser. What it closes is taken at the call, so a browser launched while it
+ * runs is left open. Resolves true when that browser had dropped its DevTools connection, as Chromium does
+ * when one message to it passes 100 MiB: it then still runs, and Playwright no longer closes it (cli.js).
+ */
 export async function cleanup() {
   const open = browser, contexts = [...sessions.values()].map(session => session.context);
   sessions.clear();
   browser = insets = null;
   for (const context of contexts) await context.close().catch(() => {});
-  await open?.close().catch(() => {});
+  if (!open) return false;
+  closing.add(open);
+  await open.close().catch(() => {});
+  return dropped.has(open);
 }

@@ -106,3 +106,8 @@ try {
   else throw new Error(`Unknown or incomplete command.\n${help}`);
 } catch (error) { console.error(`CueTake: ${error.message}`); process.exitCode = 1; }
 finally { await closeRenderBrowser(); }
+// A browser that dropped its DevTools connection is still running, but Playwright no longer closes it
+// (recorder.js), and it would keep the process alive. Exiting kills every browser Playwright launched,
+// once what was printed has been written: to a pipe, Node writes it later.
+await Promise.all([process.stdout, process.stderr].map(stream => new Promise(resolve => stream.write('', resolve))));
+process.exit();
