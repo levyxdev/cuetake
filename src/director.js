@@ -221,6 +221,12 @@ const RUNNING_S = 3600;
 const PAGE = { is: 'the page is', it: 'it' };
 export const APPS = { is: 'the Apps are', it: 'them' };
 
+/**
+ * How many times faster than in a Take the Director moves, pauses and types in a Rehearsal, and the most
+ * seconds it holds there: a longer Hold is for the viewer, while a page may need a short one.
+ */
+const REHEARSAL_PACE = 4, REHEARSAL_HOLD_S = 1;
+
 /** Options may be a bare number for the action's main timing; `focus: false` keeps the camera wide. */
 export const options = (value, key) => typeof value === 'number' ? { [key]: value } : value ?? {};
 
@@ -233,9 +239,10 @@ export const options = (value, key) => typeof value === 'number' ? { [key]: valu
  * hides something starts at 0, so it holds from the Take's first frame. `audible` names what is heard in its messages: the page, or the Apps (APPS).
  * `timelineSoFar()` gives the Timeline so far, or a promise of it, as far as the camera needs it after a
  * page change or a Dialog (cameraFree), `edit` the camera and Tabs settings the first Edit will hold, and
- * `stage` where Render will lay out the camera (stage.js cameraStage).
+ * `stage` where Render will lay out the camera (stage.js cameraStage). In a `rehearsal` there is no camera
+ * to wait for, a Hold is cut to REHEARSAL_HOLD_S, and a Line needs no text yet.
  */
-export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAULT_STYLE, stage, timelineSoFar = () => null }, notes, front) {
+export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAULT_STYLE, stage, timelineSoFar = () => null, rehearsal = false }, notes, front) {
   const { focus: focusTargets, said, forwarded } = notes, hidden = notes.hidden ??= [], heard = notes.heard ??= [], held = notes.held ??= [];
   const state = { waited: false, forwarding: null };
   // Node's clock, not a page's, since the page in front may close mid-wait.
@@ -275,6 +282,7 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAU
       }
       // A Dialog still coming in is framed once it has settled, which the probe notes within SETTLE_MAX_MS.
       if (sofar.events.some(event => event.type === 'dialog' && event.settling) && time() - since < DIALOG_SETTLE_S) { await wait(LOAD_POLL_MS); continue; }
+      if (rehearsal) return;
       const map = finalSoFar(), camera = cameraOf(edit.camera, sofar, notes.focus, notes.wide ?? []);
       const late = cameraFreeAt(sofar, { ...edit, camera }, map, stage) + ahead - map.outputAt(time());
       if (late <= 0) return;
@@ -333,7 +341,7 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAU
   const hold = async seconds => {
     if (!(seconds > 0)) return wait(0);
     const t = time();
-    await wait(seconds * 1000);
+    await wait((rehearsal ? Math.min(seconds, REHEARSAL_HOLD_S) : seconds) * 1000);
     held.push({ t, end: time() });
   };
   /**
@@ -353,7 +361,7 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAU
         said.push(entry = { t, id });
         line = voiced.get(id);
       } else {
-        if (typeof text !== 'string' || !text) throw new Error(`d.say('${id}') needs the Line's text when recording without --narration`);
+        if (!rehearsal && (typeof text !== 'string' || !text)) throw new Error(`d.say('${id}') needs the Line's text when recording without --narration`);
         said.push({ t, id, text });
         line = { id, text, duration: 0 };
       }
@@ -362,6 +370,7 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAU
     }
     async function word(phrase) {
       if (typeof phrase !== 'string' || !phrase) throw new Error(`d.say('${id}').word() needs the text to wait for`);
+      if (line.text === undefined) return;
       const found = wordInLine(line, phrase, from);
       from = found.next;
       if (!voiced) return;
@@ -416,7 +425,7 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAU
    * press is seen zoomed in, as a Screen Studio zoom holds a click.
    */
   async function actionSeen(then) {
-    if (acted === null) return;
+    if (acted === null || rehearsal) return;
     const map = finalSoFar(), late = map.outputAt(acted) + edit.camera.response + then - map.outputAt(time());
     if (late > 0) await wait(late * 1000 * (state.forwarding?.rate ?? 1));
   }
@@ -437,9 +446,9 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAU
  * the `clock` (clockOf), the camera `edit` holds, the `stage` it needs (stage.js cameraStage), the
  * Director's `speed` and `rand`, the camera's `focus` targets and `wide` windows it notes, the Timeline
  * so far (`timelineSoFar()`, its click and drag events in the Timeline's shape) and whether the camera
- * follows the action under way (`following()`).
+ * follows the action under way (`following()`), never in a `rehearsal`.
  */
-export function pressPace({ clock, edit, stage, speed, rand, focus, wide, timelineSoFar, following }) {
+export function pressPace({ clock, edit, stage, speed, rand, focus, wide, timelineSoFar, following, rehearsal = false }) {
   const beforePress = typicalPauseMs('beforePress', speed) / 1000;
   // How long after the Cursor sets off the camera, reaching the action under way through the wide shot, has
   // zoomed in on it (`throughWide`), until it sets off; then the Final time by which it has (`zoomedIn`).
@@ -457,7 +466,7 @@ export function pressPace({ clock, edit, stage, speed, rand, focus, wide, timeli
     glideMs(from, to, size, aim) {
       const own = reachMs(Math.hypot(to.x - from.x, to.y - from.y), size, { speed });
       throughWide = null;
-      if (!following()) return own;
+      if (rehearsal || !following()) return own;
       // A glide with no press after it, a hover or a move, ends where the Cursor comes to rest.
       const setOff = clock.time(), press = setOff + own / 1000 + (aim.type === 'glide' ? 0 : beforePress), sofar = timelineSoFar(), map = clock.finalSoFar();
       const target = { ...aim, t: press, end: press, setOff }, timeline = { ...sofar, events: [...sofar.events, target] };
@@ -510,9 +519,13 @@ export const FINISH = Symbol('finish');
  * `edit` holds the camera, Tabs, frame and output settings the first Edit will have, which pace the
  * actions after a page change (clockOf, cameraFree) and the Cursor's glide to what the camera moves for
  * (pressPace), with `chrome`, the height in CSS px of the chrome Render draws above the page (render.js
- * chromeHeight).
+ * chromeHeight). In a `rehearsal` nothing is recorded: the Director acts the same way, REHEARSAL_PACE
+ * times faster, and never waits for the camera.
  */
-export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1, seed = 1, signal, edit = DEFAULT_STYLE, chrome = 0 }, notes) {
+export function createDirector(tabs, { startedAt, fps, voiced = null, speed: pace = 1, seed = 1, signal, edit = DEFAULT_STYLE, chrome = 0, rehearsal = false }, notes) {
+  const speed = rehearsal ? pace * REHEARSAL_PACE : pace;
+  /** A length in ms the Scenario fixed, at the Rehearsal's pace in one. */
+  const paced = ms => rehearsal && ms !== undefined ? ms / REHEARSAL_PACE : ms;
   const { wide: wideWindows, pointer, elements = [], masks = [], scrolls = [], replaced = [], named = [], switches = [], aims = [] } = notes;
   Object.assign(notes, { elements, masks, scrolls, replaced, named, switches, aims });
   const rand = random(seed), first = tabs.front;
@@ -542,7 +555,7 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
   };
   // The camera as Render will lay out the Final (stage.js cameraStage), with the chrome it draws.
   const stage = cameraStage(layout(edit, first.viewport, chrome));
-  const clock = clockOf({ startedAt, voiced, edit, stage, timelineSoFar }, notes, () => tabs.front.id), { wait, time, fastForward, say, hideCursor } = clock;
+  const clock = clockOf({ startedAt, voiced, edit, stage, timelineSoFar, rehearsal }, notes, () => tabs.front.id), { wait, time, fastForward, say, hideCursor } = clock;
   const pause = name => wait(pauseMs(name, speed, rand));
   /** Moves the front Tab's mouse; where its page cannot see the pointer, the Director notes the path itself. */
   async function point(front, x, y) {
@@ -643,14 +656,14 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
   }
   const { glideMs, setOff: settingOff, cameraIn, seenWhole } = pressPace({
     clock, edit, stage, speed, rand,
-    focus: notes.focus, wide: wideWindows, timelineSoFar, following: () => following,
+    focus: notes.focus, wide: wideWindows, timelineSoFar, following: () => following, rehearsal,
   });
   /**
    * Glides onto `to`, `size` across, for `aim`: over `duration` ms, or as long as pressPace glideMs paces
    * it, once that is known. Returns when the Cursor set off (`setOff`) and came to rest (`reached`).
    */
   async function glideFor(to, { size, duration, drag } = {}, aim) {
-    const ms = duration ?? glideMs(cursor, to, size, aim), setOff = settingOff();
+    const ms = paced(duration) ?? glideMs(cursor, to, size, aim), setOff = settingOff();
     await glide(to, { size, duration: ms, drag });
     return { setOff, reached: time() };
   }
@@ -757,7 +770,7 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
    * Shortcut (`replaced`).
    */
   function type(locator, text, opts) {
-    const { msPerChar = 70 / speed, replace = false, ...rest } = options(opts, 'msPerChar');
+    const { msPerChar: fixed, replace = false, ...rest } = options(opts, 'msPerChar'), msPerChar = paced(fixed) ?? 70 / speed;
     return act(rest, async () => {
       const field = await located(locator, 'Type'), focused = await field.evaluate(holdsFocus);
       // Typing on a field the Cursor does not glide to takes the camera `lead` after it is free, as a shot does.
@@ -795,7 +808,7 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
       await page.mouse.down();
       try {
         await pause('afterGrab');
-        await glide(to, { duration, drag: true });
+        await glide(to, { duration: paced(duration), drag: true });
         await pause('beforeDrop');
       } finally { await page.mouse.up(); }
       aims.push({ ...aim, t: press, end: time(), setOff, reached });
@@ -885,7 +898,7 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed = 1,
       await rest(front);
       if (step.aim === false) throw fail(`cannot reach ${step.name}: no part of it a wheel would scroll shows`);
       if (step.aim) await glide(onPage(map, { ...step.aim, width: 0, height: 0 }));
-      await wheel(page, step.delta, first && duration !== undefined ? duration : scrollMs(Math.hypot(step.delta.x, step.delta.y), { speed }));
+      await wheel(page, step.delta, first && duration !== undefined ? paced(duration) : scrollMs(Math.hypot(step.delta.x, step.delta.y), { speed }));
       first = false;
       times.set(step.index, (times.get(step.index) ?? 0) + 1);
       const total = sent.get(step.index) ?? { x: 0, y: 0 };

@@ -11,6 +11,7 @@ You direct the story; CueTake captures a browser page, or a desktop App on macOS
 | Read | When |
 | --- | --- |
 | [scenarios.md](scenarios.md) and [directing.md](directing.md) | writing a Scenario |
+| [rehearsing.md](rehearsing.md) | writing or repairing a Scenario of a web page, or a Take failed |
 | [apps.md](apps.md) | the Scenario records a desktop App |
 | [briefing.md](briefing.md) | interviewing the user for a Brief |
 | [authentication.md](authentication.md) | the page needs login |
@@ -22,10 +23,10 @@ You direct the story; CueTake captures a browser page, or a desktop App on macOS
 ## Workflow
 
 1. **Brief.** Agree who the demo is for, where it will be shown, and the Outcomes it proves, in order. Interview the user ([briefing.md](briefing.md)) when the Outcome is unclear, the story proves several Outcomes, the demo is voiced, the user names where it will be shown, or the user asks to be asked first. Otherwise state the Brief in one sentence (Outcomes, audience, length) and go on unless the user corrects it.
-2. **Inspect.** Look at the real page with your browser tool, or at the App with `tree <app>`. A Scenario uses real locators and measured coordinates.
+2. **Inspect.** Look at the real page with your browser tool, or at the App with `tree <app>`, to know what the story can show.
 3. **Set up.** Run `doctor`; on a failed check follow [setup.md](setup.md), where nothing installs without the user's agreement. Run `home` once: it prints the Home, which holds Scenarios, Takes and Looks. Starting the application's dev server is your job, not `doctor`'s.
-4. **Write the Scenario** as a `.mjs` file in the Home's `scenarios/` folder, unless the user names another place. Credentials and copied browser state stay out of it ([authentication.md](authentication.md)). When the page shows a real account's data (emails, names, amounts, keys), mask it with `d.mask` before the first wait or action.
-5. **Record** with `record <scenario.mjs>`. It captures, renders and verifies in the foreground, prints the verification report, and exits non-zero on failure. It lasts as long as the Scenario plus the Render, so run it in the background when your shell would time out. The Take goes in the Home's `takes/` folder; pass `--out` only when the user names a place.
+4. **Rehearse the Scenario into being** ([rehearsing.md](rehearsing.md)), as a `.mjs` file in the Home's `scenarios/` folder, unless the user names another place: `rehearse` holds its page open, and `step` runs one action at a time there and writes each that works into the file. Done when `rehearse` plays the whole file to its end. Write a Scenario of an App from its `tree`. Credentials and copied browser state stay out of it ([authentication.md](authentication.md)). When the page shows a real account's data (emails, names, amounts, keys), mask it with `d.mask` before the first wait or action.
+5. **Record** the rehearsed file with `record <scenario.mjs>`. It captures, renders and verifies in the foreground, prints the verification report, and exits non-zero on failure; rehearse again before the next try. It lasts as long as the Scenario plus the Render, so run it in the background when your shell would time out. The Take goes in the Home's `takes/` folder; pass `--out` only when the user names a place.
 6. **Read the report.**
    - Each entry in `warnings` names its fix: follow it and record again, or tell the user when it says nothing more can be done.
    - `deadTime` lists spans the Final could fast-forward. Suggest them to the user, as listed ([directing.md](directing.md), Waiting and emphasis).

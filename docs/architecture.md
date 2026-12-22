@@ -54,6 +54,8 @@ A Take whose Edit names a `loop` also gets a Loop (`loop.js`): once the Final is
 - `environment.js`: `doctor`, `install-browser`, and removing the browser.
 - `uninstall.js`: the `uninstall` command; it removes only what CueTake owns, and the user Home's files only when asked.
 - `render.js` / `render-page.js`: the Render driver and the in-browser compositor, encoder and inspector.
+- `rehearsal.js` / `rehearsal-host.js`: a Rehearsal (ADR 0023): starting it, sending it steps and writing those that worked into the Scenario; and the process that holds its page between commands.
+- `page-tree.js`: a page's elements as text, once it has settled, and what changed between two readings.
 - `probe.js`: Timeline recording in every frame of the page, and placing each frame's input in top-level CSS pixels.
 - `frames.js`: where an iframe's content shows in its parent, where a frame shows on the page, and an element's box on the page through all its iframes; the probe and the Director both measure with it.
 - `edit.js`: the Edit's defaults, merging, and its first version from a Scenario.
@@ -62,4 +64,4 @@ A Take whose Edit names a `loop` also gets a Loop (`loop.js`): once the Final is
 
 Source capture is variable frame rate and does not guarantee 60 distinct frames per second. Login and full navigations may happen during preparation; after recording begins, the document must remain alive (SPA changes are supported). Capture runs in Chromium's new headless mode by default (`--headed` shows the window); a response marked `cf-mitigated: challenge` stops it, the user passes the check in a headed window, and the Take is recorded again from the start in that headed browser, since the clearance holds only for the browser that earned it; both are verified on macOS, recording each Tab's Sound without playing it aloud while it is captured. Login always uses a headed window.
 
-No persistent background service, global browser profile modifications, desktop capture, or software GUI is required. Publishing and clean-machine installation remain release work; see [distribution.md](distribution.md).
+A Rehearsal holds its browser in a process of its own until it is closed, recorded or left for 30 minutes. No persistent background service, global browser profile modifications, desktop capture, or software GUI is required. Publishing and clean-machine installation remain release work; see [distribution.md](distribution.md).

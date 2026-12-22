@@ -15,6 +15,7 @@ import { startDesktop } from './app-capture.js';
 import { desktopWarnings, windowOpenings } from './desktop.js';
 import { appChangeEvents } from './changes.js';
 import { collectTimeline } from './probe.js';
+import { pageTree } from './page-tree.js';
 import { isSelectAll } from './shortcuts.js';
 import { createEdit, DEFAULT_STYLE, evenSize, merge, withContent, withDefaults } from './edit.js';
 import { loadLook, lookParts, resolvedLook, applyLook, lookFromEdit, saveLook, summarize } from './look.js';
@@ -311,28 +312,53 @@ function refuseForApp(given, options) {
  * once passed stops the Take.
  */
 async function capturePage(scenario, config, dir, { authState, headed, voiced }) {
-  const checked = [];
   try {
-    for (let state = authState; ;) {
-      let held = null, captured;
-      try {
-        captured = await captureOnce(scenario, config, dir, { authState: state, headed: headed || checked.length > 0, voiced, onCheck: url => { held ??= url; cleanup(); } });
-      } catch (error) {
-        if (!held) throw error;
-      }
-      if (!held) return { ...captured, checked };
-      const host = new URL(held).host;
-      if (checked.includes(host)) throw new Error(`${host} asked for its human check again after it was passed; Capture cannot record past it`);
-      await cleanup();
-      for (const name of await fs.readdir(dir)) if (/^recording-.*\.mp4$/.test(name)) await fs.rm(join(dir, name), { force: true });
-      console.error(`${host} holds the page behind a human check (Cloudflare). Pass it in the browser window that opened; the Take is then recorded again from the start, with the window showing. Closing the window stops the Take.`);
-      state = await passCheck(held, { storageState: state, viewport: config.viewport, resolutionScale: config.capture.resolutionScale });
-      checked.push(host);
-    }
+    return await pastChecks(config, { authState, headed, note: text => console.error(text), again: 'the Take is then recorded again from the start, with the window showing' }, async (attempt, again) => {
+      if (again) for (const name of await fs.readdir(dir)) if (/^recording-.*\.mp4$/.test(name)) await fs.rm(join(dir, name), { force: true });
+      return captureOnce(scenario, config, dir, { ...attempt, voiced });
+    });
   } catch (error) {
     if (await cleanup()) error.message += '\nThe browser dropped its connection to CueTake, as Chromium does when one message to it passes 100 MiB: a response that route.fulfill answers with a body over about 74 MiB does. Let such a request reach its server, or serve the file from a local server, rather than fulfill it.';
     throw error;
   } finally { await cleanup(); }
+}
+
+/**
+ * Runs `attempt({ authState, headed, onCheck }, again)`, which opens the page and calls `onCheck(url)` when a
+ * human check holds it back, until no check does; between attempts the user passes the check in a window,
+ * as `note` tells them, with what happens `again`. Resolves with what the attempt returned, with the hosts `checked`.
+ */
+export async function pastChecks(config, { authState, headed, note, again }, attempt) {
+  const checked = [];
+  for (let state = authState; ;) {
+    let held = null, result;
+    try {
+      result = await attempt({ authState: state, headed: headed || checked.length > 0, onCheck: url => { held ??= url; cleanup(); } }, checked.length > 0);
+    } catch (error) {
+      if (!held) throw error;
+    }
+    if (!held) return { ...result, checked };
+    const host = new URL(held).host;
+    if (checked.includes(host)) throw new Error(`${host} asked for its human check again after it was passed; Capture cannot record past it`);
+    await cleanup();
+    note(`${host} holds the page behind a human check (Cloudflare). Pass it in the browser window that opened; ${again}. Closing the window stops it.`);
+    state = await passCheck(held, { storageState: state, viewport: config.viewport, resolutionScale: config.capture.resolutionScale });
+    checked.push(host);
+  }
+}
+
+/**
+ * Keeps what `page` showed when the Scenario failed with `error`, as failure.png and its accessibility tree
+ * in failure.txt in the Take, and names them in the error, so the next try starts from what was there. A
+ * page that has closed shows nothing.
+ */
+async function noteFailure(error, page, dir) {
+  const picture = join(dir, 'failure.png'), tree = join(dir, 'failure.txt');
+  try {
+    await fs.writeFile(tree, `${await pageTree(page)}\n`);
+    await page.screenshot({ path: picture, scale: 'css', timeout: 10_000 });
+  } catch { return; }
+  if (error instanceof Error) error.message += `\nThe page as it was then: ${picture}, and its elements: ${tree}. Before recording again, run cuetake rehearse on the Scenario: it stops at the same step with the page held, to try steps on.`;
 }
 
 /** One attempt of capturePage, which `onCheck(url)` hears of a human check from. */
@@ -345,14 +371,16 @@ async function captureOnce(scenario, config, dir, { authState, headed, voiced, o
     ...config.viewport, ...config.capture, outputDir: dir, deferCapture: true, storageState: authState, headed, onCheck,
   });
   const page = getRecordingPage(session.sessionId);
-  if (scenario.prepare) await scenario.prepare(page);
+  /** Runs a function of the Scenario; when it fails, notes the page `front()` as it stands. */
+  const played = (fn, front) => (async () => fn())().catch(async error => { await noteFailure(error, front(), dir); throw error; });
+  await played(() => scenario.prepare?.(page), () => page);
   await page.evaluate(() => document.fonts.ready);
   const capture = await beginCapture(session.sessionId);
   const startedAtMs = Date.parse(capture.startedAt);
   const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], elements: [], masks: [] };
   const ran = new AbortController();
   const director = createDirector(capture.tabs, { startedAt: startedAtMs, fps: config.capture.fps, voiced, ...config.director, signal: ran.signal, edit, chrome }, notes);
-  const evidence = await scenario.run(director).then(async evidence => { await director[FINISH](); return evidence; }).finally(() => ran.abort());
+  const evidence = await played(() => scenario.run(director), () => capture.tabs.front.page).then(async evidence => { await director[FINISH](); return evidence; }).finally(() => ran.abort());
   const finishedAtMs = Date.now();
   await capture.tabs.started();
   await capture.tabs.front.page.screenshot({ path: join(dir, 'poster.png') });
@@ -486,15 +514,18 @@ export async function scenarioLook(config, scenarioPath, given) {
   });
 }
 
-/** New take directories are exclusive: reruns never overwrite a previous take. */
-export async function recordScenario(scenarioPath, outputDir, options = {}) {
+/**
+ * Loads the Scenario at `scenarioPath` as Capture plays it: its module, the `look` it uses, its validated
+ * `config` over that Look, the saved login (`authState`) and the machine's `gpu` check, with whether the
+ * lack of a GPU `lowered` the resolution scale. Refuses what this machine cannot record.
+ */
+export async function openScenario(scenarioPath, options = {}) {
   const scenario = await import(pathToFileURL(resolve(scenarioPath)).href);
   // A Look sits under the Scenario. File refs resolve against the Look and the Scenario file, and the
   // files are copied into the Take.
   const look = await scenarioLook(scenario.config, scenarioPath, options.look);
   const given = scenarioOverLook(absolute(scenario.config, dirname(resolve(scenarioPath))), look && resolvedLook(look));
   const config = scenarioSchema.parse(given);
-  if (typeof scenario.run !== 'function') throw new Error('Scenario must export run(director)');
   if (config.app) refuseForApp(given, options);
   else if (options.useRunning) throw new Error('--use-running is for Apps: it records an App the user already runs, as it is');
   // A relative .app path names an App beside the Scenario.
@@ -509,6 +540,20 @@ export async function recordScenario(scenarioPath, outputDir, options = {}) {
   const gpu = ready.checks.find(check => check.name === 'gpu');
   const { resolutionScale, lowered } = config.app ? { resolutionScale: config.capture.resolutionScale, lowered: false } : captureScale(given.capture?.resolutionScale, gpu);
   config.capture.resolutionScale = resolutionScale;
+  return { scenario, look, config, authState, gpu, lowered };
+}
+
+/** A Narration's Lines by id for a Rehearsal, which checks that each exists and holds the words waited for, and takes no time to say them. */
+export async function rehearsedLines(file) {
+  const { data, error } = narrationSchema.safeParse(await readJson(resolve(file)));
+  if (error) throw new Error(`${resolve(file)} is not a Narration file: ${error.issues.map(issue => `${issue.path.join('.') || 'file'}: ${issue.message}`).join('; ')}`);
+  return new Map(data.lines.map(line => [line.id, { ...line, duration: 0 }]));
+}
+
+/** New take directories are exclusive: reruns never overwrite a previous take. */
+export async function recordScenario(scenarioPath, outputDir, options = {}) {
+  const { scenario, look, config, authState, gpu, lowered } = await openScenario(scenarioPath, options);
+  if (typeof scenario.run !== 'function') throw new Error('Scenario must export run(director)');
   const final = config.app ? { lowered: false } : finalOutput(config, scenario.config, gpu);
   if (final.lowered) config.output = { ...config.output, width: final.width, height: final.height };
   const dir = resolve(outputDir || join(await ensureHome(), 'takes', config.name, new Date().toISOString().replace(/[:.]/g, '-')));

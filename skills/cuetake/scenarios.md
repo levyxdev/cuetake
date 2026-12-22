@@ -47,7 +47,7 @@ What `run` can rely on:
 - Capture runs headless; `record --headed` shows the window. Headless Chromium draws the generic `monospace` family as Courier, so record headed when the page relies on it.
 - Capture is variable frame rate. Report the observed stats in `capture.json`, not a promise of 60 frames a second.
 - An exception fails the Take. The first line of its message, printed by `record`, ends with the Scenario line it came from, such as `(at demo.mjs:42)`.
-- Use real locators for clicks. A canvas drag needs coordinates: measure them at the configured viewport.
+- Use the locators a Rehearsal gives ([rehearsing.md](rehearsing.md)). A canvas drag needs coordinates: measure them on its screenshot, which is in CSS pixels.
 - `prepare` may answer requests with `page.route`, but a body over about 74 MiB, such as a large video, drops the browser's connection and fails the Take. Let such a request reach its own server, or serve the file from a local one.
 
 ## Director

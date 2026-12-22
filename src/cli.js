@@ -10,8 +10,10 @@ import { uninstall } from './uninstall.js';
 import { login } from './auth.js';
 import { extractFrame, closeRenderBrowser } from './render.js';
 import { appTree } from './app-capture.js';
+import { askRehearsal, closeRehearsal, rehearse } from './rehearsal.js';
 import { treeLines } from './app-locators.js';
 import { writeFile } from 'node:fs/promises';
+import { text } from 'node:stream/consumers';
 import { join, resolve } from 'node:path';
 
 const help = `CueTake ${pkg.version} — browser demos directed by code
@@ -20,8 +22,11 @@ const help = `CueTake ${pkg.version} — browser demos directed by code
   cuetake install-browser
   cuetake home
   cuetake uninstall [--auth] [--looks] [--takes] [--scenarios] [--dry-run]
+  cuetake rehearse <scenario.mjs> [--auth-profile <name>] [--look <name|file.json>] [--narration <narration.json>] [--headed]
+  cuetake rehearse <scenario.mjs> --close
+  cuetake step <scenario.mjs> [<code>] [--try]
   cuetake record <scenario.mjs> [--out <new-directory>] [--auth-profile <name>] [--look <name|file.json>] [--narration <narration.json>] [--headed] [--use-running]
-  cuetake tree <app>
+  cuetake tree <app|scenario.mjs>
   cuetake narrate import <take-directory> <narration.json>
   cuetake preview <take-directory> [--look <name|file.json>]... [--at <seconds>]
   cuetake render <take-directory>
@@ -41,6 +46,15 @@ home prints the Home, where Scenarios, Takes and Looks live, and creates it when
 uninstall removes CueTake's npx cache and its browser, unless another Playwright installation uses it.
   It keeps Auth profiles unless --auth, and the user Home's Looks, Takes and Scenarios unless --looks,
   --takes and --scenarios; a project Home is never touched. --dry-run lists what would go and removes nothing.
+rehearse walks a page's Scenario in the browser record uses, without recording: it opens the page, plays
+  prepare and run, acting four times faster and holding for a second at most, prints the page's elements,
+  and holds the page open for step. Where the Scenario fails, it holds the page as it was then. A Scenario
+  with only its config gets a run for step to fill. The actions are real. It closes by itself after 30
+  minutes without a command, with --close, or when the Scenario is recorded.
+step runs code, one or more statements with the Director as d, on the held page, prints what changed, and adds
+  the code to the Scenario when it worked. Without <code> it reads it from standard input. ref('e12') in it is
+  the element listed as [ref=e12], and is written into the Scenario as a locator. Code that returns a value
+  prints it and is never added; --try runs any code without adding it.
 record captures, renders and verifies a new take in <home>/takes/<name>/<time>, or in --out; an existing
   directory is never overwritten.
   Capture runs headless; --headed shows the browser window while recording. A Cloudflare
@@ -53,7 +67,8 @@ record captures, renders and verifies a new take in <home>/takes/<name>/<time>, 
   config names win. Without --look, the Look the Scenario config's look names is used, if any.
   --narration copies a Narration and its audio into the Take first: d.say(id) holds each Line for its audio.
 tree lists the Accessibility tree of a running App (bundle id, name or .app path) with the locator for each
-  element, for writing a Scenario of the App. It only reads the App.
+  element, for writing a Scenario of the App. It only reads the App. For a Scenario being rehearsed, it lists
+  the elements of the held page.
 narrate import copies a Narration and its audio into a recorded Take, replacing its earlier one. Lines keep
   their start in edit.json; a new Line takes the start the file gives it. Render plays and subtitles them.
 preview writes preview.png in the take: the current Edit beside each Look, at --at seconds of the
@@ -78,7 +93,7 @@ Scenario files are trusted JavaScript. Recording runs locally and records each p
   Final plays only where the Scenario unmutes it; Narration is voiced beforehand by a speech tool of your choice.
 `;
 try {
-  const { values, positionals } = parseArgs({ args: process.argv.slice(2), allowPositionals: true, options: { out: { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'auth-profile': { type: 'string' }, headed: { type: 'boolean' }, look: { type: 'string', multiple: true }, narration: { type: 'string' }, at: { type: 'string' }, global: { type: 'boolean' }, replace: { type: 'boolean' }, auth: { type: 'boolean' }, looks: { type: 'boolean' }, takes: { type: 'boolean' }, scenarios: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, 'use-running': { type: 'boolean' } } });
+  const { values, positionals } = parseArgs({ args: process.argv.slice(2), allowPositionals: true, options: { out: { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'auth-profile': { type: 'string' }, headed: { type: 'boolean' }, look: { type: 'string', multiple: true }, narration: { type: 'string' }, at: { type: 'string' }, global: { type: 'boolean' }, replace: { type: 'boolean' }, auth: { type: 'boolean' }, looks: { type: 'boolean' }, takes: { type: 'boolean' }, scenarios: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, 'use-running': { type: 'boolean' }, close: { type: 'boolean' }, try: { type: 'boolean' } } });
   const [command, target] = positionals, looks = values.look ?? [];
   const print = data => console.log(JSON.stringify(data, null, 2));
   if (values.help || !command) console.log(help);
@@ -86,7 +101,15 @@ try {
   else if (command === 'install-browser') console.log(JSON.stringify(await installBrowser(), null, 2));
   else if (command === 'home' && !target) console.log(await ensureHome());
   else if (command === 'uninstall' && !target) print(await uninstall({ auth: values.auth, looks: values.looks, takes: values.takes, scenarios: values.scenarios, dryRun: values['dry-run'] }));
-  else if (command === 'record' && target && looks.length <= 1) print(await recordScenario(target, values.out, { authProfile: values['auth-profile'], look: looks[0], narration: values.narration, headed: values.headed, useRunning: values['use-running'] }));
+  else if (command === 'rehearse' && target && values.close) console.log(await closeRehearsal(target) ? 'The Rehearsal is closed' : 'No Rehearsal of it was open');
+  else if (command === 'rehearse' && target && looks.length <= 1) console.log(await rehearse(target, { authProfile: values['auth-profile'], look: looks[0]?.endsWith('.json') ? resolve(looks[0]) : looks[0], narration: values.narration && resolve(values.narration), headed: values.headed }));
+  else if (command === 'step' && target) console.log(await askRehearsal(target, 'step', { code: positionals[2] ?? await text(process.stdin), tried: values.try }));
+  else if (command === 'tree' && target?.endsWith('.mjs')) console.log(await askRehearsal(target, 'tree'));
+  else if (command === 'record' && target && looks.length <= 1) {
+    // The page a Rehearsal holds would go on running beside Capture.
+    await closeRehearsal(target).catch(() => {});
+    print(await recordScenario(target, values.out, { authProfile: values['auth-profile'], look: looks[0], narration: values.narration, headed: values.headed, useRunning: values['use-running'] }));
+  }
   else if (command === 'tree' && target) console.log(treeLines(await appTree(target)).join('\n'));
   else if (command === 'narrate' && target === 'import' && positionals[3]) print(await importNarration(positionals[2], positionals[3]));
   else if (command === 'preview' && target) print(await previewTake(target, looks, { at: values.at === undefined ? undefined : Number(values.at) }));

@@ -140,6 +140,23 @@ export async function beginCapture(sessionId) {
 }
 
 /**
+ * Follows the Tabs from the page as Capture does, with the Timeline probe the Director reads, and records
+ * nothing: a Rehearsal. Resolves with the Tabs followed once the first is ready.
+ */
+export async function beginRehearsal(sessionId) {
+  const session = sessions.get(sessionId);
+  session.tabs = followTabs(session.page, {
+    watch: tab => watchNavigations(tab.page),
+    async start(tab) {
+      if (!isPopup(tab, session.viewport)) await fitWindow(tab.page, session.viewport);
+      await installProbe(tab.page);
+    },
+  });
+  await session.tabs.ready(session.page);
+  return session.tabs;
+}
+
+/**
  * Stops recording every Tab and closes the session. Each recorded Tab's Source is written to
  * `recording-<session>-<tab>.mp4` while it records, and returned as `path` beside its stats; times are seconds since Capture started, when the
  * first Tab began recording, except in each Tab's stats, which count from its Source's first frame, at

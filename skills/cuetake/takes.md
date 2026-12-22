@@ -14,6 +14,7 @@ What happens on the page is fixed at Capture. Everything else lives in `edit.jso
   subtitles.srt/.vtt  Subtitles of the placed Lines, from the last Render
   styles/             Shaders, drawing code and images the Edit names
   poster.png          The Tab in front at the end, at capture resolution
+  failure.png/.txt    The page and its elements when the Scenario failed
   preview.png         The last `preview`
   final.mp4           Final
   loop.mp4/.gif       Loop, when the Edit names a `loop`

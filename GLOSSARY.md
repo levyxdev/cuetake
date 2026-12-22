@@ -54,6 +54,10 @@ _Avoid_: recording, run, project
 One page or Desktop a Take shows: the start page, or one the demo opened, as a new tab or a popup window; a Take of Apps shows a single Tab, its Desktop. One Tab is in front at each moment. A Take that ever shows a new tab beside its first draws a strip of tabs in the window's chrome throughout, in place of its address field, each tab its page's title and favicon; the Cursor presses a tab to switch.
 _Avoid_: page, window, popup
 
+**Rehearsal**:
+A Scenario played without recording in the browser that would record it, on a page then held open so the next steps can be tried on it, one at a time; a step that works is written into the Scenario.
+_Avoid_: dry run, test run, exploration
+
 **Capture**:
 The phase that drives the page or App through a Scenario and produces the Source and the Timeline.
 _Avoid_: recording phase
