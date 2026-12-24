@@ -4417,7 +4417,7 @@ test('in a Take of Apps, a drag notes what it grabs, the smallest element where 
   expect(notes.events.at(-1).reached).toBeGreaterThanOrEqual(notes.events.at(-1).setOff);
 });
 
-test('a drag passes the points it is given on its way, held at each for a time or while a function runs, which can make a Mark', async () => {
+test('a drag passes the points it is given on its way in one stroke, held where asked for a time or while a function runs, which can make a Mark', async () => {
   const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] }, helper = fakeHelper(textEdit());
   const d = createAppDirector({ startedAt: Date.now(), helper }, notes);
   let where;
@@ -4433,6 +4433,11 @@ test('a drag passes the points it is given on its way, held at each for a time o
   expect(stuck.t).toBeGreaterThan(drag.t);
   expect(drag.end - stuck.t).toBeGreaterThan(0.35);
   expect(notes.held.map(({ t, end }) => end - t)).toEqual([expect.closeTo(0.1, 1), expect.closeTo(0.4, 1)]);
+  notes.pointer.length = 0;
+  await d.drag({ x: 100, y: 100 }, { x: 300, y: 100 }, { duration: 300, via: [{ x: 150, y: 200 }, { x: 200, y: 220 }, { x: 250, y: 200 }] });
+  const pressed = notes.pointer.findLastIndex(([, x, y]) => x === 100 && y === 100), drawn = notes.pointer.slice(pressed).filter(([, , y]) => y > 110), steps = drawn.slice(1).map(([, x, y], i) => Math.hypot(x - drawn[i][1], y - drawn[i][2]));
+  expect(Math.max(...drawn.map(([, , y]) => y))).toBeWithin(215, 226);
+  expect(Math.min(...steps.slice(0, -3))).toBeGreaterThan(1);
   const timeline = desktopTimelineOf({ apps: [{ path: 'com.apple.TextEdit', args: [] }], viewport: desktopViewport, scale: 2 }, { duration: 2, windows: sidecarWindows }, notes);
   expect(timeline.events.filter(event => event.type === 'mark')).toEqual([{ type: 'mark', ...stuck }]);
   await expect(d.drag({ x: 100, y: 100 }, { x: 200, y: 100 }, { via: [{ x: 150 }] })).rejects.toThrow('d.drag passes via a list of points');

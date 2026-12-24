@@ -52,8 +52,37 @@ export function scrollMs(distance, { speed = 1 } = {}) {
 /** Progress along a move or scroll at time share `t`: minimum-jerk, warped so it peaks early and settles long. */
 export const ease = t => { const u = t ** 0.75; return u * u * u * (10 - 15 * u + 6 * u * u); };
 
-/** A move from `from` to `to`: its duration and its point at time share `t`, along a slight arc. */
-export function reach(from, to, { size, duration, speed, drag, rand }) {
+/** Points sampled along each stretch of a curve a drag draws. */
+const CURVE_STEPS = 16;
+
+/** The smooth curve through `points`, in one stroke (a Catmull-Rom spline): its `length` and its point at the share `k` of that length. */
+function curve(points) {
+  const line = points.slice(0, -1).flatMap((b, i) => {
+    const a = points[i - 1] ?? b, c = points[i + 1], d = points[i + 2] ?? c;
+    const on = (axis, t) => b[axis] + (c[axis] - a[axis]) * t / 2 + (2 * a[axis] - 5 * b[axis] + 4 * c[axis] - d[axis]) * t * t / 2 + (3 * b[axis] - a[axis] - 3 * c[axis] + d[axis]) * t ** 3 / 2;
+    return Array.from({ length: CURVE_STEPS }, (_, step) => ({ x: on('x', step / CURVE_STEPS), y: on('y', step / CURVE_STEPS) }));
+  }).concat(points.at(-1));
+  const far = [0];
+  for (let i = 1; i < line.length; i++) far.push(far[i - 1] + Math.hypot(line[i].x - line[i - 1].x, line[i].y - line[i - 1].y));
+  const length = far.at(-1);
+  return {
+    length,
+    at(k) {
+      const i = Math.max(1, far.findIndex(reached => reached >= k * length)), share = (k * length - far[i - 1]) / (far[i] - far[i - 1] || 1);
+      return { x: line[i - 1].x + (line[i].x - line[i - 1].x) * share, y: line[i - 1].y + (line[i].y - line[i - 1].y) * share };
+    },
+  };
+}
+
+/**
+ * A move from `from` to `to`: its duration and its point at time share `t`, along a slight arc, or in one
+ * smooth stroke through the points of `through`.
+ */
+export function reach(from, to, { size, duration, speed, drag, rand, through = [] }) {
+  if (through.length) {
+    const { length, at } = curve([from, ...through, to]);
+    return { duration: duration ?? reachMs(length, size, { speed, drag }), at: t => t < 1 ? at(ease(t)) : { x: to.x, y: to.y } };
+  }
   const dx = to.x - from.x, dy = to.y - from.y, distance = Math.hypot(dx, dy);
   const bend = Math.min(distance * BEND, MAX_BEND) * (0.5 + rand() / 2) * (rand() < 0.5 ? -1 : 1);
   const control = { x: from.x + dx / 2 - dy / (distance || 1) * bend, y: from.y + dy / 2 + dx / (distance || 1) * bend };

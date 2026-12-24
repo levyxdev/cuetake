@@ -203,13 +203,24 @@ const isBox = box => box !== null && typeof box === 'object' && !isAppLocator(bo
 /** Whether `target` is a point { x, y }, rather than a locator. */
 const isPoint = target => target !== null && typeof target === 'object' && Number.isFinite(target.x) && Number.isFinite(target.y);
 /**
- * The points a drag passes on its way (`via`), refused when one is not a point: each { x, y } with the
- * `hold` there, ms to hold for or a function to run meanwhile, given as the function `stay`.
+ * The strokes a drag to `to` makes, from the points it passes on its way (`via`, each { x, y } with the
+ * `hold` there, ms to hold for or a function to run meanwhile): each ends at `to`, a held point or the
+ * drag's own end, after passing `through` the points not held without stopping, and then runs `stay`.
+ * Refused when one of `via` is not a point.
  */
-export function viaPoints(via, clock) {
-  const stops = via ?? [];
-  if (!Array.isArray(stops) || !stops.every(stop => isPoint(stop) && (stop.hold === undefined || stop.hold >= 0 || typeof stop.hold === 'function'))) throw new Error('d.drag passes via a list of points, such as { via: [{ x: 200, y: 120, hold: 800 }] }, each with the ms it is held there or a function to run meanwhile');
-  return stops.map(({ x, y, hold = 0 }) => ({ x, y, stay: typeof hold === 'function' ? hold : () => clock.holdFor(hold) }));
+export function dragStrokes(via, to, clock) {
+  const points = via ?? [];
+  if (!Array.isArray(points) || !points.every(point => isPoint(point) && (point.hold === undefined || point.hold >= 0 || typeof point.hold === 'function'))) throw new Error('d.drag passes via a list of points, such as { via: [{ x: 200, y: 120, hold: 800 }] }, each with the ms it is held there or a function to run meanwhile');
+  const strokes = [];
+  let through = [];
+  for (const { x, y, hold } of points) {
+    if (!hold) through.push({ x, y });
+    else {
+      strokes.push({ through, to: { x, y }, stay: typeof hold === 'function' ? hold : () => clock.holdFor(hold) });
+      through = [];
+    }
+  }
+  return [...strokes, { through, to }];
 }
 /** What d.focus got instead of a box, and how to pass one. An App's locator is checked first: reading other properties of it throws. */
 function notBox(value) {
@@ -638,10 +649,10 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed: pac
     }
     return front;
   }
-  async function glide(to, { size, duration, drag } = {}) {
+  async function glide(to, { size, duration, drag, through } = {}) {
     clock.assertCursorShown();
     const front = await inFront();
-    const path = reach(cursor, to, { size, duration, speed, drag, rand });
+    const path = reach(cursor, to, { size, duration, speed, drag, rand, through });
     // Progress follows the clock, so a page slow to take each move cannot stretch the move.
     const start = Date.now();
     for (let i = 1, t = 0; t < 1; i++) {
@@ -826,11 +837,11 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed: pac
       if (box) aims.push({ type: 'type', t: start, end: time(), box, tab: tabs.front.id, ...(fontSize > 0 && { fontSize }) });
     }, { ahead: 0 });
   }
-  /** Drags from one point to another, through the `via` points on the way, each held for its `hold`. */
+  /** Drags from one point to another, through the `via` points on the way, stopping at those with a `hold`. */
   function drag(from, to, opts) {
     const { duration, via, ...rest } = options(opts, 'duration');
     return act(rest, async () => {
-      const stops = viaPoints(via, clock), { id: tab, page: front } = await inFront(), box = await grabbed(front, from);
+      const strokes = dragStrokes(via, to, clock), { id: tab, page: front } = await inFront(), box = await grabbed(front, from);
       const aim = { type: 'drag', from: { x: from.x, y: from.y }, to: { x: to.x, y: to.y }, ...(box && { box }), tab };
       const { setOff, reached } = await glideFor(from, {}, aim);
       const { page } = await inFront();
@@ -839,11 +850,10 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed: pac
       await page.mouse.down();
       try {
         await pause('afterGrab');
-        for (const stop of stops) {
-          await glide(stop, { duration: paced(duration), drag: true });
-          await stop.stay();
+        for (const { through, to, stay } of strokes) {
+          await glide(to, { duration: paced(duration), drag: true, through });
+          await stay?.();
         }
-        await glide(to, { duration: paced(duration), drag: true });
         await pause('beforeDrop');
       } finally { await page.mouse.up(); }
       aims.push({ ...aim, t: press, end: time(), setOff, reached });

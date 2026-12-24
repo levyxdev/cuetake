@@ -32,21 +32,27 @@ A story that holds a stranger:
 | Payoff | 20% | The result, the biggest moment, at normal speed. |
 | Claim and end card | 12% | One line, the name, where to get it. It holds at least 2 s. |
 
+**One example carries the whole Film.** Pick a case with names and stakes, such as getting a pizza to the moon on a whiteboard, or three customers reporting the same bug in a tracker, and let every verb work on it from the hook to the payoff. A list of features with a new example each is a tour. Plant a detail in the middle that comes back at the end.
+
 The payoff answers the hook in its own words: "He doesn't fit." returns as "He fits." Claim only what is true today: ask before saying that a product is out, free or fastest.
 
-## 3. List the shots
+## 3. Fix the look, list the shots
 
-Write the shots as a table: beats, picture, words, sound, and one of three kinds.
+Write `SPEC.md` in the Film's folder, with a number or a name wherever an adjective would go: ground, ink, one accent and what may wear it, typeface and sizes, all taken from the product. Then list what this Film must not fall back on. Generated films land on the same few: small type on a black void, glow and gradients, glass cards, three cards in a row, a title over a dimmed page, everything fading in and sliding up.
+
+In it, write the shots as a table: beats, picture, words, sound, what stays on screen into the next shot, and one of three kinds.
 
 - **Real**: a Plate. Everything the product does is real, never redrawn.
 - **Drawn**: type, shapes, or the product's own art in motion.
 - **Both**: animation that starts from something in a Plate, or lands on it. This is what CueTake is for: a button, a card or a character leaves the real page from the exact place it was in.
 
+The subject of a shot fills at least 40% of the frame's height or width. Show the whole page once or twice, to say where we are; play each action close, at 1.5 to 2 times that size.
+
 Give the user the table when they want to approve it; otherwise go on.
 
 ## 4. Record the Plates
 
-One short Scenario per shot, so one shot can be recorded again alone. Rehearse and record each as [SKILL.md](SKILL.md) says, with a plate Look, which draws the page and the Cursor alone, filling the Final, with the camera still:
+One short Scenario per shot, so one shot can be recorded again alone; actions that build on each other on one page stay together. Rehearse and record each as [SKILL.md](SKILL.md) says, with a plate Look, which draws the page and the Cursor alone, filling the Final, with the camera still:
 
 | Look | Page | Final |
 | --- | --- | --- |
@@ -75,7 +81,11 @@ await d.drag(grip, home, { via: [{ ...wrongSpot, hold: async () => {
 } }] });
 ```
 
-Start each level or state in `prepare`, so a shot opens where it matters.
+Start each level or state in `prepare`, so a shot opens where it matters. A page may save its old state as it is left, over what you stored: store it, reload, and check that it shows.
+
+**A second person** in a product people share is real too: in `prepare`, open the invite link in `page.context().browser().newContext()`, and in `run` act there with that page's own `mouse` and `keyboard`, while the viewer watches it arrive on `d.page`.
+
+**The product's own drawing.** Where the product exports what it shows (copy as SVG, an image, its data), take the cut-outs from there: they are sharp at any zoom, transparent, and lie exactly over the Plate. Return the state from `run`, export each piece alone, and keep its place on the page.
 
 ## 5. Build on one clock
 
@@ -102,6 +112,16 @@ Everything is timed in beats of the music. `npx hyperframes beats <music> --json
 - Use `fromTo`, so a frame drawn out of order is right. `z-index` decides what lies above. Give the root an opaque color.
 - Fonts and images are files in the project. Use the product's own typeface, colors and art.
 
+**One stage, one camera.** Put the Plates, the words and the cut-outs in one layer the size of the page, in the page's CSS pixels, so a Mark's box divided by the Plate's scale is a place on it, and move the camera by moving that layer. Shots on the same page then need no cut, and words lie beside what they name:
+
+```js
+// The page's point (cx, cy) in the middle of a 1920×1080 frame; a 1280 px page fills it at z = 1.5.
+const look = (cx, cy, z) => ({ x: 960 - cx * z, y: 540 - cy * z, scale: z });   // #stage has transform-origin 0 0
+tl.fromTo('#stage', look(640, 360, 1.5), { ...look(642, 455, 2.5), duration: .7, ease: 'power3.inOut' }, 8.5);
+```
+
+Frame each stop so that no half toolbar, hint or cursor hangs in at an edge. What must keep its colors over a ground that changes goes in a second layer above it, moved by the same tweens.
+
 **Footage at a beat.** To put the moment `m` of a Plate on beat `b`, start the clip at `s` and set `data-media-start` to `m - (b - s)`. To carry a cut-out from a Mark, give it the Mark's box as its place at that beat, under the Plate's own zoom, and let it leave from there.
 
 **Motion.**
@@ -110,13 +130,13 @@ Everything is timed in beats of the music. `npx hyperframes beats <music> --json
 - Words come in 60 to 120 ms apart, then stand dead still for half a second plus 0.3 s a word. Nothing wobbles to look alive.
 - Something new shows every 2 to 4 s. Cut on a beat, and change the world on the first beat of a bar.
 
-**Seams.** Each transition has a cause in the picture: a zoom into the thing that becomes the next world, a color flooding out of what was pressed, a whip in the direction of the drag, the same gesture matched across two Plates. Use three to five kinds, and let what leaves and what arrives move the same way at the same speed. Never crossfade two worlds.
+**Seams.** One thing stays on screen through each seam, in place or moving to its new place, while the rest leaves: a word, a card, a character, the cursor. The next shot grows from it. And each transition has a cause in the picture: a zoom into the thing that becomes the next world, a color flooding out of what was pressed, a whip in the direction of the drag, the same gesture matched across two Plates. Use three to five kinds, and let what leaves and what arrives move the same way at the same speed. Never crossfade two worlds. Going from a Plate to its cut-outs, show them all on one frame, then fade the page behind them. Hide a world once the next one covers it.
 
 **A vertical feed** covers the edges: keep words and faces within y 290 to 1250 and x 90 to 890 where you can, and nothing to read under 28 px. About five words a line.
 
 ## 6. Sound
 
-Music carries the Film, and each effect has a cause on screen. Use the product's own sounds, a track the user gives or one whose license you have checked, and write down where each came from. Mix with FFmpeg or a sound skill the user has:
+Music carries the Film and acts the story: held back or muffled in the tension, silent for the moment that ends it, open on the product's name or first action, and pulled down for the last beat before the payoff. Each effect has a cause on screen. Use the product's own sounds, a track the user gives or one whose license you have checked, and write down where each came from. Mix with FFmpeg or a sound skill the user has:
 
 - An effect lands on the frame of its picture, or one after. Effects sit 3 to 10 dB above the music, a voice or a character a little more.
 - The mix ends at -14 LUFS with peaks under -1 dBTP, and fades with the last hold.
@@ -124,9 +144,9 @@ Music carries the Film, and each effect has a cause on screen. Use the product's
 ## 7. Check, then show
 
 1. `npx hyperframes check --json` until it has no errors; read each warning and fix what is real.
-2. Render a draft (`render -q draft -f 30`) and look at one frame per beat in a contact sheet. Ask of each: what is covered, what is cut off, what would a stranger not understand? Read the words alone, then the pictures alone.
+2. Render a draft (`render -q draft -f 30`) and look at one frame per beat in a contact sheet. Write each problem as `beat · where · problem → change`, and fix first what stops a stranger from following: name every object as they would, and look for what is covered, cut off, too small to read at phone width, or on the list of what the Film must not be. Read the words alone, then the pictures alone. A second round after the fixes finds what the first hid.
 3. Look at the frames just before, inside and after every seam: that is where a stray edge, a flash or a jump hides.
 4. Render at full quality: `render -q delivery -f 60 --video-frame-format png -o ../<name>.mp4`. Check that it has duration × fps frames, and measure its loudness.
-5. Give the user the video and say, for each shot, what kind it is, so their notes can name one. Say what you measured but could not hear.
+5. Give the user the video with one to three sentences to post with it, and say for each shot what kind it is, so their notes can name one. Say which shot is the weakest, and what you measured but could not hear. For a product that is not theirs, say that the Film is unofficial.
 
 A note changes its shot alone: words, timing and motion in `film.mjs`, what the product does by recording that Plate again. Then render and look at the seams on both sides of it.

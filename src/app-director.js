@@ -1,4 +1,4 @@
-import { ALIGNS, APPS, CORRECTION_PX, FINISH, clockOf, followMask, maskOptions, options, pressPace, viaPoints } from './director.js';
+import { ALIGNS, APPS, CORRECTION_PX, FINISH, clockOf, followMask, maskOptions, dragStrokes, options, pressPace } from './director.js';
 import { hides } from './masks.js';
 import { appLocators, containersOf, elementRef, isAppLocator, isPassage, isAppWindow, resolveAll, resolveNow, resolveOne, resolveWindow, windowOf } from './app-locators.js';
 import { SEARCH_STEP, atEnd, passagePlace, placeOf, restSpots, rowsAway, scrollSteps, scrollsAlong, shownIn } from './app-scroll.js';
@@ -106,9 +106,9 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     notes.pointer.push([now(), round(x), round(y)]);
     await helper.request({ move: { x: round(x), y: round(y) } });
   }
-  async function glide(to, { size, duration, drag } = {}) {
+  async function glide(to, { size, duration, drag, through } = {}) {
     clock.assertCursorShown();
-    const path = reach(cursor, to, { size, duration, speed, drag, rand });
+    const path = reach(cursor, to, { size, duration, speed, drag, rand, through });
     const start = Date.now();
     for (let i = 1, t = 0; t < 1; i++) {
       await wait(start + i * 1000 / fps - Date.now());
@@ -342,7 +342,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     const point = p => !isAppLocator(p) && typeof p?.x === 'number' && typeof p?.y === 'number';
     if (!point(from) || !point(to)) return Promise.reject(new Error('d.drag goes from one point { x, y } to another, in Desktop points'));
     return act(rest, async () => {
-      const stops = viaPoints(via, clock);
+      const strokes = dragStrokes(via, to, clock);
       // What the drag grabs, read before it moves anything: the smallest element of the Apps where it starts.
       const { frame: box } = await helper.request({ holding: { from: { x: from.x, y: from.y }, to: { x: from.x, y: from.y } } }) ?? {};
       const { setOff, reached } = await glideFor(from, {}, { type: 'drag', from, to, ...(box && { box }) });
@@ -351,11 +351,10 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
       const t = now();
       try {
         await pause('afterGrab');
-        for (const stop of stops) {
-          await glide(stop, { duration, drag: true });
-          await stop.stay();
+        for (const { through, to, stay } of strokes) {
+          await glide(to, { duration, drag: true, through });
+          await stay?.();
         }
-        await glide(to, { duration, drag: true });
         await pause('beforeDrop');
       } finally { await helper.request({ up: { x: to.x, y: to.y, button: 'left' } }); }
       notes.events.push({ type: 'drag', t, end: now(), from: { x: from.x, y: from.y }, to: { x: to.x, y: to.y }, ...(box && { box }), setOff, reached });
