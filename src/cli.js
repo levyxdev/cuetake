@@ -21,7 +21,7 @@ const help = `CueTake ${pkg.version} — browser demos directed by code
   cuetake doctor
   cuetake install-browser
   cuetake home
-  cuetake uninstall [--auth] [--looks] [--takes] [--scenarios] [--dry-run]
+  cuetake uninstall [--auth] [--looks] [--takes] [--scenarios] [--films] [--dry-run]
   cuetake rehearse <scenario.mjs> [--auth-profile <name>] [--look <name|file.json>] [--narration <narration.json>] [--headed]
   cuetake rehearse <scenario.mjs> --close
   cuetake step <scenario.mjs> [<code>] [--try]
@@ -40,12 +40,12 @@ const help = `CueTake ${pkg.version} — browser demos directed by code
   cuetake styles
 
 install-browser downloads the Chromium build this CueTake version drives (about 150 MB).
-home prints the Home, where Scenarios, Takes and Looks live, and creates it when missing: <project>/.cuetake
+home prints the Home, where Scenarios, Takes, Looks and Films live, and creates it when missing: <project>/.cuetake
   when the skill that ran is installed in a project, else the user Home, ~/.local/share/cuetake.
   CUETAKE_HOME overrides it. A project Home starts with a .gitignore for takes/, which you may change.
 uninstall removes CueTake's npx cache and its browser, unless another Playwright installation uses it.
-  It keeps Auth profiles unless --auth, and the user Home's Looks, Takes and Scenarios unless --looks,
-  --takes and --scenarios; a project Home is never touched. --dry-run lists what would go and removes nothing.
+  It keeps Auth profiles unless --auth, and the user Home's Looks, Takes, Scenarios and Films unless
+  --looks, --takes, --scenarios and --films; a project Home is never touched. --dry-run lists what would go and removes nothing.
 rehearse walks a page's Scenario in the browser record uses, without recording: it opens the page, plays
   prepare and run, acting four times faster and holding for a second at most, prints the page's elements,
   and holds the page open for step. Where the Scenario fails, it holds the page as it was then. A Scenario
@@ -80,12 +80,13 @@ verify checks final.mp4 and prints the verification report, as record and render
   seconds, each for the user to decide on as a fast-forward; none is applied. Its camera reports, as render.json
   does, how often the camera went wide and soon came back in on the same part of the page (outAndIn), the
   share of the Take it was zoomed, how long the Targets went unseen as they ask (an action unread, a Dialog not
-  shown whole) and the smallest text it zoomed in on, in 1080p pixels.
+  shown whole) and the smallest text it zoomed in on, in 1080p pixels. Its marks give each d.mark in Final seconds,
+  frames and pixels.
 frame saves one Final frame as a PNG for inspection.
 login opens a separate browser; close its window after logging in to save the profile.
 A Look is a take's reusable styling, with the files it draws with. Looks are saved in the Home, or the
   user Home with --global; a project Look hides a user Look with the same name, and both hide the Looks
-  that come with CueTake, such as vertical, which rm refuses to remove. list names the code
+  that come with CueTake, such as vertical and plate, which rm refuses to remove. list names the code
   each Look runs. apply rewrites edit.json and copies files into styles/.
 styles lists the built-in shaders and drawing code, with their files and starting parameters.
 Styling is agent-written code and is not validated; the render page has no network.
@@ -93,14 +94,14 @@ Scenario files are trusted JavaScript. Recording runs locally and records each p
   Final plays only where the Scenario unmutes it; Narration is voiced beforehand by a speech tool of your choice.
 `;
 try {
-  const { values, positionals } = parseArgs({ args: process.argv.slice(2), allowPositionals: true, options: { out: { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'auth-profile': { type: 'string' }, headed: { type: 'boolean' }, look: { type: 'string', multiple: true }, narration: { type: 'string' }, at: { type: 'string' }, global: { type: 'boolean' }, replace: { type: 'boolean' }, auth: { type: 'boolean' }, looks: { type: 'boolean' }, takes: { type: 'boolean' }, scenarios: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, 'use-running': { type: 'boolean' }, close: { type: 'boolean' }, try: { type: 'boolean' } } });
+  const { values, positionals } = parseArgs({ args: process.argv.slice(2), allowPositionals: true, options: { out: { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'auth-profile': { type: 'string' }, headed: { type: 'boolean' }, look: { type: 'string', multiple: true }, narration: { type: 'string' }, at: { type: 'string' }, global: { type: 'boolean' }, replace: { type: 'boolean' }, auth: { type: 'boolean' }, looks: { type: 'boolean' }, takes: { type: 'boolean' }, scenarios: { type: 'boolean' }, films: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, 'use-running': { type: 'boolean' }, close: { type: 'boolean' }, try: { type: 'boolean' } } });
   const [command, target] = positionals, looks = values.look ?? [];
   const print = data => console.log(JSON.stringify(data, null, 2));
   if (values.help || !command) console.log(help);
   else if (command === 'doctor') { const result = await doctor(); console.log(JSON.stringify(result, null, 2)); if (!result.ok) process.exitCode = 1; }
   else if (command === 'install-browser') console.log(JSON.stringify(await installBrowser(), null, 2));
   else if (command === 'home' && !target) console.log(await ensureHome());
-  else if (command === 'uninstall' && !target) print(await uninstall({ auth: values.auth, looks: values.looks, takes: values.takes, scenarios: values.scenarios, dryRun: values['dry-run'] }));
+  else if (command === 'uninstall' && !target) print(await uninstall({ auth: values.auth, looks: values.looks, takes: values.takes, scenarios: values.scenarios, films: values.films, dryRun: values['dry-run'] }));
   else if (command === 'rehearse' && target && values.close) console.log(await closeRehearsal(target) ? 'The Rehearsal is closed' : 'No Rehearsal of it was open');
   else if (command === 'rehearse' && target && looks.length <= 1) console.log(await rehearse(target, { authProfile: values['auth-profile'], look: looks[0]?.endsWith('.json') ? resolve(looks[0]) : looks[0], narration: values.narration && resolve(values.narration), headed: values.headed }));
   else if (command === 'step' && target) console.log(await askRehearsal(target, 'step', { code: positionals[2] ?? await text(process.stdin), tried: values.try }));

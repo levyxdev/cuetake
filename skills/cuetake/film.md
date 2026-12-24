@@ -1,0 +1,132 @@
+# Making a Film
+
+A Film promotes a product in 15 to 45 seconds: real footage of it, animation, type, music and sound effects, cut together. A demo shows how something is done; a Film makes someone want it. CueTake records the footage as Plates and tells where things are in them. [HyperFrames](https://hyperframes.heygen.com) (HTML and GSAP, rendered to MP4) draws the animation, cuts and mixes.
+
+Each step also stands alone: record one Plate, animate the user's own footage, or recut a finished Film.
+
+A Film lives in `<home>/films/<name>/`: `scenarios/`, `takes/`, the HyperFrames project in `film/`, `film.mjs` which writes it, and the finished `<name>.mp4`.
+
+## 1. Set up
+
+HyperFrames needs Node 22.19 or later and FFmpeg. Check `node --version` and `ffmpeg -version`, and install what is missing only after the user agrees. Take the newest version once (`npm view hyperframes version`) and name it in every command, so the Film renders the same later:
+
+```sh
+export DO_NOT_TRACK=1
+npx -y hyperframes@<version> init film --example blank --resolution portrait --non-interactive --skip-skills
+```
+
+`--resolution landscape` is for YouTube or a website. `npx hyperframes docs data-attributes`, `docs compositions` and `docs audio` hold the format. When the user has HyperFrames' own skill, read it too.
+
+## 2. Agree on the story
+
+Look at the product, its copy, its art and its sounds first. Then find the one thing the viewer should remember, and offer three stories that would be three different films, not three wordings: another opening, another world, another device that carries it. Give each as two sentences, your recommendation first, and let the user pick. When they said to just make it, take the first and name the others in your reply.
+
+A story that holds a stranger:
+
+| Beat | Share | What it does |
+| --- | --- | --- |
+| Hook | 8% | The problem or the oddest true thing, already happening on the first frame. That frame is the thumbnail: the subject and a few words, never black, never a logo alone. |
+| Tension | 12% | Why it matters, made bigger. |
+| Reveal | 8% | The product's name, 20 to 40% in. |
+| Proof | 40% | Three to six verbs in the real product, one shot and a few words each. |
+| Payoff | 20% | The result, the biggest moment, at normal speed. |
+| Claim and end card | 12% | One line, the name, where to get it. It holds at least 2 s. |
+
+The payoff answers the hook in its own words: "He doesn't fit." returns as "He fits." Claim only what is true today: ask before saying that a product is out, free or fastest.
+
+## 3. List the shots
+
+Write the shots as a table: beats, picture, words, sound, and one of three kinds.
+
+- **Real**: a Plate. Everything the product does is real, never redrawn.
+- **Drawn**: type, shapes, or the product's own art in motion.
+- **Both**: animation that starts from something in a Plate, or lands on it. This is what CueTake is for: a button, a card or a character leaves the real page from the exact place it was in.
+
+Give the user the table when they want to approve it; otherwise go on.
+
+## 4. Record the Plates
+
+One short Scenario per shot, so one shot can be recorded again alone. Rehearse and record each as [SKILL.md](SKILL.md) says, with a plate Look, which draws the page and the Cursor alone, filling the Final, with the camera still:
+
+| Look | Page | Final |
+| --- | --- | --- |
+| `plate` | 1920×1080 | 3840×2160 |
+| `plate-vertical` | 540×960 | 1080×1920 |
+
+For another `viewport`, set `output` to twice its size, so the page is not scaled. A desktop page goes into a vertical Film as a landscape Plate, cropped or moved over in the composition: a page 540 px wide shows its phone layout.
+
+**Marks.** `d.mark(name, target)` names a moment, with the box of a locator, or a box `{ x, y, width, height }` in CSS pixels where there is no element. The verification report lists each Mark in the Final's seconds, frames and pixels:
+
+```json
+"marks": [{ "name": "stuck", "t": 6.977, "frame": 419, "box": { "x": 172.4, "y": 882.2, "width": 601.4, "height": 400.8 } }]
+```
+
+- Mark while the thing holds still, and hold it half a second after: the picture reaches the Source a few frames after the page draws it.
+- Mark what animation will leave from or land on, and the moment a result shows, which goes on a beat.
+- To see that a cut-out lines up, lay it half transparent over `frame <take> <t>`.
+
+**Canvases and games** have no elements. Read positions from the game's own state with `d.page.evaluate`, click a point with `d.click({ x, y })`, and stop a drag on its way with `via`, where a Mark can be made:
+
+```js
+await d.drag(grip, home, { via: [{ ...wrongSpot, hold: async () => {
+  await d.wait(400);
+  await d.mark('stuck', boxOf(await state()));
+  await d.wait(500);
+} }] });
+```
+
+Start each level or state in `prepare`, so a shot opens where it matters.
+
+## 5. Build on one clock
+
+Everything is timed in beats of the music. `npx hyperframes beats <music> --json` gives the tempo and the beats; fit one period and offset to them, and derive every time from a beat's number. `film.mjs` holds that clock, the shots and the cue list, and writes both `film/index.html` and `film/cues.json`, so moving a shot moves its sound.
+
+```html
+<div id="root" data-composition-id="main" data-start="0" data-duration="27.1" data-width="1080" data-height="1920">
+  <!-- A Plate: trimmed and slowed without cutting the file. Animate the wrapper, never the video. -->
+  <div id="hook-w" class="scene" style="z-index:1">
+    <video id="hook" class="clip" src="assets/shots/reject.mp4" muted playsinline
+      data-start="0" data-duration="1.65" data-media-start="5.96" data-playback-rate="0.7" data-track-index="1"></video>
+  </div>
+  <div id="title" class="clip scene" data-start="1.2" data-duration="3" data-track-index="2" style="z-index:2"><p>It fits.</p></div>
+  <audio id="mix" class="clip" src="assets/mix.wav" data-start="0" data-duration="27.1" data-track-index="9" data-volume="1"></audio>
+</div>
+<script>
+  const tl = gsap.timeline({ paused: true });
+  tl.fromTo('#title p', { opacity: 0, scale: 1.35 }, { opacity: 1, scale: 1, duration: 0.16, ease: 'power3.out' }, 1.21);
+  window.__timelines = window.__timelines || {}; window.__timelines.main = tl;
+</script>
+```
+
+- One paused timeline, registered under the composition's id. Motion comes from it alone: no timers, `Date.now()` or `Math.random()`, and no `play()` or `seek()` on media.
+- Use `fromTo`, so a frame drawn out of order is right. `z-index` decides what lies above. Give the root an opaque color.
+- Fonts and images are files in the project. Use the product's own typeface, colors and art.
+
+**Footage at a beat.** To put the moment `m` of a Plate on beat `b`, start the clip at `s` and set `data-media-start` to `m - (b - s)`. To carry a cut-out from a Mark, give it the Mark's box as its place at that beat, under the Plate's own zoom, and let it leave from there.
+
+**Motion.**
+
+- Fast moves take 0.3 to 0.6 s. Arrivals ease out hard, camera moves ease in and out, exits are half as long as arrivals.
+- Words come in 60 to 120 ms apart, then stand dead still for half a second plus 0.3 s a word. Nothing wobbles to look alive.
+- Something new shows every 2 to 4 s. Cut on a beat, and change the world on the first beat of a bar.
+
+**Seams.** Each transition has a cause in the picture: a zoom into the thing that becomes the next world, a color flooding out of what was pressed, a whip in the direction of the drag, the same gesture matched across two Plates. Use three to five kinds, and let what leaves and what arrives move the same way at the same speed. Never crossfade two worlds.
+
+**A vertical feed** covers the edges: keep words and faces within y 290 to 1250 and x 90 to 890 where you can, and nothing to read under 28 px. About five words a line.
+
+## 6. Sound
+
+Music carries the Film, and each effect has a cause on screen. Use the product's own sounds, a track the user gives or one whose license you have checked, and write down where each came from. Mix with FFmpeg or a sound skill the user has:
+
+- An effect lands on the frame of its picture, or one after. Effects sit 3 to 10 dB above the music, a voice or a character a little more.
+- The mix ends at -14 LUFS with peaks under -1 dBTP, and fades with the last hold.
+
+## 7. Check, then show
+
+1. `npx hyperframes check --json` until it has no errors; read each warning and fix what is real.
+2. Render a draft (`render -q draft -f 30`) and look at one frame per beat in a contact sheet. Ask of each: what is covered, what is cut off, what would a stranger not understand? Read the words alone, then the pictures alone.
+3. Look at the frames just before, inside and after every seam: that is where a stray edge, a flash or a jump hides.
+4. Render at full quality: `render -q delivery -f 60 --video-frame-format png -o ../<name>.mp4`. Check that it has duration × fps frames, and measure its loudness.
+5. Give the user the video and say, for each shot, what kind it is, so their notes can name one. Say what you measured but could not hear.
+
+A note changes its shot alone: words, timing and motion in `film.mjs`, what the product does by recording that Plate again. Then render and look at the seams on both sides of it.

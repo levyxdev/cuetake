@@ -73,6 +73,7 @@ Run `scripts/cuetake tree <app>` on the running App (bundle id, name or `.app` p
 Actions work as for a page. The differences:
 
 - `ControlOrMeta` is Meta.
+- Points and boxes, as in `click`, `drag` and `mark`, are Desktop points.
 - A click covered by another app's window fails the Take and names that app; keys are refused while an app outside the Take is in front.
 - The camera shows a far result only when you `d.focus` it: an App never announces one ([directing.md](directing.md), Camera).
 - **Scrolling.** `d.scroll` scrolls straight to an element in the tree. Many Apps list only the rows that show, so for an element below the fold it searches a container a screenful at a time, and `record` reports each search under `app.searched`.

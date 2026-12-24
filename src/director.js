@@ -200,6 +200,17 @@ const BOX_KEYS = ['x', 'y', 'width', 'height'];
 /** Whether a box in a page's CSS pixels lies wholly outside its `viewport`. */
 const offView = (box, viewport) => box.x + box.width <= 0 || box.y + box.height <= 0 || box.x >= viewport.width || box.y >= viewport.height;
 const isBox = box => box !== null && typeof box === 'object' && !isAppLocator(box) && BOX_KEYS.every(key => Number.isFinite(box[key]));
+/** Whether `target` is a point { x, y }, rather than a locator. */
+const isPoint = target => target !== null && typeof target === 'object' && Number.isFinite(target.x) && Number.isFinite(target.y);
+/**
+ * The points a drag passes on its way (`via`), refused when one is not a point: each { x, y } with the
+ * `hold` there, ms to hold for or a function to run meanwhile, given as the function `stay`.
+ */
+export function viaPoints(via, clock) {
+  const stops = via ?? [];
+  if (!Array.isArray(stops) || !stops.every(stop => isPoint(stop) && (stop.hold === undefined || stop.hold >= 0 || typeof stop.hold === 'function'))) throw new Error('d.drag passes via a list of points, such as { via: [{ x: 200, y: 120, hold: 800 }] }, each with the ms it is held there or a function to run meanwhile');
+  return stops.map(({ x, y, hold = 0 }) => ({ x, y, stay: typeof hold === 'function' ? hold : () => clock.holdFor(hold) }));
+}
 /** What d.focus got instead of a box, and how to pass one. An App's locator is checked first: reading other properties of it throws. */
 function notBox(value) {
   if (isAppLocator(value)) return `the locator ${value}; an App's locator has no box to read, so pass the element's frame in Desktop points, as scripts/cuetake tree lists it`;
@@ -243,7 +254,7 @@ export const options = (value, key) => typeof value === 'number' ? { [key]: valu
  * to wait for, a Hold is cut to REHEARSAL_HOLD_S, and a Line needs no text yet.
  */
 export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAULT_STYLE, stage, timelineSoFar = () => null, rehearsal = false }, notes, front) {
-  const { focus: focusTargets, said, forwarded } = notes, hidden = notes.hidden ??= [], heard = notes.heard ??= [], held = notes.held ??= [];
+  const { focus: focusTargets, said, forwarded } = notes, hidden = notes.hidden ??= [], heard = notes.heard ??= [], held = notes.held ??= [], marks = notes.marks ??= [];
   const state = { waited: false, forwarding: null };
   // Node's clock, not a page's, since the page in front may close mid-wait.
   const wait = ms => { state.waited = true; return new Promise(resolve => setTimeout(resolve, Math.max(0, ms))); };
@@ -332,6 +343,18 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAU
     state.forwarding = { t: time(), rate };
     try { return await action(); }
     finally { forwarded.push({ t: state.forwarding.t, end: time(), rate, ...(badge !== undefined && { badge }) }); state.forwarding = null; }
+  }
+  /**
+   * Names this moment, and the `box` given with it in the CSS pixels of the Tab in front, for what is built
+   * over the Final to start from (marks.js). It moves nothing and waits for nothing, so it also marks a
+   * moment inside an action under way. `tab` is the Tab a locator's box was read in.
+   */
+  function mark(name, box, tab = front()) {
+    if (typeof name !== 'string' || !name) throw new Error(`d.mark needs a name, such as d.mark('sent', locator), not ${typeof name === 'string' ? "''" : name}`);
+    if (box !== undefined && !isBox(box)) throw new Error(`d.mark('${name}') marks a box { x, y, width, height } of finite numbers, but got ${notBox(box)}`);
+    const earlier = marks.find(mark => mark.name === name);
+    if (earlier) throw new Error(`d.mark('${name}') was already marked at ${earlier.t.toFixed(2)} s; give each Mark its own name`);
+    marks.push({ t: time(), name, ...(box && { box: Object.fromEntries(BOX_KEYS.map(key => [key, box[key]])) }), tab });
   }
   const at = seconds => wait(seconds * 1000 - (Date.now() - startedAt));
   /**
@@ -433,7 +456,7 @@ export function clockOf({ startedAt, voiced = null, audible = PAGE, edit = DEFAU
     state, opening, wait, time, finalSoFar,
     /** `d.wait` and `d.at`: the Holds the Scenario chose. */
     holdFor: ms => hold(ms / 1000), holdUntil: seconds => hold(seconds - time()),
-    cameraFree, focus, fastForward, say, hideCursor, showCursor, assertCursorShown, cursorHidden: () => !!hiding(), unmute, mute, actionEnded,
+    cameraFree, focus, mark, fastForward, say, hideCursor, showCursor, assertCursorShown, cursorHidden: () => !!hiding(), unmute, mute, actionEnded,
     /** Before a scroll: the camera is wide `response` before the page moves (camera.js), so it heads out only once the action is seen. */
     beforeScroll: () => actionSeen(edit.camera.response),
     /** Before the Take ends: the camera heads back wide `endWide` before it, only once the last action is seen. */
@@ -706,6 +729,14 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed: pac
     const placed = ['x', 'y', 'width', 'height'].every(key => Math.abs(seen[key] - box[key]) < 0.5);
     return { target, aim, setOff, reached, position: { x: point.x - seen.x - style.left, y: point.y - seen.y - style.top }, share: !placed && { x: (point.x - box.x) / box.width, y: (point.y - box.y) / box.height } };
   }
+  /** Glides onto a point of the page in front, which has no element to check, such as one on a canvas; the camera takes what lies there, as the press will. */
+  async function approachPoint(at, duration) {
+    const { id: tab, page } = await inFront();
+    const box = await grabbed(page, at) ?? { x: at.x, y: at.y, width: 0, height: 0 }, aim = { type: 'click', box, tab };
+    return { page, aim, ...await glideFor({ x: at.x, y: at.y }, { duration }, aim) };
+  }
+  /** The box of what a press at `at` grabs, or null where the probe finds nothing. */
+  const grabbed = (page, at) => page.evaluate(point => window.__cuetakeProbe?.grabbed(point) ?? null, { x: at.x, y: at.y }).catch(() => null);
   /** Waits until the target is enabled and is what a press at `share` of its box hits, as Playwright's click waits. */
   async function unblocked(target, share, action) {
     for (const deadline = Date.now() + 10_000; ;) {
@@ -719,19 +750,19 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed: pac
       await wait(100);
     }
   }
-  /** `button: 'right'` opens the page's context menu instead. */
+  /** Clicks an element, or a point { x, y } of the page in front. `button: 'right'` opens the page's context menu instead. */
   function click(locator, opts) {
     const { duration, button = 'left', ...rest } = options(opts, 'duration');
     return act(rest, async () => {
-      const { target, aim, setOff, reached, position, share } = await approach(locator, duration, 'Click');
+      const { target, page = target.page(), aim, setOff, reached, position, share } = isPoint(locator) ? await approachPoint(locator, duration) : await approach(locator, duration, 'Click');
       // A person's pause on the target, during which the Director checks what the press will hit, as
       // Playwright's click does, so the Cursor rests only the pause unless the check takes longer.
-      await Promise.all([pause('beforePress'), cameraIn(), share ? unblocked(target, share, 'Click') : target.click({ position, button, trial: true })]);
+      await Promise.all([pause('beforePress'), cameraIn(), share ? unblocked(target, share, 'Click') : target?.click({ position, button, trial: true })]);
       // The mouse, already where the Cursor landed, presses there, so the click returns without waiting for a
       // page it loads, as Playwright's click would: a d.fastForward after it covers the load, and the next
       // action the camera follows waits for the load anyway (cameraFree). A person holds the button for a
       // moment, so the Cursor's press shows. A popup may close itself on the click.
-      const page = target.page(), press = time();
+      const press = time();
       await page.mouse.down({ button });
       await wait(pauseMs('press', speed, rand));
       await page.mouse.up({ button }).catch(error => { if (!page.isClosed()) throw error; });
@@ -795,11 +826,11 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed: pac
       if (box) aims.push({ type: 'type', t: start, end: time(), box, tab: tabs.front.id, ...(fontSize > 0 && { fontSize }) });
     }, { ahead: 0 });
   }
+  /** Drags from one point to another, through the `via` points on the way, each held for its `hold`. */
   function drag(from, to, opts) {
-    const { duration, ...rest } = options(opts, 'duration');
+    const { duration, via, ...rest } = options(opts, 'duration');
     return act(rest, async () => {
-      const { id: tab, page: front } = await inFront();
-      const box = await front.evaluate(point => window.__cuetakeProbe?.grabbed(point) ?? null, from).catch(() => null);
+      const stops = viaPoints(via, clock), { id: tab, page: front } = await inFront(), box = await grabbed(front, from);
       const aim = { type: 'drag', from: { x: from.x, y: from.y }, to: { x: to.x, y: to.y }, ...(box && { box }), tab };
       const { setOff, reached } = await glideFor(from, {}, aim);
       const { page } = await inFront();
@@ -808,6 +839,10 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed: pac
       await page.mouse.down();
       try {
         await pause('afterGrab');
+        for (const stop of stops) {
+          await glide(stop, { duration: paced(duration), drag: true });
+          await stop.stay();
+        }
         await glide(to, { duration: paced(duration), drag: true });
         await pause('beforeDrop');
       } finally { await page.mouse.up(); }
@@ -936,12 +971,19 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed: pac
     if (!locator && !isBox(target)) throw new Error(`d.focus needs a locator or a box { x, y, width, height } of finite numbers, but got ${notBox(target)}`);
     return locator ? clock.focus(null, opts, () => locatedBox(target)) : clock.focus(target, opts);
   }
-  /** A focused locator's box on the page in front, and that Tab, refused unless the box shows there. */
-  async function locatedBox(locator) {
-    const front = tabs.front, target = inTab(locator, front, "d.focus's locator");
+  /** Marks this moment (clockOf mark), with the box of a locator (a CSS selector works too) as it shows now, or a box in the CSS pixels of the Tab in front. */
+  async function mark(name, target) {
+    const locator = typeof target === 'string' || typeof target?.boundingBox === 'function';
+    if (!locator) return clock.mark(name, target);
+    const { box, tab } = await locatedBox(target, 'mark');
+    clock.mark(name, box, tab);
+  }
+  /** The box of the locator a `call` was given on the page in front, and that Tab, refused unless the box shows there. */
+  async function locatedBox(locator, call = 'focus') {
+    const front = tabs.front, target = inTab(locator, front, `d.${call}'s locator`);
     const box = await boxOnPage(target);
-    if (!box) throw new Error(`d.focus(${target}) found no visible box for its element; wait until it shows, such as with await locator.waitFor()`);
-    if (offView(box, front.viewport)) throw new Error(`d.focus(${target}) found its element outside the page's view; scroll to it first with d.scroll(locator), which returns its box`);
+    if (!box) throw new Error(`d.${call}(${target}) found no visible box for its element; wait until it shows, such as with await locator.waitFor()`);
+    if (offView(box, front.viewport)) throw new Error(`d.${call}(${target}) found its element outside the page's view; scroll to it first with d.scroll(locator), which returns its box`);
     return { box, tab: front.id };
   }
   /**
@@ -986,7 +1028,7 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed: pac
   return {
     /** The Tab in front. */
     get page() { return tabs.front.page; },
-    wait: clock.holdFor, time, at: clock.holdUntil, move, hover, click, press, type, drag, scroll, focus, say, fastForward, mask, switchTo, hideCursor, showCursor, unmute: clock.unmute, mute: clock.mute,
+    wait: clock.holdFor, time, at: clock.holdUntil, move, hover, click, press, type, drag, scroll, focus, mark, say, fastForward, mask, switchTo, hideCursor, showCursor, unmute: clock.unmute, mute: clock.mute,
     [FINISH]: clock.ending,
   };
 }

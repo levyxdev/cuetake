@@ -901,6 +901,53 @@ export async function run(d) {
   }
 }, 120_000);
 
+test('on a canvas, a point is clicked and a drag stops on its way; a Mark made there names its frame and box in the Final of a plate', async () => {
+  // A square the pointer drags, red until a click on it turns it green.
+  const server = createServer((request, response) => {
+    response.setHeader('content-type', 'text/html');
+    response.end(`<body style="margin:0"><canvas width="540" height="960" style="display:block"></canvas><script>
+      const c = document.querySelector('canvas').getContext('2d'); let at = { x: 100, y: 200 }, color = 'rgb(220,30,30)', held = false, moved = false;
+      const paint = () => { c.fillStyle = 'white'; c.fillRect(0, 0, 540, 960); c.fillStyle = color; c.fillRect(at.x - 50, at.y - 50, 100, 100); };
+      onpointerdown = e => { held = true; moved = false; }; onpointermove = e => { if (held) { at = { x: e.clientX, y: e.clientY }; moved = true; paint(); } };
+      onpointerup = e => { if (!moved) color = 'rgb(30,180,60)'; held = false; paint(); }; paint();
+    </script></body>`);
+  });
+  await new Promise(done => server.listen(0, done));
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-plate-')), browser = testBrowser();
+  try {
+    const config = { name: 'plate', url: `http://127.0.0.1:${server.address().port}/`, look: 'plate-vertical', capture: { fps: 30 }, cursor: false };
+    await fs.writeFile(join(dir, 'plate.mjs'), `export const config = ${JSON.stringify(config)};
+export async function run(d) {
+  await d.click({ x: 100, y: 200 });
+  await d.wait(200);
+  await d.mark('green', { x: 50, y: 150, width: 100, height: 100 });
+  await d.drag({ x: 100, y: 200 }, { x: 140, y: 800 }, { duration: 300, via: [{ x: 400, y: 500, hold: async () => {
+    await d.wait(300);
+    await d.mark('stopped', { x: 350, y: 450, width: 100, height: 100 });
+    await d.mark('canvas', d.page.locator('canvas'));
+    await d.wait(300);
+  } }] });
+}
+`);
+    const take = join(dir, 'take'), { verification } = await recordScenario(join(dir, 'plate.mjs'), take);
+    expect(verification.media).toMatchObject({ width: 1080, height: 1920 });
+    expect(verification.marks.map(({ name, box }) => [name, box])).toEqual([
+      ['green', { x: 100, y: 300, width: 200, height: 200 }], ['stopped', { x: 700, y: 900, width: 200, height: 200 }], ['canvas', { x: 0, y: 0, width: 1080, height: 1920 }],
+    ]);
+    const green = ([r, g, b]) => g > 150 && r < 80 && b < 100, white = ([r, g, b]) => Math.min(r, g, b) > 235;
+    for (const { t, frame, box } of verification.marks.slice(0, 2)) {
+      expect(frame).toBe(Math.round(t * 30));
+      const middle = [box.x + box.width / 2, box.y + box.height / 2], points = [middle, [box.x + 12, box.y + 12], [box.x + box.width - 12, box.y + box.height - 12], [box.x - 12, middle[1]], [box.x + box.width + 12, middle[1]]];
+      const pixels = await pixelsAt(browser, await extractFrame(join(take, 'final.mp4'), t), points);
+      expect(pixels.map(pixel => green(pixel) ? 'green' : white(pixel) ? 'white' : pixel)).toEqual(['green', 'green', 'green', 'white', 'white']);
+    }
+  } finally {
+    await browser.close();
+    server.close();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}, 60_000);
+
 test('a click returns before the page it loads commits, so a fast-forward after it covers a slow load and shortens the Final', async () => {
   // The server takes 2 s to answer for /slow.
   const server = createServer((request, response) => {

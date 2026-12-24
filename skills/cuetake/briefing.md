@@ -21,7 +21,7 @@ The questions form a tree: each answer opens the questions below it.
    | A vertical feed (Douyin, TikTok, Reels, Shorts) | `look: 'vertical'`, or `'vertical-3x4'` when the user wants 3:4, a `title` in the Scenario config, and an opening that starts at once ([styling.md](styling.md), [directing.md](directing.md), Pacing). |
    | A website or YouTube | The default 16:9 styling, opening on a Start card: the product's name or a one-line pitch, what the demo shows, the logo, and an opening Line over it when the demo is voiced. Ask for the logo. |
    | A talk | The default 16:9 styling. |
-   | Anywhere, to promote the product | An End card: ask for its logo, its address and its call to action. |
+   | Anywhere, to promote the product | A Film ([film.md](film.md)) when it should have animation, music or cuts; a demo with an End card when showing the flow sells it: ask for its logo, its address and its call to action. |
    | A README, docs page or landing page that plays it muted on a loop | `loop: {}` in the Scenario config ([takes.md](takes.md)), and Outcomes that read without a voice. |
 
    Card words and logos go into the Take's Edit after recording ([styling.md](styling.md)).

@@ -29,6 +29,7 @@ import { DRIFT, follower } from '../src/follow.js';
 import { soundProblems, heardInFinal, audioPowers, soundWarnings } from '../src/sound.js';
 import { clickPlays, clickSamples, clickSoundProblems, CLICK_LENGTH, RELEASE, UNDER_LINE } from '../src/click-sound.js';
 import { deadTime } from '../src/dead-time.js';
+import { marksInFinal } from '../src/marks.js';
 import { finalTiming, finalCues, cardProblems, CARD_BEAT } from '../src/cards.js';
 import { loopPlan, loopCrop, loopCursor, loopHidden, loopFileProblems } from '../src/loop.js';
 import { gifWriter } from '../src/gif.js';
@@ -1944,6 +1945,26 @@ test('Dead time is never inside a fast-forward, and names each span in Final and
   ]);
 });
 
+test('a Mark is told in Final seconds and pixels: moved by the fast-forwards before it, the window\'s place and the camera\'s View', () => {
+  const box = { x: 700, y: 420, width: 40, height: 60 };
+  const timeline = { viewport: main, duration: 14, tabs: [tab(0, null, 1440, 900)], pointer: [[0, 720, 450, 0]], events: [{ type: 'mark', t: 1, name: 'start', tab: 0 }, { type: 'mark', t: 10, name: 'button', box, tab: 0 }] };
+  const plate = { output: { width: 2880, height: 1800 }, camera: { maxZoom: 1 }, frame: { padding: 0, radius: 0, chrome: false } };
+  const told = (over, focus = []) => {
+    const edit = withDefaults({ ...over, fastForward: [{ start: 2, end: 6, rate: 4 }] }), full = { ...edit, camera: cameraOf(edit.camera, timeline, focus) };
+    return marksInFinal(timeline, full, timeMap(edit.fastForward, 14), cameraStage(layout(full, main)));
+  };
+  // The fast-forward plays 4 s in 1.225 s; at 60 fps the Mark shows on frame 433 or 434.
+  const [start, button] = told(plate);
+  expect(start).toEqual({ name: 'start', t: 1, frame: 60 });
+  expect(button).toEqual({ name: 'button', t: expect.closeTo(7.225, 2), frame: Math.round(button.t * 60), box: { x: 1400, y: 840, width: 80, height: 120 } });
+  // A shot on the box puts its middle in the middle of the Final, as large as the shot zooms.
+  const [, zoomed] = told({ ...plate, camera: { maxZoom: 3 } }, [{ t: 7, zoom: 2, box, tab: 0 }]);
+  expect(zoomed.box.width).toBeCloseTo(160, 0);
+  expect(zoomed.box.x + zoomed.box.width / 2).toBeCloseTo(1440, 0);
+  expect(zoomed.box.y + zoomed.box.height / 2).toBeCloseTo(900, 0);
+  expect(marksInFinal({ ...timeline, events: [] }, withDefaults({}), timeMap([], 14))).toEqual([]);
+});
+
 // A Take of one 1440×900 Tab with the pointer resting mid-page, `duration` Source seconds long, and the
 // report of its camera with the default Edit, on a stage of 1080p pixels a CSS pixel; `lead` is a Start card's.
 const reported = (events, { duration = 14, lead = 0, focus = [], masks = [], elements = [] } = {}) => {
@@ -3000,7 +3021,7 @@ test('a project Look hides a user Look with the same name; saving never overwrit
       await expect(saveLook('brand', { cursor: { size: 30 } })).rejects.toThrow('--replace');
       await saveLook('brand', { frame: { chrome: { draw: 'macos-dark' } } }, { replace: true });
       const listed = await listLooks();
-      expect(listed.map(({ name, scope, shadowed }) => [name, scope, shadowed])).toEqual([['brand', 'project', false], ['brand', 'user', true], ['minimal', 'user', false], ['vertical', 'cuetake', false], ['vertical-3x4', 'cuetake', false]]);
+      expect(listed.map(({ name, scope, shadowed }) => [name, scope, shadowed])).toEqual([['brand', 'project', false], ['brand', 'user', true], ['minimal', 'user', false], ['plate', 'cuetake', false], ['plate-vertical', 'cuetake', false], ['vertical', 'cuetake', false], ['vertical-3x4', 'cuetake', false]]);
       expect(listed[0].summary).toBe('macos-dark');
       await fs.writeFile(join(project, 'try.json'), JSON.stringify({ name: 'try-portrait', output: { width: 1080, height: 1920 } }));
       expect(await loadLook('try.json', project)).toEqual({ name: 'try-portrait', dir: project, look: { output: { width: 1080, height: 1920 } } });
@@ -3011,7 +3032,7 @@ test('a project Look hides a user Look with the same name; saving never overwrit
     });
     await withEnv({ CUETAKE_HOME: undefined, HOME: user }, async () => {
       await saveLook('calm', { cursor: { size: 30 } });
-      expect((await listLooks()).map(({ name, scope }) => [name, scope])).toEqual([['brand', 'user'], ['calm', 'user'], ['minimal', 'user'], ['vertical', 'cuetake'], ['vertical-3x4', 'cuetake']]);
+      expect((await listLooks()).map(({ name, scope }) => [name, scope])).toEqual([['brand', 'user'], ['calm', 'user'], ['minimal', 'user'], ['plate', 'cuetake'], ['plate-vertical', 'cuetake'], ['vertical', 'cuetake'], ['vertical-3x4', 'cuetake']]);
     });
   } finally { await fs.rm(project, { recursive: true, force: true }); await fs.rm(user, { recursive: true, force: true }); }
 });
@@ -3022,13 +3043,13 @@ test('a Look that comes with CueTake is found after the project\'s and the user\
   try {
     await withEnv({ CUETAKE_HOME: join(project, '.cuetake'), HOME: user }, async () => {
       expect(await loadLook('vertical')).toMatchObject({ scope: 'cuetake', look: { output: { width: 1800, height: 3900 }, viewport: { width: 1280, height: 960 } } });
-      expect((await listLooks()).map(row)).toEqual([['vertical', 'cuetake', false], ['vertical-3x4', 'cuetake', false]]);
+      expect((await listLooks()).map(row)).toEqual([['plate', 'cuetake', false], ['plate-vertical', 'cuetake', false], ['vertical', 'cuetake', false], ['vertical-3x4', 'cuetake', false]]);
       await expect(removeLook('vertical')).rejects.toThrow('comes with CueTake');
       await saveLook('vertical', { cursor: { size: 30 } }, { global: true });
       expect((await loadLook('vertical')).scope).toBe('user');
       await saveLook('vertical', { cursor: { size: 40 } });
       expect((await loadLook('vertical')).scope).toBe('project');
-      expect((await listLooks()).map(row)).toEqual([['vertical', 'project', false], ['vertical', 'user', true], ['vertical', 'cuetake', true], ['vertical-3x4', 'cuetake', false]]);
+      expect((await listLooks()).map(row)).toEqual([['vertical', 'project', false], ['vertical', 'user', true], ['plate', 'cuetake', false], ['plate-vertical', 'cuetake', false], ['vertical', 'cuetake', true], ['vertical-3x4', 'cuetake', false]]);
       await removeLook('vertical');
       await removeLook('vertical', { global: true });
       expect((await loadLook('vertical')).scope).toBe('cuetake');
@@ -3217,7 +3238,7 @@ test('npx folders made for CueTake alone are found, including the one the CLI ru
 
 test('uninstall removes caches and the browser, and keeps the user Home and every project Home unless asked', async () => {
   const user = await tmp('cuetake-uninstall-'), data = join(user, '.local', 'share', 'cuetake'), project = join(user, 'project', '.cuetake');
-  const auth = join(data, 'auth'), looks = join(data, 'looks'), takes = join(data, 'takes'), scenarios = join(data, 'scenarios'), cache = join(user, 'npm');
+  const auth = join(data, 'auth'), looks = join(data, 'looks'), takes = join(data, 'takes'), scenarios = join(data, 'scenarios'), films = join(data, 'films'), cache = join(user, 'npm');
   const browser = { path: '/cache/chromium/chrome', existed: true, removed: true };
   const removeBrowser = async ({ dryRun }) => ({ ...browser, removed: !dryRun });
   try {
@@ -3232,6 +3253,7 @@ test('uninstall removes caches and the browser, and keeps the user Home and ever
       for (const take of ['demo/2026-11-01T10-00-00-000Z', 'demo/2026-11-02T10-00-00-000Z', 'signup/2026-11-03T10-00-00-000Z']) await writeJson(join(takes, take, 'project.json'), {});
       await writeJson(join(scenarios, 'demo.mjs'), {});
       await writeJson(join(scenarios, 'helpers.mjs'), {});
+      await writeJson(join(films, 'launch', 'film', 'cues.json'), {});
       await saveLook('mine', { cursor: { size: 40 } });
 
       const plan = await uninstall({ dryRun: true, removeBrowser });
@@ -3239,6 +3261,7 @@ test('uninstall removes caches and the browser, and keeps the user Home and ever
       expect(plan.kept).toMatchObject([
         { item: 'Auth profile', path: auth, count: 2, reason: 'pass --auth to remove' }, { item: 'Look', path: looks, count: 2, reason: 'pass --looks to remove' },
         { item: 'Take', path: takes, count: 3, reason: 'pass --takes to remove' }, { item: 'Scenario', path: scenarios, count: 2, reason: 'pass --scenarios to remove' },
+        { item: 'Film', path: films, count: 1, reason: 'pass --films to remove' },
       ]);
       await fs.access(join(cache, '_npx', 'old'));
 
@@ -3246,12 +3269,12 @@ test('uninstall removes caches and the browser, and keeps the user Home and ever
       expect(done.removed).toEqual([{ item: 'npx cache', path: join(cache, '_npx', 'old') }, { item: 'browser', path: browser.path }]);
       expect((await fs.readdir(auth)).length).toBe(3);
 
-      const all = await uninstall({ auth: true, looks: true, takes: true, scenarios: true, removeBrowser: async () => ({ ...browser, removed: false }) });
+      const all = await uninstall({ auth: true, looks: true, takes: true, scenarios: true, films: true, removeBrowser: async () => ({ ...browser, removed: false }) });
       expect(all.kept).toEqual([{ item: 'browser', path: browser.path, reason: 'another Playwright installation still uses it' }]);
       expect(all.removed.map(r => r.path)).toEqual([
         join(auth, 'product-demo.json'), join(auth, 'product-demo.json.0b6c1a2e-0000-4000-8000-000000000000.tmp'), join(looks, 'brand.json'), join(looks, 'ocean'),
         join(takes, 'demo', '2026-11-01T10-00-00-000Z'), join(takes, 'demo', '2026-11-02T10-00-00-000Z'), join(takes, 'signup', '2026-11-03T10-00-00-000Z'),
-        join(scenarios, 'demo.mjs'), join(scenarios, 'helpers.mjs'),
+        join(scenarios, 'demo.mjs'), join(scenarios, 'helpers.mjs'), join(films, 'launch'),
       ]);
       expect((await fs.readdir(data)).sort()).toEqual(['auth', 'looks']);
       expect(await fs.readdir(auth)).toEqual(['notes.txt']);
@@ -4392,6 +4415,30 @@ test('in a Take of Apps, a drag notes what it grabs, the smallest element where 
   await d.drag({ x: 200, y: 120 }, { x: 560, y: 300 }, { duration: 50 });
   expect(notes.events.at(-1)).toMatchObject({ type: 'drag', box: { x: 50, y: 90, width: 320, height: 60 } });
   expect(notes.events.at(-1).reached).toBeGreaterThanOrEqual(notes.events.at(-1).setOff);
+});
+
+test('a drag passes the points it is given on its way, held at each for a time or while a function runs, which can make a Mark', async () => {
+  const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] }, helper = fakeHelper(textEdit());
+  const d = createAppDirector({ startedAt: Date.now(), helper }, notes);
+  let where;
+  await d.drag({ x: 100, y: 100 }, { x: 500, y: 300 }, { duration: 40, via: [{ x: 200, y: 200, hold: 100 }, { x: 300, y: 500, hold: async () => {
+    where = notes.pointer.at(-1).slice(1);
+    await d.mark('stuck', { x: 280, y: 480, width: 40, height: 40 });
+    await d.wait(400);
+  } }] });
+  expect(where).toEqual([300, 500]);
+  const [drag] = notes.events.filter(event => event.type === 'drag'), [stuck] = notes.marks;
+  expect(drag).toMatchObject({ from: { x: 100, y: 100 }, to: { x: 500, y: 300 } });
+  expect(stuck).toMatchObject({ name: 'stuck', tab: 0, box: { x: 280, y: 480, width: 40, height: 40 } });
+  expect(stuck.t).toBeGreaterThan(drag.t);
+  expect(drag.end - stuck.t).toBeGreaterThan(0.35);
+  expect(notes.held.map(({ t, end }) => end - t)).toEqual([expect.closeTo(0.1, 1), expect.closeTo(0.4, 1)]);
+  const timeline = desktopTimelineOf({ apps: [{ path: 'com.apple.TextEdit', args: [] }], viewport: desktopViewport, scale: 2 }, { duration: 2, windows: sidecarWindows }, notes);
+  expect(timeline.events.filter(event => event.type === 'mark')).toEqual([{ type: 'mark', ...stuck }]);
+  await expect(d.drag({ x: 100, y: 100 }, { x: 200, y: 100 }, { via: [{ x: 150 }] })).rejects.toThrow('d.drag passes via a list of points');
+  await expect(d.mark('stuck')).rejects.toThrow("d.mark('stuck') was already marked at");
+  await expect(d.mark('')).rejects.toThrow('d.mark needs a name');
+  await expect(d.mark('far', { x: 1, y: 2 })).rejects.toThrow('width: undefined');
 });
 
 test('d.wait and d.at are Holds the Timeline keeps, but the Director\'s own pauses and a Line it waits on are not', async () => {

@@ -1,6 +1,6 @@
 # CueTake
 
-CueTake records product demos of web pages and desktop Apps for AI agents: an agent writes a Scenario, CueTake captures a Take and renders its Final video.
+CueTake records product demos of web pages and desktop Apps for AI agents: an agent writes a Scenario, CueTake captures a Take and renders its Final video. An agent also builds a Film from such Takes.
 
 ## Language
 
@@ -71,7 +71,7 @@ What a page or App played aloud during Capture, recorded with the Source of its 
 _Avoid_: page audio, app audio, system audio
 
 **Timeline**:
-Every interaction observed during Capture (pointer path, presses and releases, the cursor shape the page asked for or macOS showed, typing, Shortcuts, focus targets, each element an App focused, the font size of what each click, typing, drag and App focus landed on, where each Line was said and any of its words the Scenario waited for after the voice said it, the Fast-forwards the Scenario marked, its Holds, where it hid the Cursor, where it let Sound be heard, each navigation of a page, from a page load or reload to a same-document one such as a `pushState` or a fragment jump, which Tab is in front, each Tab's title and favicon as its page changed them, each switch to a tab of the strip with the time the Cursor's glide to it took, when the Cursor set off for each click and drag and when it came to rest there, where and when each hover and move came to rest and when it set off (a `glide` event), each Dialog with its box once settled, its Tab and when it showed and closed (a `dialog` event), each menu a click opened beside it (a `menu` event), what each click, drag, typing and Shortcut changed on a page or in an App once it settled, with its box, its Tab, when the action it followed was and whether the page announced it, in a live region or floating over it as a toast (a `change` event), the boxes of each element a Mask follows and the line boxes of each passage it follows), timed from the start of Capture and positioned in the CSS pixels of the Tab it happened in.
+Every interaction observed during Capture (pointer path, presses and releases, the cursor shape the page asked for or macOS showed, typing, Shortcuts, focus targets, each element an App focused, the font size of what each click, typing, drag and App focus landed on, where each Line was said and any of its words the Scenario waited for after the voice said it, the Marks, the Fast-forwards the Scenario marked, its Holds, where it hid the Cursor, where it let Sound be heard, each navigation of a page, from a page load or reload to a same-document one such as a `pushState` or a fragment jump, which Tab is in front, each Tab's title and favicon as its page changed them, each switch to a tab of the strip with the time the Cursor's glide to it took, when the Cursor set off for each click and drag and when it came to rest there, where and when each hover and move came to rest and when it set off (a `glide` event), each Dialog with its box once settled, its Tab and when it showed and closed (a `dialog` event), each menu a click opened beside it (a `menu` event), what each click, drag, typing and Shortcut changed on a page or in an App once it settled, with its box, its Tab, when the action it followed was and whether the page announced it, in a live region or floating over it as a toast (a `change` event), the boxes of each element a Mask follows and the line boxes of each passage it follows), timed from the start of Capture and positioned in the CSS pixels of the Tab it happened in.
 _Avoid_: event log, camera events
 
 **Shortcut**:
@@ -79,7 +79,7 @@ A key or combination pressed outside a text field, or in one with Control, Alt o
 _Avoid_: hotkey, keystroke, key event
 
 **Home**:
-Where CueTake keeps Scenarios, Takes and Looks: a project's own, when the skill that ran is installed in that project, otherwise the user's, shared by every project.
+Where CueTake keeps Scenarios, Takes, Looks and Films: a project's own, when the skill that ran is installed in that project, otherwise the user's, shared by every project.
 _Avoid_: workspace, data dir, storage
 
 **Auth profile**:
@@ -147,6 +147,20 @@ _Avoid_: output, export, result
 **Loop**:
 A short, muted video of a Take whose end meets its start, written beside its Final, for pages that autoplay it.
 _Avoid_: GIF, clip, teaser
+
+### Films
+
+**Film**:
+A promo video of a product built outside CueTake, in HyperFrames, from Plates, animation, music and sound effects, following a story.
+_Avoid_: promo, trailer, edit, montage
+
+**Plate**:
+A Take recorded as footage for a Film: its Final is the page and the Cursor alone, filling the frame, with the camera still.
+_Avoid_: clip, B-roll, raw footage
+
+**Mark**:
+A moment the Scenario named with `d.mark`, with the box of what showed there when it gave one. The verification report tells it in the Final's seconds and pixels, so that a Film's animation leaves from exactly there.
+_Avoid_: cue, keyframe, anchor
 
 ### Narration
 

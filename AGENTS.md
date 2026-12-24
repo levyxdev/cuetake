@@ -1,13 +1,13 @@
 # CueTake development
 
-CueTake records product demos of web pages and desktop Apps for AI agents. Use the vocabulary in `GLOSSARY.md`, respect the decisions in `docs/adr/`, and read `skills/cuetake/scenarios.md` before changing the Scenario API.
+CueTake records product demos of web pages and desktop Apps for AI agents, and the footage of promo Films, which the skill builds in HyperFrames (ADR 0024). Use the vocabulary in `GLOSSARY.md`, respect the decisions in `docs/adr/`, and read `skills/cuetake/scenarios.md` before changing the Scenario API.
 
 - Use Bun for development and keep `bun.lock` in sync. Users run the CLI on Node, so runtime code uses Node APIs only (`node:*` modules, no `Bun.*`).
 - Never keep backward compatibility: write each change as if the code had always been that way.
 - The CLI is the only interface; the skill drives it. Capture produces the Source and Timeline; Render reads only Source, Timeline, Edit and the Narration (ADRs 0002, 0006).
 - Install scripts download nothing. The browser is installed only by `cuetake install-browser`, after the user agrees.
 - Keep timing and coordinate spaces explicit: Scenario boxes and the Timeline use CSS pixels; the Source uses device pixels; output dimensions are independent.
-- Check git status first. Keep product-specific Scenarios, Takes and Auth profiles outside this repository. `origin` is the public repository, `levyxdev/cuetake`.
+- Check git status first. Keep product-specific Scenarios, Takes, Films and Auth profiles outside this repository. `origin` is the public repository, `levyxdev/cuetake`.
 - `main` is what users install, since the skill is installed from it, so it changes only in a release, run with `/release` when the user asks. Work lands on `dev`, committed directly or through a branch and a PR against `dev`. Every branch and worktree starts from `origin/dev`; one cut from `main` is reset to `origin/dev` before any work. Once a change is done and verified, commit it without asking. A commit that finishes an issue says `Closes #N`, otherwise `Part of #N`; the issue then swaps its triage label for `on-dev` (`docs/agents/triage-labels.md`).
 - Run CueTake from this checkout, `bun src/cli.js <command>`, so a Take records the code as it is here. The skill's `scripts/cuetake` runs the released version unless `CUETAKE_BIN="bun <this checkout>/src/cli.js"` is set.
 - While iterating, run only the tests you touch, `bun test <file> -t <name>`; a whole test file takes minutes. Before committing a pipeline or Render change, run `bun test tests/pipeline.test.js` once. For Capture or Render changes, verify by recording a short Scenario you write for the change, as `docs/agents/verifying-takes.md` says.

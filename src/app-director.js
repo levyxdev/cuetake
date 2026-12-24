@@ -1,4 +1,4 @@
-import { ALIGNS, APPS, CORRECTION_PX, FINISH, clockOf, followMask, maskOptions, options, pressPace } from './director.js';
+import { ALIGNS, APPS, CORRECTION_PX, FINISH, clockOf, followMask, maskOptions, options, pressPace, viaPoints } from './director.js';
 import { hides } from './masks.js';
 import { appLocators, containersOf, elementRef, isAppLocator, isPassage, isAppWindow, resolveAll, resolveNow, resolveOne, resolveWindow, windowOf } from './app-locators.js';
 import { SEARCH_STEP, atEnd, passagePlace, placeOf, restSpots, rowsAway, scrollSteps, scrollsAlong, shownIn } from './app-scroll.js';
@@ -338,10 +338,11 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     }, { ahead: 0 });
   }
   function drag(from, to, opts) {
-    const { duration, ...rest } = options(opts, 'duration');
+    const { duration, via, ...rest } = options(opts, 'duration');
     const point = p => !isAppLocator(p) && typeof p?.x === 'number' && typeof p?.y === 'number';
     if (!point(from) || !point(to)) return Promise.reject(new Error('d.drag goes from one point { x, y } to another, in Desktop points'));
     return act(rest, async () => {
+      const stops = viaPoints(via, clock);
       // What the drag grabs, read before it moves anything: the smallest element of the Apps where it starts.
       const { frame: box } = await helper.request({ holding: { from: { x: from.x, y: from.y }, to: { x: from.x, y: from.y } } }) ?? {};
       const { setOff, reached } = await glideFor(from, {}, { type: 'drag', from, to, ...(box && { box }) });
@@ -350,6 +351,10 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
       const t = now();
       try {
         await pause('afterGrab');
+        for (const stop of stops) {
+          await glide(stop, { duration, drag: true });
+          await stop.stay();
+        }
         await glide(to, { duration, drag: true });
         await pause('beforeDrop');
       } finally { await helper.request({ up: { x: to.x, y: to.y, button: 'left' } }); }
@@ -607,11 +612,13 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
       throw error.message.startsWith(named) ? error : new Error(`${named}: ${error.message}`, { cause: error });
     }
   }
+  /** Marks this moment (director.js clockOf mark), with the frame of an App locator's element as it is now, or a box in Desktop points. */
+  const mark = async (name, target) => clock.mark(name, isAppLocator(target) ? (await resolveOne(target)).frame : target);
   return {
     /** The window in front, whichever App owns it, offering Accessibility locators. */
     get page() { return locators.page('front'); },
     app: locators.app,
-    wait: clock.holdFor, time, at: clock.holdUntil, focus: (box, opts) => clock.focus(box, opts), say: clock.say, fastForward: clock.fastForward, hideCursor: clock.hideCursor, showCursor: clock.showCursor,
+    wait: clock.holdFor, time, at: clock.holdUntil, focus: (box, opts) => clock.focus(box, opts), mark, say: clock.say, fastForward: clock.fastForward, hideCursor: clock.hideCursor, showCursor: clock.showCursor,
     move: (x, y, duration) => act({}, async () => {
       const box = { x, y, width: 0, height: 0 }, { setOff, reached } = await glideFor({ x, y }, { duration }, { type: 'glide', box });
       notes.events.push({ type: 'glide', t: reached, box, setOff });

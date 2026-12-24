@@ -36,14 +36,15 @@ async function userTakes() {
   for (const folder of folders) for (const take of await entries(folder)) if (take.folder) paths.push(take.path);
   return { dir, paths, folders };
 }
-const userScenarios = async () => { const dir = join(userHome(), 'scenarios'); return { dir, paths: (await entries(dir)).map(e => e.path) }; };
+/** What the user Home's folder `name` holds: its Scenarios, or a folder for each Film. */
+const userOwn = async name => { const dir = join(userHome(), name); return { dir, paths: (await entries(dir)).map(e => e.path) }; };
 
 /**
  * Removes what CueTake put on this machine outside the user's projects: its npx folders and, through
  * Playwright, the browser unless another Playwright installation still uses it. Auth profiles and the user
- * Home's Looks, Takes and Scenarios are the user's and go only when asked. A project Home is never touched.
+ * Home's Looks, Takes, Scenarios and Films are the user's and go only when asked. A project Home is never touched.
  */
-export async function uninstall({ auth = false, looks = false, takes = false, scenarios = false, dryRun = false, removeBrowser = uninstallBrowser } = {}) {
+export async function uninstall({ auth = false, looks = false, takes = false, scenarios = false, films = false, dryRun = false, removeBrowser = uninstallBrowser } = {}) {
   const npx = await npxFolders();
   const removed = [], kept = [];
   const remove = async (item, paths) => {
@@ -59,7 +60,7 @@ export async function uninstall({ auth = false, looks = false, takes = false, sc
   if (browser.existed && dryRun) removed.push({ item: 'browser', path: browser.path, note: 'kept if another Playwright installation still uses it' });
   else if (browser.removed) removed.push({ item: 'browser', path: browser.path });
   else if (browser.existed) kept.push({ item: 'browser', path: browser.path, reason: 'another Playwright installation still uses it' });
-  const kinds = [['Auth profile', '--auth', auth, await authProfileFiles()], ['Look', '--looks', looks, await userLookFiles()], ['Take', '--takes', takes, await userTakes()], ['Scenario', '--scenarios', scenarios, await userScenarios()]];
+  const kinds = [['Auth profile', '--auth', auth, await authProfileFiles()], ['Look', '--looks', looks, await userLookFiles()], ['Take', '--takes', takes, await userTakes()], ['Scenario', '--scenarios', scenarios, await userOwn('scenarios')], ['Film', '--films', films, await userOwn('films')]];
   for (const [item, flag, wanted, { dir, paths, folders = [] }] of kinds) {
     if (wanted) await remove(item, paths);
     else if (paths.length) kept.push({ item, path: dir, count: paths.length, reason: `pass ${flag} to remove` });

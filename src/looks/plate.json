@@ -1,0 +1,8 @@
+{
+  "output": { "width": 3840, "height": 2160 },
+  "viewport": { "width": 1920, "height": 1080 },
+  "camera": { "maxZoom": 1 },
+  "frame": { "padding": 0, "radius": 0, "chrome": false, "background": [], "effects": [] },
+  "keycaps": false,
+  "clickSound": false
+}

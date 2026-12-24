@@ -77,6 +77,10 @@ Two Looks come with CueTake for a vertical feed (Douyin, TikTok, Reels, Shorts).
 
 Both capture the page at 1280×960, still the site's desktop layout, with the window across the width. The Scenario's `title` shows above the window, Subtitles and keycaps below it, all clear of the feed's interface, and the camera zooms up to 5 inside the window. With more than one Subtitle row (`maxRows`), raise `keycaps.below` (156) by about 68 for each further row. To change one for the user, save a Look named `vertical` or `vertical-3x4`.
 
+### Plate Looks
+
+`plate` and `plate-vertical` also come with CueTake: the page and the Cursor alone, filling the Final, for footage that a Film animates over and cuts ([film.md](film.md)).
+
 ## Title, Start card and End card
 
 All three are off by default. Each is an item naming a stylesheet (`css`) and, optionally, a shader that animates it. A Look carries their styling; the words and logo belong to the Take.

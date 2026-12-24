@@ -2,6 +2,6 @@
 # like disable-model-invocation in SKILL.md does for Claude Code.
 interface:
   display_name: "CueTake"
-  short_description: "Record product demo videos of web pages and macOS Apps"
+  short_description: "Record product demos of web pages and macOS Apps, and make promo films from them"
 policy:
   allow_implicit_invocation: false

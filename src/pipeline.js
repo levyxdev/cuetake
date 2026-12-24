@@ -25,6 +25,7 @@ import { burnsIn, isCjk, phraseProblem, toSrt, toVtt, withRows } from './narrati
 import { timeMap } from './time-map.js';
 import { CARDS, cardOf, finalCues, finalTiming, placeOf, placesOf, showsCard } from './cards.js';
 import { LOOP_FORMATS, loopFileProblems, loopPlan } from './loop.js';
+import { marksInFinal } from './marks.js';
 import { maskWarnings } from './masks.js';
 import { clickPlays, clickSoundProblems } from './click-sound.js';
 import { heardInFinal, soundProblems, soundWarnings } from './sound.js';
@@ -229,7 +230,7 @@ export function timelineOf(take, stopped, observed, notes, startedAtMs) {
       ...(notes.aims ?? []).filter(aim => aim.type === 'glide'),
       ...notes.focus.map(f => ({ type: 'focus', ...f })), ...notes.said.map(line => ({ type: 'say', ...line })), ...notes.forwarded.map(span => ({ type: 'fastForward', ...span })), ...(notes.masks ?? []).map(mask => ({ type: 'mask', ...mask })),
       ...(notes.scrolls ?? []).map(span => ({ type: 'scroll', ...span })), ...(notes.hidden ?? []).map(span => ({ type: 'cursorHidden', ...span })),
-      ...(notes.heard ?? []).map(span => ({ type: 'soundHeard', ...span })), ...(notes.held ?? []).map(span => ({ type: 'hold', ...span })),
+      ...(notes.heard ?? []).map(span => ({ type: 'soundHeard', ...span })), ...(notes.held ?? []).map(span => ({ type: 'hold', ...span })), ...(notes.marks ?? []).map(mark => ({ type: 'mark', ...mark })),
       ...stopped.tabs.flatMap(tab => inTab(tab.navigations.map(load => ({ type: 'navigate', ...load })), tab.id)),
       ...stopped.fronts.filter(front => front.t > 0).map(front => ({ type: 'front', ...front })),
       ...popupDialogs(stopped.tabs, stopped.fronts.filter(front => front.t > 0), take.viewport),
@@ -281,7 +282,7 @@ export function desktopTimelineOf({ apps, viewport, scale }, stopped, notes) {
       ...notes.events.map(event => ({ ...event, tab: 0 })), ...(stopped.focused ?? []).map(f => ({ type: 'focused', ...f, tab: 0 })),
       ...(notes.masks ?? []).map(mask => ({ type: 'mask', ...mask })), ...(notes.scrolls ?? []).map(span => ({ type: 'scroll', ...span })),
       ...(notes.hidden ?? []).map(span => ({ type: 'cursorHidden', ...span })), ...(notes.heard ?? []).map(span => ({ type: 'soundHeard', ...span })),
-      ...(notes.held ?? []).map(span => ({ type: 'hold', ...span })),
+      ...(notes.held ?? []).map(span => ({ type: 'hold', ...span })), ...(notes.marks ?? []).map(mark => ({ type: 'mark', ...mark })),
       ...[...openings, ...appChangeEvents(stopped.changed, notes.events, { openings, elements, view: viewport })].map(event => ({ ...event, tab: 0 })),
     ].sort((a, b) => a.t - b.t),
   };
@@ -886,6 +887,7 @@ export async function verifyTake(directory) {
   const heard = heardInFinal(edit.sound.heard, take);
   // How the camera did, as render.json reports it, for camera changes to be compared by numbers.
   const camera = cameraReport(timeline, edit, map, rendered?.stage);
+  const marks = marksInFinal(timeline, edit, map, rendered?.stage);
   const verification = {
     passed: true, checkedAt: new Date().toISOString(), media: final,
     warnings: [...(timeline.windows ? [] : capture.tabs.flatMap(stats => captureWarnings(stats, { scale: config.capture.resolutionScale, fps: config.capture.fps }, several ? tabOf(stats.tab) : null))), ...timelineWarnings(timeline), ...maskWarnings(edit.masks, timeline.elements, rendered?.masks, edit.output.fps), ...(timeline.windows ? desktopWarnings(timeline, capture.tabs[0]) : []),
@@ -896,6 +898,8 @@ export async function verifyTake(directory) {
     ...(timing.endCard && { endCard: { start: timing.endCard.start, end: timing.endCard.end } }),
     // The Loop's span in Final seconds, and each of its files with its size in bytes.
     ...(plan && { loop: { start: timing.take.start + plan.start, end: timing.take.start + plan.end, files: loopFiles } }),
+    // Each Mark in Final seconds and pixels, for a Film to build on.
+    ...(marks.length && { marks }),
     // Spans of the Take to suggest to the user as Fast-forwards, never applied here.
     deadTime: deadTime(timeline, edit, map, spokenInFinal.filter(line => cardOf(line) === null), rendered?.stage),
     camera,

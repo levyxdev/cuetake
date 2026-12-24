@@ -47,7 +47,7 @@ What `run` can rely on:
 - Capture runs headless; `record --headed` shows the window. Headless Chromium draws the generic `monospace` family as Courier, so record headed when the page relies on it.
 - Capture is variable frame rate. Report the observed stats in `capture.json`, not a promise of 60 frames a second.
 - An exception fails the Take. The first line of its message, printed by `record`, ends with the Scenario line it came from, such as `(at demo.mjs:42)`.
-- Use the locators a Rehearsal gives ([rehearsing.md](rehearsing.md)). A canvas drag needs coordinates: measure them on its screenshot, which is in CSS pixels.
+- Use the locators a Rehearsal gives ([rehearsing.md](rehearsing.md)). A canvas has no elements: click and drag by coordinates, measured on its screenshot, which is in CSS pixels, or read from the page's own state.
 - `prepare` may answer requests with `page.route`, but a body over about 74 MiB, such as a large video, drops the browser's connection and fails the Take. Let such a request reach its own server, or serve the file from a local one.
 
 ## Director
@@ -62,12 +62,13 @@ Every action takes `focus: false` to keep the camera wide for it ([directing.md]
 | `time()` | Seconds since Capture started. |
 | `move(x, y, durationMs?)` | Glide to viewport CSS coordinates. `0` jumps there, and the viewer sees the jump. |
 | `hover(locator, { duration })` | Glide onto the element and rest there, so the page shows its hover state. |
-| `click(locator, { duration, button })` | Glide to the element, pause, press near its center, release. A CSS selector also works. `button: 'right'` opens the context menu. It returns without waiting for a page the click loads: follow it with `d.fastForward(() => heading.waitFor())`. |
+| `click(locator, { duration, button })` | Glide to the element, pause, press near its center, release. A CSS selector also works, and a point `{ x, y }`, which is pressed as it is, with nothing checked. `button: 'right'` opens the context menu. It returns without waiting for a page the click loads: follow it with `d.fastForward(() => heading.waitFor())`. |
 | `press(keys, { name })` | Press a key or combination on whatever has focus: `'Meta+K'`, `'ControlOrMeta+Z'`, `'Escape'`. The Final shows it as keycaps, followed by `name` (`'Search'`) when given. |
 | `type(locator, text, { msPerChar = 70, replace })` | Click the field, then type at an uneven, human pace, after what the field holds. A field that already has focus is not clicked, so this also works while the Cursor is hidden. `replace: true` types over what the field holds (`''` empties it). A target that is not a text field fails the Take. |
-| `drag({x,y}, {x,y}, { duration })` | Glide to the start, press, move slowly, release. |
+| `drag({x,y}, {x,y}, { duration, via })` | Glide to the start, press, move slowly, release. `via: [{ x, y, hold }]` passes those points on the way, such as a wrong spot first; `hold` is the ms to stay there, or a function to run meanwhile. `duration` is each move's. |
 | `scroll(locator, { block, inline, duration, within })` | Scroll until the element shows; returns its box. See Scrolling. |
 | `focus(locator \| box, { at, for, zoom })` | A camera shot on an element or a box ([directing.md](directing.md), Shots). Resolves to the shot, which has `end()`. |
+| `mark(name, locator \| box)` | Name this moment, and the box when given, for animation to start from: the verification report gives it in the Final's seconds and pixels ([film.md](film.md)). It moves nothing. |
 | `say(id, text?)` | Start a Narration Line; its `word(text)` waits until the voice reaches that text ([narration.md](narration.md)). |
 | `fastForward(fn, { rate = 4, badge })` | Run `fn`, a function that waits on the page, such as `() => reply.waitFor()`, and return its result. The Final plays that span `rate` times faster. `badge: true` or `false` forces the fast-forward badge on or off. |
 | `mask(locator, { effect, text, ... })` | Blur, cover, spotlight or highlight an element. Resolves to the Mask, which has `end()`. See Masks. |
