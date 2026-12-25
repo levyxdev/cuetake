@@ -65,6 +65,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
   private var stream: SCStream?
   private var writer: AVAssetWriter?
   private var input: AVAssetWriterInput?
+  private var adaptor: AVAssetWriterInputPixelBufferAdaptor?
   private var tracker: WindowTracker?
   private let frames = DispatchQueue(label: "cuetake.frames")
   // Read and written on the frames queue.
@@ -264,6 +265,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     input.expectsMediaDataInRealTime = true
     guard writer.canAdd(input) else { throw Refusal("capture", "The H.264 encoder cannot take \(config.width)×\(config.height)") }
     writer.add(input)
+    let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input)
     // The Apps' Sound is a second track of the same Source (ADR 0015).
     if #available(macOS 14.2, *) {
       let sound = AppSound(pids: running.map(\.processIdentifier))
@@ -274,6 +276,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     guard writer.startWriting() else { throw Refusal("capture", "The Source cannot be written: \(writer.error?.localizedDescription ?? "unknown")") }
     self.writer = writer
     self.input = input
+    self.adaptor = adaptor
     tracker = WindowTracker(pids: running.map(\.processIdentifier), desktop: desktop)
 
     // The display less every other app's window, so the Take's windows show in their real order on the one
@@ -298,7 +301,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
   }
 
   func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
-    guard type == .screen, !stopping, let input, let writer,
+    guard type == .screen, !stopping, let input, let adaptor, let writer,
           let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
           let info = attachments.first, let raw = info[.status] as? Int, SCFrameStatus(rawValue: raw) == .complete,
           let pixels = CMSampleBufferGetImageBuffer(sample) else { return }
@@ -318,7 +321,12 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     }
     // Until the stream leaves out another app's new window, about half a second, the Source holds its last frame.
     if refreshing { return }
-    guard input.isReadyForMoreMediaData, input.append(sample) else { dropped += 1; return }
+    // Its values are sRGB's, and everything that shows a video takes its values as those. Named sRGB here, the encoder
+    // would turn them into BT.709's, which darkens the middle grays by up to 12 of 255.
+    CVBufferRemoveAttachment(pixels, kCVImageBufferCGColorSpaceKey)
+    for (key, value) in [(kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2), (kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_709_2),
+      (kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2)] { CVBufferSetAttachment(pixels, key, value, .shouldPropagate) }
+    guard input.isReadyForMoreMediaData, adaptor.append(pixels, withPresentationTime: time) else { dropped += 1; return }
     times.append([(t * 1_000_000).rounded() / 1_000_000, frameScale])
     latest = pixels
   }
@@ -379,8 +387,8 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     await writer.finishWriting()
     if writer.status != .completed { throw Refusal("capture", "The Source was not written: \(writer.error?.localizedDescription ?? "unknown")") }
     if let latest {
-      let context = CIContext()
-      try? context.writePNGRepresentation(of: CIImage(cvPixelBuffer: latest), to: URL(fileURLWithPath: request.poster), format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
+      let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
+      try? CIContext().writePNGRepresentation(of: CIImage(cvPixelBuffer: latest, options: [.colorSpace: srgb]), to: URL(fileURLWithPath: request.poster), format: .RGBA8, colorSpace: srgb)
     }
     let windows = tracker?.track() ?? []
     await quitApp()
