@@ -15,7 +15,7 @@ export DO_NOT_TRACK=1
 npx -y hyperframes@<version> init film --example blank --resolution portrait --non-interactive --skip-skills
 ```
 
-`--resolution landscape` is for YouTube or a website. `npx hyperframes docs data-attributes`, `docs compositions` and `docs audio` hold the format. When the user has HyperFrames' own skill, read it too.
+Portrait is for feeds, landscape for YouTube or a website. When the user names no place, plan both from the start, as *Both shapes* below says, and build the portrait one first. `npx hyperframes docs data-attributes`, `docs compositions` and `docs audio` hold the format. When the user has HyperFrames' own skill, read it too.
 
 ## 2. Agree on the story
 
@@ -89,7 +89,13 @@ Start each level or state in `prepare`, so a shot opens where it matters. A page
 
 ## 5. Build on one clock
 
-Everything is timed in beats of the music. `npx hyperframes beats <music> --json` gives the tempo and the beats; fit one period and offset to them, and derive every time from a beat's number. `film.mjs` holds that clock, the shots and the cue list, and writes both `film/index.html` and `film/cues.json`, so moving a shot moves its sound.
+Everything is timed in beats of the music. `npx hyperframes beats <music> --json` gives the tempo and the beats; fit one period and offset to them, and derive every time from a beat's number. `film.mjs` holds that clock, the shots and the cue list, and writes both `film/index.html` and `film/cues.json`, so moving a shot moves its sound. The cue list also tells CueTake where the beats and the seams are, and what the music does:
+
+```json
+{ "duration": 33.14, "beat": 0.5714, "offset": 0, "seams": [4.6, 10.29],
+  "music": { "file": "../music.mp3", "from": 0, "parts": [{ "t": 0, "lowpass": 700 }, { "t": 4.51, "silent": true }, { "t": 6.86 }, { "t": 22.2, "gain": -16, "over": 0.3 }] },
+  "cues": [{ "t": 8.14, "sound": "click-mouse-medium", "gain": 3 }] }
+```
 
 ```html
 <div id="root" data-composition-id="main" data-start="0" data-duration="27.1" data-width="1080" data-height="1920">
@@ -134,19 +140,26 @@ Frame each stop so that no half toolbar, hint or cursor hangs in at an edge. Wha
 
 **A vertical feed** covers the edges: keep words and faces within y 290 to 1250 and x 90 to 890 where you can, and nothing to read under 28 px. About five words a line.
 
+**Both shapes** share the story, the clock, the Plates and the mix; the camera and the words are placed for each. Let `film.mjs` build a page per shape from one function, with a value for each where they differ. The second page goes in `film/compositions/`, its assets under `../assets/`, and renders with `-c compositions/vertical.html`; `check` reads `index.html` alone, so look at the second one's sheets with more care:
+
+- Aim a vertical camera at y 800 rather than the middle, and set words above or below what they name, where a landscape frame has them beside it.
+- A tall frame sees past the top and bottom of a landscape Plate. Clip the Plate to what the shot is about, over a ground of the page's own color, or go closer.
+- Record a shot again for the tall frame, with the `plate-vertical` Look, when it lives on its width: a table, a line of text, a wide board.
+- A move that ran left to right in landscape often runs bottom to top here.
+
 ## 6. Sound
 
-Music carries the Film and acts the story: held back or muffled in the tension, silent for the moment that ends it, open on the product's name or first action, and pulled down for the last beat before the payoff. Each effect has a cause on screen. Use the product's own sounds, a track the user gives or one whose license you have checked, and write down where each came from. Mix with FFmpeg or a sound skill the user has:
+Music carries the Film and acts the story: held back or muffled in the tension, silent for the moment that ends it, open on the product's name or first action, and pulled down for the last beat before the payoff. Each effect has a cause on screen. Use the product's own sounds, a track the user gives or one whose license you have checked, and write down where each came from. `cuetake film music film/cues.json --out bed.wav` cuts and shapes the track as the cue list says. Mix the effects over it with a sound skill the user has, or FFmpeg, and finish with `cuetake film master mix.wav --out film/assets/mix.wav`, which brings it to -14 LUFS with its peaks under -1 dBTP and fades the end.
 
-- An effect lands on the frame of its picture, or one after. Effects sit 3 to 10 dB above the music, a voice or a character a little more.
-- The mix ends at -14 LUFS with peaks under -1 dBTP, and fades with the last hold.
+- An effect lands on the frame of its picture, or one after.
+- Bring each effect to 9 to 15 dB over the music under it, by its peak against the music's mean. Mix once, read each margin in the sound skill's report, add what is missing to the cue's `gain`, and mix again.
 
 ## 7. Check, then show
 
 1. `npx hyperframes check --json` until it has no errors; read each warning and fix what is real.
-2. Render a draft (`render -q draft -f 30`) and look at one frame per beat in a contact sheet. Write each problem as `beat · where · problem → change`, and fix first what stops a stranger from following: name every object as they would, and look for what is covered, cut off, too small to read at phone width, or on the list of what the Film must not be. Read the words alone, then the pictures alone. A second round after the fixes finds what the first hid.
-3. Look at the frames just before, inside and after every seam: that is where a stray edge, a flash or a jump hides.
-4. Render at full quality: `render -q delivery -f 60 --video-frame-format png -o ../<name>.mp4`. Check that it has duration × fps frames, and measure its loudness.
-5. Give the user the video with one to three sentences to post with it, and say for each shot what kind it is, so their notes can name one. Say which shot is the weakest, and what you measured but could not hear. For a product that is not theirs, say that the Film is unofficial.
+2. Render a draft (`render -q draft -f 30`) and run `cuetake film review draft.mp4 --cues film/cues.json`. It lays out a frame every half beat, a strip across each seam and the cover, and prints what is wrong in numbers: length, loudness, a black opening. Look at every sheet. Write each problem as `beat · where · problem → change`, and fix first what stops a stranger from following: name every object as they would, and look for what is covered, cut off, on the list of what the Film must not be, or too small to read. A cell of a landscape sheet is about as large as the Film on a phone held upright. Read the words alone, then the pictures alone. A second round after the fixes finds what the first hid.
+3. On the strips, look at the frames just before, inside and after every seam: that is where a stray edge, a flash or a jump hides. `still` and `silent` in the report are spans to answer for: a hold you meant, or a hole.
+4. Render at full quality: `render -q delivery -f 60 --video-frame-format png -o ../<name>.mp4`. Review it too; `ok` must be true.
+5. Give the user the video in each shape, `cover.png` and one to three sentences to post with it, and say for each shot what kind it is, so their notes can name one. Say which shot is the weakest, and what you measured but could not hear. For a product that is not theirs, say that the Film is unofficial.
 
 A note changes its shot alone: words, timing and motion in `film.mjs`, what the product does by recording that Plate again. Then render and look at the seams on both sides of it.

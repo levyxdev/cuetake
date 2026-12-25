@@ -1,0 +1,70 @@
+import { test, expect, afterAll } from 'bun:test';
+import fs from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { filmMaster, filmMusic, musicFilter, reviewFilm, sheetGrid } from '../src/film.js';
+
+const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-film-test-'));
+afterAll(() => fs.rm(dir, { recursive: true, force: true }));
+const ffmpeg = (...args) => { const { status, stderr } = spawnSync('ffmpeg', ['-hide_banner', '-nostats', '-y', ...args], { encoding: 'utf8' }); if (status) throw new Error(stderr); return stderr; };
+/** The mean level of `file` in dB, over `length` seconds from `t`. */
+const level = (file, t, length = 0.3) => Number(ffmpeg('-ss', String(t), '-t', String(length), '-i', file, '-af', 'volumedetect', '-f', 'null', '-').match(/mean_volume: (-?[\d.]+)/)[1]);
+const write = async (name, data) => { await fs.writeFile(join(dir, name), JSON.stringify(data)); return join(dir, name); };
+const withFfmpeg = test.skipIf(!Bun.which('ffmpeg'));
+
+test('a sheet holds about thirty frames whatever the shape of the Film', () => {
+  expect(sheetGrid(16 / 9)).toEqual({ columns: 5, rows: 6, cell: 460 });
+  for (const aspect of [16 / 9, 1, 9 / 16]) expect(sheetGrid(aspect).columns * sheetGrid(aspect).rows).toBeWithin(20, 36);
+});
+
+test('music whose parts name no time is refused', () => {
+  expect(() => musicFilter([{ gain: 3 }], { duration: 4 })).toThrow('needs the time t');
+});
+
+withFfmpeg('music is cut to the Film, silent, muffled and turned down where its parts say', async () => {
+  // A high tone, which a lowpass takes away, so muffled music is told from open music by its level.
+  ffmpeg('-f', 'lavfi', '-i', 'sine=frequency=6000:duration=10', join(dir, 'tone.wav'));
+  const cues = await write('music.json', { duration: 5, music: { file: 'tone.wav', from: 1, parts: [{ t: 0, lowpass: 500 }, { t: 1, silent: true }, { t: 2 }, { t: 3, gain: -12, over: 0.5 }] } }), out = join(dir, 'bed.wav');
+  expect((await filmMusic(cues, out)).duration).toBe(5);
+  const open = level(out, 2.3);
+  expect(level(out, 0.4)).toBeLessThan(open - 30);
+  expect(level(out, 1.4)).toBeLessThan(-80);
+  expect(level(out, 3.7)).toBeCloseTo(open - 12, 0);
+  expect(level(out, 4.7, 0.2)).toBeCloseTo(open - 12, 0);
+  expect(ffmpeg('-i', out, '-f', 'null', '-')).toContain('Duration: 00:00:05.00');
+});
+
+withFfmpeg('a master plays at -14 LUFS under its peak, and never replaces the mix', async () => {
+  const mix = join(dir, 'mix.wav');
+  // Quiet noise with loud clicks, which gain alone would send over the peak.
+  ffmpeg('-f', 'lavfi', '-i', "aevalsrc='0.03*(random(0)*2-1)+0.6*lt(mod(t,0.5),0.002)':d=6:s=48000", '-ac', '2', mix);
+  const master = await filmMaster(mix, join(dir, 'master.wav'), { fade: 0.5 });
+  expect(master.loudness).toBeWithin(-14.6, -13.4);
+  expect(master.peak).toBeLessThan(-1);
+  await expect(filmMaster(mix, mix)).rejects.toThrow('writes a new file');
+});
+
+withFfmpeg('a review draws sheets, seams and the cover, and names what is wrong', async () => {
+  const video = join(dir, 'film.mp4'), out = join(dir, 'review');
+  // Two seconds that move, then two that stand still, loud enough to be told off for it.
+  ffmpeg('-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=30:duration=2', '-f', 'lavfi', '-i', 'color=c=white:size=320x180:rate=30:duration=2', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4',
+    '-filter_complex', '[0][1]concat=n=2:v=1[v];[2]volume=18dB[a]', '-map', '[v]', '-map', '[a]', '-pix_fmt', 'yuv420p', video);
+  await fs.mkdir(out);
+  await fs.writeFile(join(out, 'sheet-9.jpg'), '');
+  const good = await reviewFilm(video, { cues: await write('cues.json', { duration: 4, beat: 0.5, seams: [2] }), out });
+  expect(good.video).toMatchObject({ width: 320, height: 180, fps: 30, frames: 120 });
+  expect(good.still).toEqual(['2 to 4 s']);
+  expect(good.sheets).toHaveLength(1);
+  expect(good.sheets[0].rowsStartAt).toEqual(['0 s, beat 0', '1.25 s, beat 2.5', '2.5 s, beat 5', '3.75 s, beat 7.5']);
+  expect(good.seams[0].rows).toEqual(['2 s, beat 4']);
+  expect((await fs.readdir(out)).sort()).toEqual(['cover.png', 'seams-1.jpg', 'sheet-1.jpg']);
+  expect(good.problems).toEqual([expect.stringContaining('LUFS'), expect.stringContaining('dBTP')].slice(0, good.problems.length));
+  expect(good.problems.length).toBeGreaterThan(0);
+
+  const silent = join(dir, 'silent.mp4');
+  ffmpeg('-f', 'lavfi', '-i', 'color=c=black:size=180x320:rate=30:duration=1', '-pix_fmt', 'yuv420p', silent);
+  const bad = await reviewFilm(silent, { cues: await write('long.json', { duration: 2 }) });
+  expect(bad.ok).toBe(false);
+  expect(bad.problems).toEqual([expect.stringContaining('30 frames, where 2 s at 30 fps are 60'), expect.stringContaining('opens on black'), 'it has no sound']);
+});

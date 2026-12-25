@@ -7,6 +7,7 @@ import { ensureHome } from './home.js';
 import { BUILTINS, BUILTIN_DIR } from './styles.js';
 import { doctor, installBrowser } from './environment.js';
 import { uninstall } from './uninstall.js';
+import { filmMusic, filmMaster, reviewFilm } from './film.js';
 import { login } from './auth.js';
 import { extractFrame, closeRenderBrowser } from './render.js';
 import { appTree } from './app-capture.js';
@@ -38,6 +39,9 @@ const help = `CueTake ${pkg.version} — browser demos directed by code
   cuetake look apply <name|file.json> <take-directory>
   cuetake look rm <name> [--global]
   cuetake styles
+  cuetake film music <cues.json> --out <bed.wav>
+  cuetake film master <mix.wav> --out <master.wav> [--fade <seconds>]
+  cuetake film review <video> [--cues <cues.json>] [--out <directory>]
 
 install-browser downloads the Chromium build this CueTake version drives (about 150 MB).
 home prints the Home, where Scenarios, Takes, Looks and Films live, and creates it when missing: <project>/.cuetake
@@ -88,13 +92,20 @@ A Look is a take's reusable styling, with the files it draws with. Looks are sav
   user Home with --global; a project Look hides a user Look with the same name, and both hide the Looks
   that come with CueTake, such as vertical and plate, which rm refuses to remove. list names the code
   each Look runs. apply rewrites edit.json and copies files into styles/.
+film music cuts and shapes a Film's music as the cue list's music says: { file, from, gain, parts }, the file
+  relative to the cue list, each part { t, gain, silent, lowpass, over } holding from t seconds on.
+film master brings a mix to -14 LUFS with peaks under -1 dBTP and fades its end, over 1.2 s unless --fade says.
+film review writes what to check a Film by into <directory>, review/ beside the video by default: sheets of a
+  frame every half beat, strips across the seams, the cover, and prints its length, loudness, spans where the
+  picture stands still or the sound is silent, and its problems. The cue list gives its duration, beat, the
+  offset of the first beat and seams, in seconds. The film commands need FFmpeg.
 styles lists the built-in shaders and drawing code, with their files and starting parameters.
 Styling is agent-written code and is not validated; the render page has no network.
 Scenario files are trusted JavaScript. Recording runs locally and records each page's or App's Sound, which the
   Final plays only where the Scenario unmutes it; Narration is voiced beforehand by a speech tool of your choice.
 `;
 try {
-  const { values, positionals } = parseArgs({ args: process.argv.slice(2), allowPositionals: true, options: { out: { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'auth-profile': { type: 'string' }, headed: { type: 'boolean' }, look: { type: 'string', multiple: true }, narration: { type: 'string' }, at: { type: 'string' }, global: { type: 'boolean' }, replace: { type: 'boolean' }, auth: { type: 'boolean' }, looks: { type: 'boolean' }, takes: { type: 'boolean' }, scenarios: { type: 'boolean' }, films: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, 'use-running': { type: 'boolean' }, close: { type: 'boolean' }, try: { type: 'boolean' } } });
+  const { values, positionals } = parseArgs({ args: process.argv.slice(2), allowPositionals: true, options: { out: { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'auth-profile': { type: 'string' }, headed: { type: 'boolean' }, look: { type: 'string', multiple: true }, narration: { type: 'string' }, at: { type: 'string' }, global: { type: 'boolean' }, replace: { type: 'boolean' }, auth: { type: 'boolean' }, looks: { type: 'boolean' }, takes: { type: 'boolean' }, scenarios: { type: 'boolean' }, films: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, 'use-running': { type: 'boolean' }, close: { type: 'boolean' }, try: { type: 'boolean' }, cues: { type: 'string' }, fade: { type: 'string' } } });
   const [command, target] = positionals, looks = values.look ?? [];
   const print = data => console.log(JSON.stringify(data, null, 2));
   if (values.help || !command) console.log(help);
@@ -126,6 +137,9 @@ try {
   else if (command === 'look' && target === 'save' && positionals[3]) print(await saveLookFromTake(positionals[2], positionals[3], { global: values.global, replace: values.replace }));
   else if (command === 'look' && target === 'apply' && positionals[3]) print(await applyLookToTake(positionals[2], positionals[3]));
   else if (command === 'look' && target === 'rm' && positionals[2]) print(await removeLook(positionals[2], { global: values.global }));
+  else if (command === 'film' && target === 'music' && positionals[2] && values.out) print(await filmMusic(positionals[2], values.out));
+  else if (command === 'film' && target === 'master' && positionals[2] && values.out) print(await filmMaster(positionals[2], values.out, { fade: values.fade === undefined ? undefined : Number(values.fade) }));
+  else if (command === 'film' && target === 'review' && positionals[2]) { const result = await reviewFilm(positionals[2], { cues: values.cues, out: values.out }); print(result); if (!result.ok) process.exitCode = 1; }
   else if (command === 'styles') print(Object.entries(BUILTINS).map(([name, { file, params }]) => ({ name, kind: file.endsWith('.glsl') ? 'shader' : file.endsWith('.css') ? 'css' : 'draw', path: join(BUILTIN_DIR, file), params })));
   else throw new Error(`Unknown or incomplete command.\n${help}`);
 } catch (error) { console.error(`CueTake: ${error.message}`); process.exitCode = 1; }

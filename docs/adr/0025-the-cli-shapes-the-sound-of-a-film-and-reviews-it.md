@@ -1,0 +1,16 @@
+# The CLI shapes the sound of a Film and reviews it
+
+The first two Films each came with the same helpers, written by hand: FFmpeg expressions that muffle, silence and open the music along the story, a pass that brings the mix to -14 LUFS, and scripts that lay out a frame per half beat and the frames across each seam. They were rewritten, and debugged, each time. They are now `cuetake film music`, `film master` and `film review` (`src/film.js`).
+
+The line of ADR 0024 stays where it was. The agent writes the Film, its story, pictures, motion and cues, as code of its own. The CLI does what is the same whatever the Film is: arithmetic on sound, and showing an agent, which cannot watch or listen, what it made. All three read the cue list that `film.mjs` writes, so the beat and the seams have one source.
+
+## Considered options
+
+- **Scripts in the skill's folder.** Rejected: the CLI is the only interface, and scripts there have no tests.
+- **Mixing sound effects too.** Rejected: that needs a library of sounds and knowledge of each one, which is a sound skill's work. The cue list fits the `sfx` skill's, which ignores the fields it does not know.
+- **Judging the picture in the review**, such as text too small or a cut that jars. Rejected: its `problems` hold only what is wrong in any Film. The rest is laid out for the agent to look at.
+- **Doing it without FFmpeg**, as Render does. Rejected: HyperFrames already requires FFmpeg, so nobody who makes a Film lacks it.
+
+## Consequences
+
+- FFmpeg stays unnecessary for demos: only the `film` commands start it.

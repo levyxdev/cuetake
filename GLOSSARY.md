@@ -162,6 +162,14 @@ _Avoid_: clip, B-roll, raw footage
 A moment the Scenario named with `d.mark`, with the box of what showed there when it gave one. The verification report tells it in the Final's seconds and pixels, so that a Film's animation leaves from exactly there.
 _Avoid_: cue, keyframe, anchor
 
+**Cue list**:
+The file a Film's code writes beside its picture: its duration, its beat, its Seams, what its music does and when each sound effect meets the picture, in seconds.
+_Avoid_: soundtrack, timeline, audio script
+
+**Seam**:
+A moment where one shot of a Film gives way to the next.
+_Avoid_: transition, cut, splice
+
 ### Narration
 
 **Narration**:
