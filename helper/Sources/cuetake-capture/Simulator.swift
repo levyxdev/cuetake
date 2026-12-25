@@ -142,10 +142,7 @@ final class SimulatorRecorder {
       memcpy(row, from + min(y, screen.height - 1) * screen.bytesPerRow, columns * 4)
       if columns < width { memcpy(row + columns * 4, row + (columns - 1) * 4, 4) }
     }
-    // Its values are sRGB's, and everything that shows a video takes its values as those. Named sRGB here, the encoder
-    // would turn them into BT.709's, which darkens the middle grays by up to 14 of 255.
-    for (key, value) in [(kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2), (kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_709_2),
-      (kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2)] { CVBufferSetAttachment(pixels, key, value, .shouldPropagate) }
+    nameColors(of: pixels)
     return pixels
   }
 

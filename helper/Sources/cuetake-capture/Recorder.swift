@@ -65,6 +65,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
   private var stream: SCStream?
   private var writer: AVAssetWriter?
   private var input: AVAssetWriterInput?
+  private var adaptor: AVAssetWriterInputPixelBufferAdaptor?
   private var tracker: WindowTracker?
   private let frames = DispatchQueue(label: "cuetake.frames")
   // Read and written on the frames queue.
@@ -249,6 +250,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     input.expectsMediaDataInRealTime = true
     guard writer.canAdd(input) else { throw Refusal("capture", "The H.264 encoder cannot take \(config.width)×\(config.height)") }
     writer.add(input)
+    let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input)
     // The Apps' Sound is a second track of the same Source (ADR 0015).
     if #available(macOS 14.2, *) {
       let sound = AppSound(pids: running.map(\.processIdentifier))
@@ -259,6 +261,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     guard writer.startWriting() else { throw Refusal("capture", "The Source cannot be written: \(writer.error?.localizedDescription ?? "unknown")") }
     self.writer = writer
     self.input = input
+    self.adaptor = adaptor
     tracker = WindowTracker(pids: running.map(\.processIdentifier), desktop: desktop)
 
     // The display less every other app's window, so the Take's windows show in their real order on the one
@@ -283,7 +286,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
   }
 
   func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
-    guard type == .screen, !stopping, let input, let writer,
+    guard type == .screen, !stopping, let input, let adaptor, let writer,
           let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
           let info = attachments.first, let raw = info[.status] as? Int, SCFrameStatus(rawValue: raw) == .complete,
           let pixels = CMSampleBufferGetImageBuffer(sample) else { return }
@@ -303,7 +306,8 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     }
     // Until the stream leaves out another app's new window, about half a second, the Source holds its last frame.
     if refreshing { return }
-    guard input.isReadyForMoreMediaData, input.append(sample) else { dropped += 1; return }
+    nameColors(of: pixels)
+    guard input.isReadyForMoreMediaData, adaptor.append(pixels, withPresentationTime: time) else { dropped += 1; return }
     times.append([(t * 1_000_000).rounded() / 1_000_000, frameScale])
     latest = pixels
   }
@@ -406,6 +410,17 @@ func sourceSettings(width: Int, height: Int, fps: Int) -> [String: Any] {
     ],
     AVVideoColorPropertiesKey: [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2, AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2, AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2],
   ]
+}
+
+/**
+ Names the colors of a frame of the Source BT.709, as the Source itself is. Its values are sRGB's, and everything that
+ shows a video takes its values as those. Named sRGB, the encoder would turn them into BT.709's, which darkens the
+ middle grays by up to 14 of 255.
+ */
+func nameColors(of pixels: CVPixelBuffer) {
+  CVBufferRemoveAttachment(pixels, kCVImageBufferCGColorSpaceKey)
+  for (key, value) in [(kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2), (kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_709_2),
+    (kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2)] { CVBufferSetAttachment(pixels, key, value, .shouldPropagate) }
 }
 
 /** Writes `pixels`, whose values are sRGB's, to `path` as a PNG, for the Take's poster. */
