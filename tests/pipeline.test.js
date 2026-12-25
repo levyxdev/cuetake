@@ -6365,6 +6365,15 @@ test('a file is served to the render page in bounded parts, so a long Source or 
   expect(whole.body.equals(bytes)).toBe(true);
 });
 
+test('frame on a Take without its Final fails at once, naming the file and what writes it', async () => {
+  const dir = await tmp('cuetake-no-final-'), final = join(dir, 'final.mp4');
+  const frame = () => spawnSync('node', [join(import.meta.dir, '../src/cli.js'), 'frame', dir, '1'], { encoding: 'utf8', timeout: 10_000 });
+  // Capture never finished, so there is nothing to render.
+  expect(frame()).toMatchObject({ status: 1, stdout: '', stderr: `CueTake: ${final} is missing: the folder holds no finished Capture to render, so record the Scenario with cuetake record\n` });
+  await fs.writeFile(join(dir, 'edit.json'), '{}');
+  expect(frame()).toMatchObject({ status: 1, stdout: '', stderr: `CueTake: ${final} is missing: write it with cuetake render ${dir}\n` });
+}, 30_000);
+
 test('every skill has frontmatter that installers can parse, and only cuetake is offered to users', () => {
   // The skills CLI skips a SKILL.md whose YAML does not parse, so an unquoted colon once hid cuetake
   // and left only the maintainer's release skill to install.
