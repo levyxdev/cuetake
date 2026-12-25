@@ -12,14 +12,40 @@ const sessions = new Map();
 // Browsers that dropped their DevTools connection while CueTake used them, and those CueTake closes itself.
 const dropped = new WeakSet(), closing = new WeakSet();
 
+/** The narrowest browser window Chromium makes, in CSS pixels. A popup window goes narrower. */
+export const NARROWEST_WINDOW = 500;
+
 /**
- * How much bigger than its page a browser window is, in CSS pixels: the tab strip and toolbar Chromium
- * draws inside each window, in its new headless mode too. Measured on a window Playwright does not size.
+ * Opens the page Capture records, `width` by `height`. A phone's width is below NARROWEST_WINDOW, where
+ * Chromium would keep the window wider than the page and the Source would show both, squeezed; such a page
+ * opens in a popup window, without an opener, so the page sees no difference.
  */
-async function windowInsets() {
+async function openPage(context, { width, height }) {
+  const page = await context.newPage();
+  if (width >= NARROWEST_WINDOW) return page;
+  const [popup] = await Promise.all([
+    context.waitForEvent('page', { predicate: other => other !== page }),
+    page.evaluate(size => { window.open('about:blank', '', `popup,noopener,width=${size.width},height=${size.height}`); }, { width, height }),
+  ]);
+  await popup.setViewportSize({ width, height });
+  await page.close();
+  return popup;
+}
+
+/**
+ * How much bigger than its page, `width` wide, a browser window is, in CSS pixels: the tab strip and
+ * toolbar, or a popup's address bar, that Chromium draws inside each window, in its new headless mode too.
+ * Measured on a window Playwright does not size.
+ */
+async function windowInsets(width) {
   const context = await browser.newContext({ viewport: null });
   try {
-    return await (await context.newPage()).evaluate(() => ({ width: outerWidth - innerWidth, height: outerHeight - innerHeight }));
+    const page = await context.newPage();
+    if (width < NARROWEST_WINDOW) {
+      const [popup] = await Promise.all([context.waitForEvent('page', { predicate: other => other !== page }), page.evaluate(w => { window.open('about:blank', '', `popup,noopener,width=${w},height=800`); }, width)]);
+      return await popup.evaluate(() => ({ width: outerWidth - innerWidth, height: outerHeight - innerHeight }));
+    }
+    return await page.evaluate(() => ({ width: outerWidth - innerWidth, height: outerHeight - innerHeight }));
   } finally { await context.close(); }
 }
 
@@ -93,14 +119,14 @@ export async function startRecording(url, options = {}) {
   const width = options.width || 1440, height = options.height || 900;
   const { resolutionScale } = options;
   await launch(options.headed, resolutionScale);
-  insets ??= await windowInsets();
+  insets = await windowInsets(width);
   const { outputDir } = options;
   await mkdir(outputDir, { recursive: true });
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: resolutionScale, ...(options.storageState ? { storageState: options.storageState } : {}) });
   if (options.onCheck) context.on('response', response => { if (isCheck(response)) options.onCheck(response.url()); });
   const sessionId = randomUUID().slice(0, 8);
   try {
-    const page = await context.newPage();
+    const page = await openPage(context, { width, height });
     await page.goto(url, { waitUntil: 'load', timeout: 30_000 });
     sessions.set(sessionId, { context, page, viewport: { width, height }, resolutionScale, options, outputDir });
     if (!options.deferCapture) await beginCapture(sessionId);

@@ -327,14 +327,15 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
       }
       // A new line typed into a field of one line submits it, a Shortcut, as when pressed (shortcuts.js).
       const into = chars.includes('\n') ? fieldOf(await helper.request({ focused: {} }) ?? {}) : null;
-      const t = selected ?? now();
+      const t = selected ?? now(), keys = [];
       for (let i = 0; i < chars.length; i++) {
         if (i) await wait(delays[i - 1]);
+        keys.push(now());
         if (chars[i] === '\n' && shortcutKeys({ ...macKeys('Enter').down, ...into })) notes.events.push({ type: 'shortcut', t: now(), keys: ['Enter'] });
         if (TYPED_AS_KEYS[chars[i]]) await key(TYPED_AS_KEYS[chars[i]], 0);
         else await helper.request({ text: chars[i] });
       }
-      notes.events.push({ type: 'type', t, end: now(), box, ...(fontSize !== undefined && { fontSize }) });
+      notes.events.push({ type: 'type', t, end: now(), keys, box, ...(fontSize !== undefined && { fontSize }) });
     }, { ahead: 0 });
   }
   function drag(from, to, opts) {

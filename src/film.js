@@ -11,17 +11,92 @@ import { dirname, join, resolve } from 'node:path';
 
 const LOUDNESS = -14, PEAK = -1.5, SAMPLE_RATE = 48000;
 
-/** Runs `command`; resolves with what it wrote to both outputs, refused with its last lines when it fails. */
+/** Runs `command`; resolves with what it wrote to both outputs, `out` as text and `bytes`, refused with its last lines when it fails. */
 const run = (command, args) => new Promise((done, fail) => {
-  const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });
-  let out = '', log = '';
-  child.stdout.on('data', chunk => { out += chunk; });
+  const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] }), chunks = [];
+  let log = '';
+  child.stdout.on('data', chunk => { chunks.push(chunk); });
   child.stderr.on('data', chunk => { log += chunk; });
   child.on('error', error => fail(error.code === 'ENOENT' ? new Error(`${command} is not installed; a Film needs FFmpeg`) : error));
-  child.on('close', code => code === 0 ? done({ out, log }) : fail(new Error(`${command} failed: ${log.trim().split('\n').slice(-3).join('\n')}`)));
+  child.on('close', code => code === 0 ? done({ bytes: Buffer.concat(chunks), get out() { return this.bytes.toString(); }, log }) : fail(new Error(`${command} failed: ${log.trim().split('\n').slice(-3).join('\n')}`)));
 });
 const ffmpeg = (...args) => run('ffmpeg', ['-hide_banner', '-nostats', '-y', ...args]);
 const fixed = (n, digits = 3) => +n.toFixed(digits);
+
+// The three bands beats are heard in, at a rate that holds them, and the seconds between two looks at their level.
+const HEARD_RATE = 11025, HOP = 128, LOOK = HOP / HEARD_RATE;
+
+/** The level of the lows, mids and highs of a sound at each look, in dB, and how much each rose since the look before. */
+async function heardIn(file) {
+  const { bytes } = await run('ffmpeg', ['-v', 'error', '-i', file, '-vn', '-filter_complex', `[0:a]aresample=${HEARD_RATE},aformat=sample_fmts=flt:channel_layouts=mono,asplit=3[a][b][c];[a]lowpass=f=140[l];[b]highpass=f=200,lowpass=f=1800[m];[c]highpass=f=2500[h];[l][m][h]amerge=inputs=3[out]`, '-map', '[out]', '-f', 'f32le', '-']);
+  const samples = new Float32Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length - bytes.length % 12)), looks = Math.floor(samples.length / 3 / HOP);
+  const levels = [0, 1, 2].map(band => Float32Array.from({ length: looks }, (_, i) => {
+    let sum = 0;
+    for (let n = i * HOP; n < (i + 1) * HOP; n++) sum += samples[n * 3 + band] ** 2;
+    return 10 * Math.log10(sum / HOP + 1e-7);
+  }));
+  const rises = levels.map(level => level.map((v, i) => i ? Math.max(0, v - level[i - 1]) : 0));
+  return { looks, levels, rises };
+}
+
+/**
+ * The clock of a piece of music with a steady tempo: its beat in seconds, its first bar, and its bars of four
+ * beats with the level of each and of its lows and highs, in dB under the loudest bar. A tempo shows as the
+ * rate at which the levels rise again and again. A piece that lasts a whole number of bars is a loop, which
+ * starts on the first beat of one, so its bars are `sure`. In any other the bars are a guess: the beat is taken
+ * where the levels rise most, which an accent between beats can outdo, and the bar where the music changes.
+ */
+export async function filmBeats(file) {
+  const { looks, levels, rises } = await heardIn(file);
+  if (looks * LOOK < 8) throw new Error(`${file} is too short to hear a tempo in: give at least 8 s of music`);
+  const rise = Float32Array.from({ length: looks }, (_, i) => Math.min(30, rises[0][i] + rises[1][i] + rises[2][i]));
+  const mean = rise.reduce((a, b) => a + b, 0) / looks, onsets = rise.map(v => v - mean);
+  // How strongly the onsets repeat every `seconds`, around the tempos music is most often in.
+  const repeats = seconds => {
+    const lag = seconds / LOOK;
+    let sum = 0;
+    for (const times of [1, 2, 4]) {
+      const whole = Math.floor(lag * times), part = lag * times - whole;
+      let at = 0;
+      for (let i = 0; i + whole + 1 < looks; i++) at += onsets[i] * (onsets[i + whole] * (1 - part) + onsets[i + whole + 1] * part);
+      sum += at / (looks - whole);
+    }
+    return sum * Math.exp(-0.5 * (Math.log2(60 / seconds / 115) / 0.6) ** 2);
+  };
+  const best = (values, score) => values.reduce((top, value) => { const n = score(value); return n > top.n ? { value, n } : top; }, { n: -Infinity }).value;
+  const spread = (from, to, count) => Array.from({ length: count + 1 }, (_, i) => from + (to - from) * i / count);
+  const rough = best(spread(66, 190, 496), bpm => repeats(60 / bpm));
+  // The beat's rate and its double, heard over the whole piece, give it to a few hundredths of a beat a minute.
+  const pulse = bpm => [1, 2].reduce((sum, times) => {
+    const turn = 2 * Math.PI * bpm * times / 60 * LOOK;
+    let re = 0, im = 0;
+    for (let i = 0; i < looks; i++) { re += onsets[i] * Math.cos(turn * i); im += onsets[i] * Math.sin(turn * i); }
+    return sum + Math.hypot(re, im);
+  }, 0);
+  const near = best(spread(rough - 1, rough + 1, 100), pulse), fine = best(spread(near - 0.03, near + 0.03, 60), pulse), round = Math.round(fine);
+  // Music made on a computer has a whole tempo; what the ear of this function adds to it is its own error.
+  const bpm = Math.abs(fine - round) < 0.06 ? round : fixed(fine, 2), beat = 60 / bpm;
+  const beatsFrom = first => Math.floor((looks * LOOK - first) / beat + 0.1);
+  const inBars = looks * LOOK / beat / 4, loop = Math.abs(inBars - Math.round(inBars)) * 4 < 0.1;
+  const first = loop ? 0 : best(spread(0, beat, 200).slice(0, -1), phase => {
+    let sum = 0;
+    for (let k = 0; k < beatsFrom(phase); k++) { const i = Math.round((phase + k * beat) / LOOK); sum += [2, 1, 0.5].reduce((all, weight, band) => all + weight * Math.max(rises[band][i] ?? 0, rises[band][i + 1] ?? 0), 0); }
+    return sum / beatsFrom(phase);
+  });
+  const count = beatsFrom(first);
+  const level = (band, from, to) => { let sum = 0; const a = Math.max(0, Math.round((first + from * beat) / LOOK)), b = Math.min(looks, Math.round((first + to * beat) / LOOK)); for (let i = a; i < b; i++) sum += 10 ** (levels[band][i] / 10); return 10 * Math.log10(sum / Math.max(1, b - a) + 1e-7); };
+  // A bar starts where four beats differ most from the four before them: a part enters, or leaves.
+  const change = Array.from({ length: count }, (_, k) => k < 4 || k + 4 > count ? 0 : [0, 1, 2].reduce((sum, band) => sum + Math.min(12, Math.abs(level(band, k, k + 4) - level(band, k - 4, k))), 0));
+  const share = [0, 1, 2, 3].map(phase => change.reduce((sum, v, k) => sum + (k % 4 === phase ? v ** 2 : 0), 0)), start = loop ? 0 : share.indexOf(Math.max(...share));
+  const bars = Array.from({ length: Math.floor((count - start) / 4) }, (_, n) => { const k = start + n * 4; return { t: first + k * beat, change: change[k], levels: [0, 1, 2].map(band => level(band, k, k + 4)) }; });
+  const all = bar => 10 * Math.log10(bar.levels.reduce((sum, db) => sum + 10 ** (db / 10), 0)), top = Math.max(...bars.map(all)), lows = Math.max(...bars.map(bar => bar.levels[0])), highs = Math.max(...bars.map(bar => bar.levels[2]));
+  const strong = [...bars].sort((a, b) => b.change - a.change).slice(0, 8).filter(bar => bar.change > 6);
+  return {
+    bpm, beat: fixed(beat, 5), firstBar: fixed(first + start * beat), sure: loop, length: fixed(looks * LOOK, 2),
+    changes: strong.map(bar => fixed(bar.t, 2)).sort((a, b) => a - b),
+    bars: bars.map((bar, i) => `${i + 1}: ${bar.t.toFixed(2)} s, ${(all(bar) - top).toFixed(0)} dB, lows ${(bar.levels[0] - lows).toFixed(0)}, highs ${(bar.levels[2] - highs).toFixed(0)}`),
+  };
+}
 
 /** The cue list `film.mjs` writes, and the folder its paths start from. */
 async function readCues(file) {

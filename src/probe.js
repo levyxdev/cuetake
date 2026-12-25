@@ -677,7 +677,7 @@ export function openedSoFar(page, startedAtMs) {
 /**
  * Rebases probe records to seconds since capture start and derives clicks and drags (from press to
  * release, a drag with the `box` of what it grabbed; a right click is marked `button: 'right'`), typing, each with the size of the text where it
- * started (`fontSize`, CSS px), Shortcuts with their keys, and the
+ * started (`fontSize`, CSS px) and typing with the second of each key (`keys`), Shortcuts with their keys, and the
  * cursor shapes: each change as [t, keyword], starting with the one shown when Capture began.
  * `turned` lists when a press or key landed in a rotated, skewed or 3D-transformed iframe, placed as
  * if it were only scaled, and `unplaced` when one landed in a frame that could not be placed at all.
@@ -715,8 +715,8 @@ export async function collectTimeline(page, startedAtMs, finishedAtMs = Infinity
     if (shown) events.push({ type: 'shortcut', t: t(key.ms), keys: shown });
     if (!typesIn(key)) continue;
     const last = typing.at(-1);
-    if (last && t(key.ms) - last.end <= 1 && JSON.stringify(last.box) === JSON.stringify(key.box)) last.end = t(key.ms);
-    else typing.push({ type: 'type', t: t(key.ms), end: t(key.ms), box: key.box, ...(key.fontSize !== undefined && { fontSize: key.fontSize }) });
+    if (last && t(key.ms) - last.end <= 1 && JSON.stringify(last.box) === JSON.stringify(key.box)) { last.end = t(key.ms); last.keys.push(t(key.ms)); }
+    else typing.push({ type: 'type', t: t(key.ms), end: t(key.ms), keys: [t(key.ms)], box: key.box, ...(key.fontSize !== undefined && { fontSize: key.fontSize }) });
   }
   const view = page.viewportSize() ?? await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
   events.push(...typing, ...openedEvents(raw, t, startedAtMs));

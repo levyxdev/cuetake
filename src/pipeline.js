@@ -4,7 +4,7 @@ import { dirname, extname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { doctor } from './environment.js';
 import { z } from 'zod';
-import { startRecording, getRecordingPage, beginCapture, stopRecording, cleanup, passCheck } from './recorder.js';
+import { startRecording, getRecordingPage, beginCapture, stopRecording, cleanup, passCheck, NARROWEST_WINDOW } from './recorder.js';
 import { renderFinal, renderLoop, inspectFinal, inspectLoop, composePreview, measureLines, chromeHeight } from './render.js';
 import { outputSize, atShortSide } from './stage.js';
 import { resolveAuthProfile } from './auth.js';
@@ -800,7 +800,8 @@ const lowerScale = (scale, atOne) => scale > 1 ? `Record again with capture: { r
  * loads. The encoder fell behind when, in at least two seconds, the Source kept fewer than KEPT_SHARE of
  * `fps`, or SHARP_KEPT if that is fewer at MAX_SCALE, while most frames reached the encoder behind, so the page was changing faster than it kept; the
  * Source's frames alone cannot tell, since a still page sends few. Lowering the resolution `scale` a step helps, except at 1. It also warns when
- * the browser sent frames sized unlike the Source (`wrongSizeFrames`), which the Source left out (capture-page.js). `tab`, the Timeline's
+ * the browser sent frames sized unlike the Source (`wrongSizeFrames`), which the Source left out (capture-page.js),
+ * as in a new Tab narrower than its window (recorder.js openPage). `tab`, the Timeline's
  * Tab, is named in a Take with several Tabs.
  */
 export function captureWarnings(capture, { scale, fps }, tab = null) {
@@ -816,9 +817,10 @@ export function captureWarnings(capture, { scale, fps }, tab = null) {
     return more ? `${at.join(', ')} and ${more} more` : at.length > 1 ? `${at.slice(0, -1).join(', ')} and ${at.at(-1)}` : at[0];
   };
   const seconds = listed(short.map(({ second }) => `${second} s`));
+  const narrowTab = tab && tab.id !== 0 && tab.viewport.width < NARROWEST_WINDOW;
   const wrongSize = capture.wrongSizeFrames, dimensions = ({ width, height }) => `${width}×${height}`;
   return [
-    wrongSize.length > 0 && `${lead} browser sent ${wrongSize.length} frame${wrongSize.length > 1 ? 's' : ''} sized ${[...new Set(wrongSize.map(dimensions))].join(' or ')} where the Source is ${dimensions(capture.size)}, at ${listed(wrongSize.map(frame => `${(frame.timeMs / 1000).toFixed(2)} s`))} of its Source; Capture left ${wrongSize.length > 1 ? 'them' : 'it'} out, so the page may hold still there. This is a CueTake bug: report it.`,
+    wrongSize.length > 0 && `${lead} browser sent ${wrongSize.length} frame${wrongSize.length > 1 ? 's' : ''} sized ${[...new Set(wrongSize.map(dimensions))].join(' or ')} where the Source is ${dimensions(capture.size)}, at ${listed(wrongSize.map(frame => `${(frame.timeMs / 1000).toFixed(2)} s`))} of its Source; Capture left ${wrongSize.length > 1 ? 'them' : 'it'} out, so the page may hold still there. ${narrowTab ? `A new tab has a window at least ${NARROWEST_WINDOW} px wide, so a narrower page records wrong in one: open the link in the same tab, such as by removing its target in prepare` : 'This is a CueTake bug: report it'}.`,
     slow.length >= 2 && `${lead} browser fell behind during Capture: the page got fewer than ${SLOW_PAGE_FRAMES} frames per second for ${slow.length} of ${whole.length} s (lowest ${Math.min(...slow)}), so the page in the Final jumps while the Cursor moves smoothly. ${lowerScale(scale, 'Capture already used resolutionScale 1: close other work, use a smaller viewport, or record on a machine with a GPU')}.`,
     short.length >= 2 && `${lead} encoder (${capture.encoder.codec}) fell behind during Capture: while the page changed, the Source kept fewer than ${Math.ceil(kept)} of ${fps} frames per second at ${seconds} (lowest ${Math.min(...short.map(s => s.frames))}), so the page in the Final jumps there. ${lowerScale(scale, 'Capture already recorded at the lowest resolution scale: close other work, use a smaller viewport, or record on a machine whose GPU encodes video')}.`,
   ].filter(Boolean);
@@ -887,7 +889,7 @@ export async function verifyTake(directory) {
   const heard = heardInFinal(edit.sound.heard, take);
   // How the camera did, as render.json reports it, for camera changes to be compared by numbers.
   const camera = cameraReport(timeline, edit, map, rendered?.stage);
-  const marks = marksInFinal(timeline, edit, map, rendered?.stage);
+  const { marks, actions } = marksInFinal(timeline, edit, map, rendered?.stage);
   const verification = {
     passed: true, checkedAt: new Date().toISOString(), media: final,
     warnings: [...(timeline.windows ? [] : capture.tabs.flatMap(stats => captureWarnings(stats, { scale: config.capture.resolutionScale, fps: config.capture.fps }, several ? tabOf(stats.tab) : null))), ...timelineWarnings(timeline), ...maskWarnings(edit.masks, timeline.elements, rendered?.masks, edit.output.fps), ...(timeline.windows ? desktopWarnings(timeline, capture.tabs[0]) : []),
@@ -898,8 +900,8 @@ export async function verifyTake(directory) {
     ...(timing.endCard && { endCard: { start: timing.endCard.start, end: timing.endCard.end } }),
     // The Loop's span in Final seconds, and each of its files with its size in bytes.
     ...(plan && { loop: { start: timing.take.start + plan.start, end: timing.take.start + plan.end, files: loopFiles } }),
-    // Each Mark in Final seconds and pixels, for a Film to build on.
-    ...(marks.length && { marks }),
+    // Each Mark, and beside them each action, in Final seconds and pixels, for a Film to build on.
+    ...(marks.length && { marks, actions }),
     // Spans of the Take to suggest to the user as Fast-forwards, never applied here.
     deadTime: deadTime(timeline, edit, map, spokenInFinal.filter(line => cardOf(line) === null), rendered?.stage),
     camera,

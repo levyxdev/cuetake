@@ -122,6 +122,9 @@ test('warns when the browser sent frames sized unlike the Source, which the Sour
   const short = { ...whole, wrongSizeFrames: [{ timeMs: 1200, width: 2880, height: 1626 }, { timeMs: 1250, width: 2880, height: 1626 }, { timeMs: 2400, width: 2880, height: 1626 }] };
   const [warning] = captureWarnings(short, { scale: 2, fps: 60 }, { id: 0, opened: 0 });
   expect(warning).toStartWith('In Tab 0, opened at 0.00 s, the browser sent 3 frames sized 2880×1626 where the Source is 2880×1800, at 1.20 s, 1.25 s and 2.40 s');
+  expect(warning).toEndWith('This is a CueTake bug: report it.');
+  // A new tab's window is wider than a phone's page, which is no bug to report.
+  expect(captureWarnings(short, { scale: 2, fps: 60 }, { id: 1, opened: 1, viewport: { width: 390, height: 844 } })[0]).toEndWith('open the link in the same tab, such as by removing its target in prepare.');
   // Sizes that differ are each named, and many times are cut short.
   const many = { ...whole, wrongSizeFrames: [...[1, 2, 3, 4, 5, 6].map(s => ({ timeMs: s * 100, width: 2880, height: 1626 })), { timeMs: 700, width: 2880, height: 1700 }] };
   expect(captureWarnings(many, { scale: 2, fps: 60 })[0]).toStartWith('The browser sent 7 frames sized 2880×1626 or 2880×1700 where the Source is 2880×1800, at 0.10 s, 0.20 s, 0.30 s, 0.40 s, 0.50 s and 2 more');
@@ -210,7 +213,7 @@ test('warns when the page got too few animation frames during Capture, not when 
   expect(atOne).toContain('already used resolutionScale 1');
   expect(atOne).toContain('GPU');
   // In a Take with several Tabs, each is judged over its own seconds and named.
-  const [inTab] = captureWarnings(tabStats({ duration: 3, pageFrames: [9, 8, 7] }), { scale: 2, fps: 60 }, { id: 2, opened: 4.25 });
+  const [inTab] = captureWarnings(tabStats({ duration: 3, pageFrames: [9, 8, 7] }), { scale: 2, fps: 60 }, { id: 2, opened: 4.25, viewport: { width: 1440, height: 900 } });
   expect(inTab).toStartWith('In Tab 2, opened at 4.25 s, the browser fell behind');
 });
 
@@ -1947,22 +1950,27 @@ test('Dead time is never inside a fast-forward, and names each span in Final and
 
 test('a Mark is told in Final seconds and pixels: moved by the fast-forwards before it, the window\'s place and the camera\'s View', () => {
   const box = { x: 700, y: 420, width: 40, height: 60 };
-  const timeline = { viewport: main, duration: 14, tabs: [tab(0, null, 1440, 900)], pointer: [[0, 720, 450, 0]], events: [{ type: 'mark', t: 1, name: 'start', tab: 0 }, { type: 'mark', t: 10, name: 'button', box, tab: 0 }] };
+  const timeline = { viewport: main, duration: 14, tabs: [tab(0, null, 1440, 900)], pointer: [[0, 720, 450, 0]], events: [{ type: 'mark', t: 1, name: 'start', tab: 0 }, { type: 'mark', t: 10, name: 'button', box, tab: 0 }, { type: 'click', t: 1.5, end: 1.6, x: 720, y: 450, box, fontSize: 13, tab: 0 }, { type: 'type', t: 1.7, end: 1.9, keys: [1.7, 1.9], box, tab: 0 }] };
   const plate = { output: { width: 2880, height: 1800 }, camera: { maxZoom: 1 }, frame: { padding: 0, radius: 0, chrome: false } };
   const told = (over, focus = []) => {
     const edit = withDefaults({ ...over, fastForward: [{ start: 2, end: 6, rate: 4 }] }), full = { ...edit, camera: cameraOf(edit.camera, timeline, focus) };
     return marksInFinal(timeline, full, timeMap(edit.fastForward, 14), cameraStage(layout(full, main)));
   };
   // The fast-forward plays 4 s in 1.225 s; at 60 fps the Mark shows on frame 433 or 434.
-  const [start, button] = told(plate);
+  const { marks: [start, button], actions } = told(plate);
   expect(start).toEqual({ name: 'start', t: 1, frame: 60 });
   expect(button).toEqual({ name: 'button', t: expect.closeTo(7.225, 2), frame: Math.round(button.t * 60), box: { x: 1400, y: 840, width: 80, height: 120 } });
+  // The actions are told beside the Marks, a click by its press.
+  expect(actions).toEqual([
+    { type: 'click', t: 1.5, frame: 90, end: 1.6, at: { x: 1440, y: 900 }, box: { x: 1400, y: 840, width: 80, height: 120 } },
+    { type: 'type', t: 1.7, frame: 102, end: 1.9, keys: [1.7, 1.9], box: { x: 1400, y: 840, width: 80, height: 120 } },
+  ]);
   // A shot on the box puts its middle in the middle of the Final, as large as the shot zooms.
-  const [, zoomed] = told({ ...plate, camera: { maxZoom: 3 } }, [{ t: 7, zoom: 2, box, tab: 0 }]);
+  const { marks: [, zoomed] } = told({ ...plate, camera: { maxZoom: 3 } }, [{ t: 7, zoom: 2, box, tab: 0 }]);
   expect(zoomed.box.width).toBeCloseTo(160, 0);
   expect(zoomed.box.x + zoomed.box.width / 2).toBeCloseTo(1440, 0);
   expect(zoomed.box.y + zoomed.box.height / 2).toBeCloseTo(900, 0);
-  expect(marksInFinal({ ...timeline, events: [] }, withDefaults({}), timeMap([], 14))).toEqual([]);
+  expect(marksInFinal({ ...timeline, events: timeline.events.slice(2) }, withDefaults({}), timeMap([], 14))).toEqual({ marks: [], actions: [] });
 });
 
 // A Take of one 1440×900 Tab with the pointer resting mid-page, `duration` Source seconds long, and the

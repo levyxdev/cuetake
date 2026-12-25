@@ -32,7 +32,7 @@ export async function run(d) {
 
 | Field | Meaning |
 | --- | --- |
-| `viewport` | CSS pixels, even numbers. Defaults to the Look's viewport, else 1440×900. |
+| `viewport` | CSS pixels, even numbers. Defaults to the Look's viewport, else 1440×900. A phone is 390×844; a page under 500 px wide has to stay in one tab. |
 | `capture.fps` | 30 or 60. |
 | `capture.resolutionScale` | 1 to 3 device pixels per CSS pixel, so zoomed text stays sharp. Default 2, or 1 where `doctor` finds no GPU. Choose 3 only for a page that mostly holds still. When `record` warns that the browser fell behind, lower it a step. |
 | `director.speed` | Scales how fast the Director moves, pauses and types; `1.25` is a quarter faster. |
@@ -68,7 +68,7 @@ Every action takes `focus: false` to keep the camera wide for it ([directing.md]
 | `drag({x,y}, {x,y}, { duration, via })` | Glide to the start, press, move slowly, release. `via: [{ x, y, hold }]` lists points on the way. Those without `hold` are passed in one smooth stroke, so a few points draw a curve, a signature or a doodle; one with `hold`, ms or a function to run meanwhile, is a stop, such as a wrong spot first. `duration` is each stroke's, from stop to stop. |
 | `scroll(locator, { block, inline, duration, within })` | Scroll until the element shows; returns its box. See Scrolling. |
 | `focus(locator \| box, { at, for, zoom })` | A camera shot on an element or a box ([directing.md](directing.md), Shots). Resolves to the shot, which has `end()`. |
-| `mark(name, locator \| box)` | Name this moment, and the box when given, for animation to start from: the verification report gives it in the Final's seconds and pixels ([film.md](film.md)). It moves nothing. |
+| `mark(name, locator \| box)` | Name this moment, once per name, and the box when given, for animation to start from: the verification report gives it in the Final's seconds and pixels ([film.md](film.md)). It moves nothing. |
 | `say(id, text?)` | Start a Narration Line; its `word(text)` waits until the voice reaches that text ([narration.md](narration.md)). |
 | `fastForward(fn, { rate = 4, badge })` | Run `fn`, a function that waits on the page, such as `() => reply.waitFor()`, and return its result. The Final plays that span `rate` times faster. `badge: true` or `false` forces the fast-forward badge on or off. |
 | `mask(locator, { effect, text, ... })` | Blur, cover, spotlight or highlight an element. Resolves to the Mask, which has `end()`. See Masks. |

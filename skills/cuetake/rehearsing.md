@@ -4,7 +4,7 @@ A Rehearsal is the Scenario played on a page held open for you, in the browser, 
 
 ## Build the path
 
-1. Write the `.mjs` file with its `config`, and `prepare` when the page needs one. Leave `run` out.
+1. Write the `.mjs` file with its `config`, and `prepare` when the page needs one: one that shows a loading screen first needs the wait for its first real element there. Leave `run` out.
 2. `rehearse <scenario.mjs>` opens the page, lists its elements and holds it. Pass the flags you will record with: `--auth-profile`, `--look`, `--narration`.
 3. Walk the story one action at a time with `step`. Each step that works is added to `run`, above the line `// cuetake step adds here`, and prints what it changed:
 
@@ -18,7 +18,7 @@ A Rehearsal is the Scenario played on a page held open for you, in the browser, 
    - `ref('e12')` is the element listed as `[ref=e12]`. The Scenario gets the locator that picks it out alone. When that locator holds something that will differ next time, such as a count or a date, write your own.
    - End each step on the wait for what it brought, as above. That wait is what keeps the next action from running early.
    - A step sees the file's imports and helpers, and `d.page` is the Tab in front. A `const` lasts for its own step.
-   - `return` reads the page and adds nothing: `return await d.page.getByRole('status').textContent()`. `--try` runs an action without adding it.
+   - `return` reads the page and adds nothing: `return await d.page.getByRole('status').textContent()`. `--try` runs an action without adding it, which is how to look around a product before its path is known.
    - `tree <scenario.mjs>` lists the elements again; the command also names a screenshot of the page.
 4. Add to `run` what the viewer needs: pacing, shots, Lines, Masks, the checks of each reveal and the evidence it returns ([directing.md](directing.md)).
 5. `rehearse` again. It plays the whole Scenario from the start page, which finds the step that worked only because of what you tried before it.

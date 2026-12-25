@@ -19,7 +19,7 @@ What happens on the page is fixed at Capture. Everything else lives in `edit.jso
   final.mp4           Final
   loop.mp4/.gif       Loop, when the Edit names a `loop`
   render.json         What the last Render did, in Final seconds
-  verification.json   The verification report: warnings, `deadTime`, `marks`, how the camera did
+  verification.json   The verification report: warnings, `deadTime`, `marks` and `actions`, how the camera did
 ```
 
 Times in `edit.json` and `timeline.json` are Source seconds, from the start of Capture. Times in `render.json` and the verification report are Final seconds: fast-forwards and a Start card shift them. Boxes are CSS pixels of their Tab, or Desktop points for an App.

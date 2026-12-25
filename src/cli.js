@@ -7,7 +7,7 @@ import { ensureHome } from './home.js';
 import { BUILTINS, BUILTIN_DIR } from './styles.js';
 import { doctor, installBrowser } from './environment.js';
 import { uninstall } from './uninstall.js';
-import { filmMusic, filmMaster, reviewFilm } from './film.js';
+import { filmBeats, filmMusic, filmMaster, reviewFilm } from './film.js';
 import { login } from './auth.js';
 import { extractFrame, closeRenderBrowser } from './render.js';
 import { appTree } from './app-capture.js';
@@ -39,6 +39,7 @@ const help = `CueTake ${pkg.version} — browser demos directed by code
   cuetake look apply <name|file.json> <take-directory>
   cuetake look rm <name> [--global]
   cuetake styles
+  cuetake film beats <music>
   cuetake film music <cues.json> --out <bed.wav>
   cuetake film master <mix.wav> --out <master.wav> [--fade <seconds>]
   cuetake film review <video> [--cues <cues.json>] [--out <directory>]
@@ -92,6 +93,9 @@ A Look is a take's reusable styling, with the files it draws with. Looks are sav
   user Home with --global; a project Look hides a user Look with the same name, and both hide the Looks
   that come with CueTake, such as vertical and plate, which rm refuses to remove. list names the code
   each Look runs. apply rewrites edit.json and copies files into styles/.
+film beats prints the clock of music with a steady tempo: bpm, beat and firstBar in seconds, the level of each bar
+  of four beats under the loudest, and changes, where the music changes most. sure is true for a loop, which
+  starts on the first beat of a bar; otherwise firstBar is a guess.
 film music cuts and shapes a Film's music as the cue list's music says: { file, from, gain, parts }, the file
   relative to the cue list, each part { t, gain, silent, lowpass, over } holding from t seconds on.
 film master brings a mix to -14 LUFS with peaks under -1 dBTP and fades its end, over 1.2 s unless --fade says.
@@ -137,6 +141,7 @@ try {
   else if (command === 'look' && target === 'save' && positionals[3]) print(await saveLookFromTake(positionals[2], positionals[3], { global: values.global, replace: values.replace }));
   else if (command === 'look' && target === 'apply' && positionals[3]) print(await applyLookToTake(positionals[2], positionals[3]));
   else if (command === 'look' && target === 'rm' && positionals[2]) print(await removeLook(positionals[2], { global: values.global }));
+  else if (command === 'film' && target === 'beats' && positionals[2]) print(await filmBeats(positionals[2]));
   else if (command === 'film' && target === 'music' && positionals[2] && values.out) print(await filmMusic(positionals[2], values.out));
   else if (command === 'film' && target === 'master' && positionals[2] && values.out) print(await filmMaster(positionals[2], values.out, { fade: values.fade === undefined ? undefined : Number(values.fade) }));
   else if (command === 'film' && target === 'review' && positionals[2]) { const result = await reviewFilm(positionals[2], { cues: values.cues, out: values.out }); print(result); if (!result.ok) process.exitCode = 1; }

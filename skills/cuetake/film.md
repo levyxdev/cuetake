@@ -15,7 +15,7 @@ export DO_NOT_TRACK=1
 npx -y hyperframes@<version> init film --example blank --resolution portrait --non-interactive --skip-skills
 ```
 
-Portrait is for feeds, landscape for YouTube or a website. When the user names no place, plan both from the start, as *Both shapes* below says, and build the portrait one first. `npx hyperframes docs data-attributes`, `docs compositions` and `docs audio` hold the format. When the user has HyperFrames' own skill, read it too.
+Portrait is for feeds, landscape for YouTube or a website. When the user names no place, plan both from the start, as *Both shapes* below says, and build the portrait one first. `npx hyperframes docs data-attributes`, `docs compositions` and `docs audio` hold the format; this guide replaces the workflow and the installs that the project's own `AGENTS.md` asks for. When the user has HyperFrames' own skill, read it too.
 
 ## 2. Agree on the story
 
@@ -46,7 +46,7 @@ In it, write the shots as a table: beats, picture, words, sound, what stays on s
 - **Drawn**: type, shapes, or the product's own art in motion.
 - **Both**: animation that starts from something in a Plate, or lands on it. This is what CueTake is for: a button, a card or a character leaves the real page from the exact place it was in.
 
-The subject of a shot fills at least 40% of the frame's height or width. Show the whole page once or twice, to say where we are; play each action close, at 1.5 to 2 times that size.
+The subject of a shot fills at least 40% of the frame's height or width. Show the whole page once or twice, to say where we are; play each action close, at 1.5 to 2 times that size. Where the subject is as wide as the page, as a table row is on a phone, move along it from the name to the amount, or let a drawn copy of the amount leave the row and grow.
 
 Give the user the table when they want to approve it; otherwise go on.
 
@@ -59,9 +59,11 @@ One short Scenario per shot, so one shot can be recorded again alone; actions th
 | `plate` | 1920×1080 | 3840×2160 |
 | `plate-vertical` | 540×960 | 1080×1920 |
 
-For another `viewport`, set `output` to twice its size, so the page is not scaled. A desktop page goes into a vertical Film as a landscape Plate, cropped or moved over in the composition: a page 540 px wide shows its phone layout.
+For another `viewport`, set `output` to twice its size, so the page is not scaled. For a vertical Film of a product with a phone layout, record that: `viewport: { width: 390, height: 844 }`, `capture.resolutionScale: 3`, an `output` three times the viewport, and `cursor: { draw: 'dot' }` for a finger. A product without one goes in as a landscape Plate, cropped or moved over in the composition.
 
-**Marks.** `d.mark(name, target)` names a moment, with the box of a locator, or a box `{ x, y, width, height }` in CSS pixels where there is no element. The verification report lists each Mark in the Final's seconds, frames and pixels:
+**The same data in every Plate.** Open the page twice before you record. Where names or numbers differ, fix them in `prepare`: import the same data, or seed `Math.random` before the page loads, in its worker's script too when they are made there (`page.context().route`), and throw when an amount you count on is not there.
+
+**Marks.** `d.mark(name, target)` names a moment, with the box of a locator, or a box `{ x, y, width, height }` in CSS pixels where there is no element. The verification report lists each Mark in the Final's seconds, frames and pixels, and beside `marks` the `actions`, each click, drag, typing and Shortcut the same way. An action's `t` is the press itself, which is what a cut or a sound goes on, and `keys` holds the time of every key typed:
 
 ```json
 "marks": [{ "name": "stuck", "t": 6.977, "frame": 419, "box": { "x": 172.4, "y": 882.2, "width": 601.4, "height": 400.8 } }]
@@ -89,7 +91,7 @@ Start each level or state in `prepare`, so a shot opens where it matters. A page
 
 ## 5. Build on one clock
 
-Everything is timed in beats of the music. `npx hyperframes beats <music> --json` gives the tempo and the beats; fit one period and offset to them, and derive every time from a beat's number. `film.mjs` holds that clock, the shots and the cue list, and writes both `film/index.html` and `film/cues.json`, so moving a shot moves its sound. The cue list also tells CueTake where the beats and the seams are, and what the music does:
+Everything is timed in beats of the music. `cuetake film beats <music>` gives the beat, the first bar, and how loud each bar is, so you can see where a part enters or leaves; derive every time from a beat's number. Where it says `sure: false`, the bars are a guess: set beat 0 on a moment in `changes`. End on a whole number of frames. `film.mjs` holds that clock, the shots and the cue list, and writes both `film/index.html` and `film/cues.json`, so moving a shot moves its sound. The cue list also tells CueTake where the beats and the seams are, and what the music does:
 
 ```json
 { "duration": 33.14, "beat": 0.5714, "offset": 0, "seams": [4.6, 10.29],
@@ -115,6 +117,7 @@ Everything is timed in beats of the music. `npx hyperframes beats <music> --json
 ```
 
 - One paused timeline, registered under the composition's id. Motion comes from it alone: no timers, `Date.now()` or `Math.random()`, and no `play()` or `seek()` on media.
+- A wrapper that holds a video has no `data-start` of its own, which would shift the video in the render alone: show and hide it from the timeline.
 - Use `fromTo`, so a frame drawn out of order is right. `z-index` decides what lies above. Give the root an opaque color.
 - Fonts and images are files in the project. Use the product's own typeface, colors and art.
 
@@ -126,9 +129,16 @@ const look = (cx, cy, z) => ({ x: 960 - cx * z, y: 540 - cy * z, scale: z });   
 tl.fromTo('#stage', look(640, 360, 1.5), { ...look(642, 455, 2.5), duration: .7, ease: 'power3.inOut' }, 8.5);
 ```
 
-Frame each stop so that no half toolbar, hint or cursor hangs in at an edge. What must keep its colors over a ground that changes goes in a second layer above it, moved by the same tweens.
+Frame each stop so that no half toolbar, hint or cursor hangs in at an edge, and give the stage a ground of the page's own color for where the camera sees past its end. What must keep its colors over a ground that changes goes in a second layer above it, moved by the same tweens.
 
-**Footage at a beat.** To put the moment `m` of a Plate on beat `b`, start the clip at `s` and set `data-media-start` to `m - (b - s)`. To carry a cut-out from a Mark, give it the Mark's box as its place at that beat, under the Plate's own zoom, and let it leave from there.
+**Footage at a beat.** A Plate's actions land on beats when you say which second of it plays on which beat, and let each stretch between two of them be a clip at its own rate. `null` is a jump cut, for the waits:
+
+```js
+const knots = [[20, 2.05], [21, 2.84], [22.5, 3.92], null, [22.5, 4.45], [24, 5.72]];   // [beat, second of the Plate]
+const clips = knots.slice(1).flatMap((to, i) => { const from = knots[i]; return from && to ? [{ start: B(from[0]), duration: B(to[0]) - B(from[0]), mediaStart: from[1], rate: (to[1] - from[1]) / (B(to[0]) - B(from[0])) }] : []; });
+```
+
+A rate of 0.7 to 2 still looks like a person's hand. Look at 60 fps around each jump: a page may flash an old state for a few frames as a dialog closes. To carry a cut-out from a Mark, give it the Mark's box as its place at that beat, under the Plate's own zoom, and let it leave from there.
 
 **Motion.**
 
@@ -138,7 +148,7 @@ Frame each stop so that no half toolbar, hint or cursor hangs in at an edge. Wha
 
 **Seams.** One thing stays on screen through each seam, in place or moving to its new place, while the rest leaves: a word, a card, a character, the cursor. The next shot grows from it. And each transition has a cause in the picture: a zoom into the thing that becomes the next world, a color flooding out of what was pressed, a whip in the direction of the drag, the same gesture matched across two Plates. Use three to five kinds, and let what leaves and what arrives move the same way at the same speed. Never crossfade two worlds. Going from a Plate to its cut-outs, show them all on one frame, then fade the page behind them. Hide a world once the next one covers it.
 
-**A vertical feed** covers the edges: keep words and faces within y 290 to 1250 and x 90 to 890 where you can, and nothing to read under 28 px. About five words a line.
+**A vertical feed** covers the edges: keep what must be read, the claims, names, amounts and the address, within y 290 to 1250 and x 90 to 890, and nothing to read under 28 px. One huge word may run wider. About five words a line.
 
 **Both shapes** share the story, the clock, the Plates and the mix; the camera and the words are placed for each. Let `film.mjs` build a page per shape from one function, with a value for each where they differ. The second page goes in `film/compositions/`, its assets under `../assets/`, and renders with `-c compositions/vertical.html`; `check` reads `index.html` alone, so look at the second one's sheets with more care:
 
@@ -157,7 +167,7 @@ Music carries the Film and acts the story: held back or muffled in the tension, 
 ## 7. Check, then show
 
 1. `npx hyperframes check --json` until it has no errors; read each warning and fix what is real.
-2. Render a draft (`render -q draft -f 30`) and run `cuetake film review draft.mp4 --cues film/cues.json`. It lays out a frame every half beat, a strip across each seam and the cover, and prints what is wrong in numbers: length, loudness, a black opening. Look at every sheet. Write each problem as `beat · where · problem → change`, and fix first what stops a stranger from following: name every object as they would, and look for what is covered, cut off, on the list of what the Film must not be, or too small to read. A cell of a landscape sheet is about as large as the Film on a phone held upright. Read the words alone, then the pictures alone. A second round after the fixes finds what the first hid.
+2. Look at single moments as you build with `npx hyperframes snapshot --at 1.5,4.3`, which takes seconds. Then render a draft (`render -q draft -f 30`) and run `cuetake film review draft.mp4 --cues film/cues.json`. It lays out a frame every half beat, a strip across each seam and the cover, and prints what is wrong in numbers: length, loudness, a black opening. Look at every sheet. Write each problem as `beat · where · problem → change`, and fix first what stops a stranger from following: name every object as they would, and look for what is covered, cut off, on the list of what the Film must not be, or too small to read. A cell of a landscape sheet is about as large as the Film on a phone held upright. Read the words alone, then the pictures alone. A second round after the fixes finds what the first hid.
 3. On the strips, look at the frames just before, inside and after every seam: that is where a stray edge, a flash or a jump hides. `still` and `silent` in the report are spans to answer for: a hold you meant, or a hole.
 4. Render at full quality: `render -q delivery -f 60 --video-frame-format png -o ../<name>.mp4`. Review it too; `ok` must be true.
 5. Give the user the video in each shape, `cover.png` and one to three sentences to post with it, and say for each shot what kind it is, so their notes can name one. Say which shot is the weakest, and what you measured but could not hear. For a product that is not theirs, say that the Film is unofficial.

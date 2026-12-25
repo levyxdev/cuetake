@@ -948,6 +948,32 @@ export async function run(d) {
   }
 }, 60_000);
 
+test('a page as narrow as a phone, which no browser window is, fills its Source and sees no opener', async () => {
+  const server = createServer((request, response) => {
+    response.setHeader('content-type', 'text/html');
+    response.end('<body style="margin:0;height:100vh;box-sizing:border-box;border:10px solid rgb(220,30,30)"></body>');
+  });
+  await new Promise(done => server.listen(0, done));
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-phone-')), browser = testBrowser();
+  try {
+    const config = { name: 'phone', url: `http://127.0.0.1:${server.address().port}/`, look: 'plate-vertical', viewport: { width: 390, height: 844 }, output: { width: 780, height: 1688 }, capture: { fps: 30 }, cursor: false };
+    await fs.writeFile(join(dir, 'phone.mjs'), `export const config = ${JSON.stringify(config)};
+export async function run(d) {
+  await d.wait(500);
+  if (await d.page.evaluate(() => innerWidth !== 390 || innerHeight !== 844 || window.opener)) throw new Error('not a phone page of its own');
+}
+`);
+    const take = join(dir, 'take'), { verification } = await recordScenario(join(dir, 'phone.mjs'), take);
+    expect(verification.warnings).toEqual([]);
+    const pixels = await pixelsAt(browser, await extractFrame(join(take, 'final.mp4'), 0.4), [[8, 844], [771, 844], [390, 8], [390, 1679], [390, 844]]);
+    expect(pixels.map(([r, g]) => r > 180 && g < 80 ? 'edge' : 'page')).toEqual(['edge', 'edge', 'edge', 'edge', 'page']);
+  } finally {
+    await browser.close();
+    server.close();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}, 60_000);
+
 test('a click returns before the page it loads commits, so a fast-forward after it covers a slow load and shortens the Final', async () => {
   // The server takes 2 s to answer for /slow.
   const server = createServer((request, response) => {

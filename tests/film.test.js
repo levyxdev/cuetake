@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { filmMaster, filmMusic, musicFilter, reviewFilm, sheetGrid } from '../src/film.js';
+import { filmBeats, filmMaster, filmMusic, musicFilter, reviewFilm, sheetGrid } from '../src/film.js';
 
 const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-film-test-'));
 afterAll(() => fs.rm(dir, { recursive: true, force: true }));
@@ -33,6 +33,21 @@ withFfmpeg('music is cut to the Film, silent, muffled and turned down where its 
   expect(level(out, 3.7)).toBeCloseTo(open - 12, 0);
   expect(level(out, 4.7, 0.2)).toBeCloseTo(open - 12, 0);
   expect(ffmpeg('-i', out, '-f', 'null', '-')).toContain('Duration: 00:00:05.00');
+});
+
+withFfmpeg('the clock of music is its tempo and, in a loop, its bars; of a cut piece the bars are a guess', async () => {
+  const loop = join(dir, 'loop.wav'), cut = join(dir, 'cut.wav');
+  // A kick on each beat at 124 bpm and a hat between beats, 64 beats long; a chord enters after 32.
+  const beat = 60 / 124;
+  ffmpeg('-f', 'lavfi', '-i', `aevalsrc='0.7*sin(2*PI*60*t)*exp(-25*mod(t,${beat}))+0.15*(random(0)*2-1)*exp(-60*mod(t+${beat / 2},${beat}))+0.2*sin(2*PI*440*t)*gte(t,${32 * beat})':d=${64 * beat}:s=44100`, loop);
+  const whole = await filmBeats(loop);
+  expect(whole).toMatchObject({ bpm: 124, beat: 0.48387, firstBar: 0, sure: true });
+  expect(whole.bars).toHaveLength(16);
+  expect(whole.changes).toEqual([expect.closeTo(32 * beat, 1)]);
+  ffmpeg('-ss', '0.3', '-t', '25', '-i', loop, cut);
+  const part = await filmBeats(cut), off = (part.firstBar + 0.3) / beat;
+  expect(part).toMatchObject({ bpm: 124, sure: false });
+  expect(Math.abs(off - Math.round(off))).toBeLessThan(0.1);
 });
 
 withFfmpeg('a master plays at -14 LUFS under its peak, and never replaces the mix', async () => {
