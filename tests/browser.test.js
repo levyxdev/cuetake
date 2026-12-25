@@ -1433,6 +1433,21 @@ test('d.focus on a locator of a Tab behind fails naming the fix, and a shot on a
   } finally { await cleanup(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 60_000);
 
+test('a file the render page cannot read ends its task with an error that names it, rather than leaving the page to wait', async () => {
+  const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-unread-')), browser = testBrowser();
+  try {
+    const source = join(dir, 'source.webm'), timeline = { viewport: { width: 320, height: 240 }, duration: 0.5 };
+    await fs.writeFile(source, await syntheticSource(browser, 0.5));
+    const preview = (path, edit) => composePreview({ sources: [path], timeline, at: 0.2, tiles: [{ name: 'current', ...edit }], files: edit.files });
+    // Bun's `rejects` holds up Playwright for seconds here, so the error is caught instead.
+    const messageOf = task => task.then(() => null, error => error.message);
+    expect(await messageOf(extractFrame(join(dir, 'gone.mp4'), 0))).toBe(`${join(dir, 'gone.mp4')} is missing`);
+    expect(await messageOf(inspectFinal(source, [{ id: 'a', path: join(dir, 'gone.wav') }]))).toBe(`${join(dir, 'gone.wav')} is missing`);
+    expect(await messageOf(preview(join(dir, 'gone.webm'), forRender(bare(), dir)))).toBe(`${join(dir, 'gone.webm')} is missing`);
+    expect(await messageOf(preview(source, forRender(bare({ frame: { background: [{ shader: 'gone.glsl' }] } }), dir)))).toBe(`${join(dir, 'gone.glsl')} is missing`);
+  } finally { await browser.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 30_000);
+
 test('Render maps CSS camera targets onto the 2× Source and holds the last frame to the Take duration', async () => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-render-'));
   const browser = testBrowser();

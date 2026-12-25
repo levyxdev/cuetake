@@ -288,8 +288,21 @@ export function desktopTimelineOf({ apps, viewport, scale }, stopped, notes) {
   };
 }
 
-/** The Source of each of a Take's Tabs, by Tab id. */
-const sourcesOf = (dir, timeline) => Object.fromEntries(timeline.tabs.map(tab => [tab.id, join(dir, `source-${tab.id}.mp4`)]));
+const exists = path => fs.access(path).then(() => true, () => false);
+
+/** The Source of each of a Take's Tabs, by Tab id; one that is missing stops here, before any Render. */
+async function sourcesOf(dir, timeline) {
+  const sources = Object.fromEntries(timeline.tabs.map(tab => [tab.id, join(dir, `source-${tab.id}.mp4`)]));
+  for (const path of Object.values(sources)) if (!await exists(path)) throw new Error(`${path} is missing, and only Capture writes it: record the Scenario again with cuetake record`);
+  return sources;
+}
+
+/** The Take's Final; without one, the error says what writes it: Render, or a new Take when Capture never finished. */
+export async function finalOf(directory) {
+  const dir = resolve(directory), final = join(dir, 'final.mp4');
+  if (await exists(final)) return final;
+  throw new Error(`${final} is missing: ${await exists(join(dir, 'edit.json')) ? `write it with cuetake render ${dir}` : 'the folder holds no finished Capture to render, so record the Scenario with cuetake record'}`);
+}
 
 /**
  * Refuses what does not apply to an App: an Auth profile, since the App runs with the user's own login
@@ -658,7 +671,7 @@ export async function previewTake(directory, refs = [], { at } = {}) {
   const tiles = [{ name: 'current', edit }, ...looks.map(look => ({ name: look.name, edit: applyLook(edit, resolvedLook(look), host) }))];
   // Each tile's own Narration, so its rows follow that tile's output and subtitles.
   const files = {}, shown = tiles.map(({ name, edit }) => ({ name, edit: forRender(atShortSide(edit, 1080), dir, files).edit, narration: narrationForRender(edit, narration, dir) }));
-  const png = await composePreview({ sources: sourcesOf(dir, timeline), timeline, at, tiles: shown, files });
+  const png = await composePreview({ sources: await sourcesOf(dir, timeline), timeline, at, tiles: shown, files });
   const preview = join(dir, 'preview.png');
   await fs.writeFile(preview, png);
   return { preview, at: at ?? 'end, camera wide', tiles: tiles.map(({ name, edit }) => ({ name, summary: summarize(lookFromEdit(edit)) })) };
@@ -703,13 +716,13 @@ const pendingPath = (dir, file) => join(dir, file.replace(/(\.\w+)$/, '.pending$
 export async function renderTake(directory) {
   const dir = resolve(directory);
   const { project, timeline, edit, narration } = await loadTake(dir);
-  const spoken = narrationForRender(edit, narration, dir), plan = plannedLoop(edit, timeline.duration);
+  const spoken = narrationForRender(edit, narration, dir), plan = plannedLoop(edit, timeline.duration), sources = await sourcesOf(dir, timeline);
   // The Final and each Loop file go to temporary names, and take their own only once all are written, so a
   // failure keeps the last complete Render whole, its files and render.json together.
   const pending = [{ file: 'final.mp4', path: pendingPath(dir, 'final.mp4') }, ...(plan?.outputs ?? []).map(({ file }) => ({ file, path: pendingPath(dir, file) }))];
   try {
-    const render = await renderFinal({ sources: sourcesOf(dir, timeline), finalPath: pending[0].path, timeline, ...forRender(edit, dir), narration: spoken });
-    const written = plan ? await renderLoop({ sources: sourcesOf(dir, timeline), timeline, ...forRender(edit, dir), plan, paths: Object.fromEntries(plan.outputs.map(({ format, file }) => [format, pendingPath(dir, file)])) }) : [];
+    const render = await renderFinal({ sources, finalPath: pending[0].path, timeline, ...forRender(edit, dir), narration: spoken });
+    const written = plan ? await renderLoop({ sources, timeline, ...forRender(edit, dir), plan, paths: Object.fromEntries(plan.outputs.map(({ format, file }) => [format, pendingPath(dir, file)])) }) : [];
     for (const { file, path } of pending) await fs.rename(path, join(dir, file));
     // A Loop, or a format of one, the Edit no longer asks for is removed.
     const kept = new Set(pending.map(({ file }) => file));
@@ -846,7 +859,7 @@ export async function verifyTake(directory) {
   const dir = resolve(directory);
   const { project, config, timeline, edit, narration } = await loadTake(dir);
   const spoken = narrationForRender(edit, narration, dir);
-  const media = await inspectFinal(join(dir, 'final.mp4'), spoken?.lines ?? []);
+  const media = await inspectFinal(await finalOf(dir), spoken?.lines ?? []);
   const { fps } = edit.output;
   // Each Line in Final time, as long as its measured audio; one whose audio does not decode is left out. The
   // Final opens with its Start card and runs on after the Take for its End card, each holding until its Lines end.

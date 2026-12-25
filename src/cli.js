@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
 import pkg from '../package.json' with { type: 'json' };
-import { recordScenario, renderTake, verifyTake, previewTake, applyLookToTake, saveLookFromTake, importNarration } from './pipeline.js';
+import { recordScenario, renderTake, verifyTake, previewTake, applyLookToTake, saveLookFromTake, importNarration, finalOf } from './pipeline.js';
 import { listLooks, removeLook } from './look.js';
 import { ensureHome } from './home.js';
 import { BUILTINS, BUILTIN_DIR } from './styles.js';
@@ -133,7 +133,7 @@ try {
   else if (command === 'verify' && target) console.log(JSON.stringify(await verifyTake(target), null, 2));
   else if (command === 'frame' && target && positionals[2]) {
     const out = resolve(values.out || join(target, `frame-${positionals[2]}s.png`));
-    await writeFile(out, await extractFrame(join(target, 'final.mp4'), Number(positionals[2])));
+    await writeFile(out, await extractFrame(await finalOf(target), Number(positionals[2])));
     console.log(out);
   }
   else if (command === 'login' && target && positionals[2]) console.log(JSON.stringify(await login(positionals[2], target), null, 2));

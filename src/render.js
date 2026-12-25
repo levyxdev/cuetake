@@ -85,13 +85,21 @@ export async function closeRenderBrowser() {
 /**
  * Opens the render page with `files` ({ name: path }) readable and `writable` ({ name: handle }) writable;
  * `what` names the task, such as `inspecting final.mp4`, for the error should the browser close during it.
+ * A file that cannot be read or written ends the task with an error: the page would wait for it for ever.
  */
 async function withRenderPage({ files = {}, writable = {}, what }, task) {
   const browser = await renderBrowser(), context = await browser.newContext();
   const blocked = [];
-  let lastRead = null;
+  let lastRead = null, fail;
+  const failed = new Promise((_, reject) => { fail = reject; });
+  // A request can fail while no task waits on it, such as one the page makes as it closes.
+  failed.catch(() => {});
   /** Serves the page files, `files` and `own` ({ path: { body, type } }) on ORIGIN, and refuses every other request. */
-  const serve = (own = {}) => async route => {
+  const serve = (own = {}) => route => answer(route, own).catch(error => {
+    fail(error.code === 'ENOENT' ? new Error(`${error.path} is missing`) : error);
+    return route.abort().catch(() => {});
+  });
+  const answer = async (route, own) => {
     const url = new URL(route.request().url());
     if (url.origin !== ORIGIN) { blocked.push(url.href); return route.abort('blockedbyclient'); }
     const { pathname, searchParams } = url;
@@ -123,7 +131,7 @@ async function withRenderPage({ files = {}, writable = {}, what }, task) {
     });
     await page.goto(`${ORIGIN}/render.html`);
     await page.waitForFunction(() => window.cuetakeRender, null, { timeout: 15_000 }).catch(() => { throw new Error(`Render page failed to load: ${errors.join('; ')}`); });
-    const result = await task(page).catch(error => {
+    const result = await Promise.race([task(page), failed]).catch(error => {
       if (!browser.isConnected() || page.isClosed() || crashed) throw closed(what, { crashed, lastRead });
       throw offline(fromPage(error), blocked);
     });
