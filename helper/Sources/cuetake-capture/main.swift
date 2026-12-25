@@ -1,9 +1,12 @@
-// cuetake-capture: records a Desktop of macOS Apps for CueTake (ADR 0009). The Node CLI runs it as a
-// child process and talks to it in JSON lines over stdio; it never prompts for a permission.
+// cuetake-capture: records a Desktop of macOS Apps (ADR 0009), or an iOS App in the Simulator (ADR 0026), for
+// CueTake. The Node CLI runs it as a child process and talks to it in JSON lines over stdio; it never
+// prompts for a permission.
 //
 //   cuetake-capture preflight   Prints which grants the responsible process holds, without prompting.
 //   cuetake-capture record      Reads a request line, starts the App, then follows `start` and `stop`.
 //   cuetake-capture tree <app>  Prints the Accessibility tree of a running App, for writing a Scenario.
+//   cuetake-capture simulator   Reads a request line, then records a device of the iOS Simulator as `record` does Apps.
+//   cuetake-capture simulator-tree <device> <developer>  Prints the tree of the App in front on that device.
 //
 // Coordinates: global points have a top-left origin on the primary display; the Desktop's own points
 // count from its top-left corner and play the role of CSS pixels; backing pixels are the Source's.
@@ -35,7 +38,11 @@ case "record":
   Recorder.main()
 case "tree" where CommandLine.arguments.count == 3:
   MainActor.assumeIsolated { printTree(CommandLine.arguments[2]) }
+case "simulator":
+  SimulatorRecorder.main()
+case "simulator-tree" where CommandLine.arguments.count == 4:
+  MainActor.assumeIsolated { printSimulatorTree(CommandLine.arguments[2], CommandLine.arguments[3]) }
 default:
-  FileHandle.standardError.write("usage: cuetake-capture preflight | record | tree <app>\n".data(using: .utf8)!)
+  FileHandle.standardError.write("usage: cuetake-capture preflight | record | tree <app> | simulator | simulator-tree <device> <developer>\n".data(using: .utf8)!)
   exit(64)
 }

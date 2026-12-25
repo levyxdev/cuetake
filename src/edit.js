@@ -234,7 +234,8 @@ export function addressBar(config, timeline) {
  */
 export function createEdit(config, timeline, focus, wide = []) {
   return withDefaults({
-    cursor: config.cursor, clickEffect: config.clickEffect, clickSound: config.clickSound, keycaps: config.keycaps, subtitles: config.subtitles, fastForwardBadge: config.fastForwardBadge, output: { ...config.output, fps: config.capture.fps },
+    // A finger presses the screen of an App in the Simulator, unless the config draws the Cursor itself.
+    cursor: config.app?.simulator && !(isObject(config.cursor) && namesDrawing(config.cursor)) && config.cursor !== false ? { draw: 'dot', ...config.cursor } : config.cursor, clickEffect: config.clickEffect, clickSound: config.clickSound, keycaps: config.keycaps, subtitles: config.subtitles, fastForwardBadge: config.fastForwardBadge, output: { ...config.output, fps: config.capture.fps },
     // The browser chrome shows the host the page is on, unless the config names something else. A Take
     // of Apps shows the App's own windows, without chrome, unless the config names one (ADR 0009).
     frame: config.app ? { chrome: false, ...config.frame } : { ...config.frame, ...addressBar(config, timeline) },

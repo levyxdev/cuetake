@@ -84,12 +84,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
   /** The Apps' Sound (AppSound), recorded into the Source from macOS 14.2 on. */
   private var sound: AnyObject?
 
-  private let commands = AsyncStream<String> { continuation in
-    Thread.detachNewThread {
-      while let line = readLine() { continuation.yield(line.trimmingCharacters(in: .whitespaces)) }
-      continuation.finish()
-    }
-  }
+  private let commands = commandLines()
 
   @MainActor private func run() async {
     var lines = commands.makeAsyncIterator()
@@ -250,17 +245,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     config.queueDepth = 6
 
     let writer = try AVAssetWriter(outputURL: URL(fileURLWithPath: request.source), fileType: .mp4)
-    let pixels = config.width * config.height
-    let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
-      AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: config.width, AVVideoHeightKey: config.height,
-      AVVideoCompressionPropertiesKey: [
-        AVVideoAverageBitRateKey: min(80_000_000, max(8_000_000, pixels * request.fps / 6)),
-        AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
-        AVVideoExpectedSourceFrameRateKey: request.fps, AVVideoMaxKeyFrameIntervalKey: request.fps * 2,
-        AVVideoAllowFrameReorderingKey: false,
-      ],
-      AVVideoColorPropertiesKey: [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2, AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2, AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2],
-    ])
+    let input = AVAssetWriterInput(mediaType: .video, outputSettings: sourceSettings(width: config.width, height: config.height, fps: request.fps))
     input.expectsMediaDataInRealTime = true
     guard writer.canAdd(input) else { throw Refusal("capture", "The H.264 encoder cannot take \(config.width)×\(config.height)") }
     writer.add(input)
@@ -378,10 +363,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     writer.endSession(atSourceTime: end)
     await writer.finishWriting()
     if writer.status != .completed { throw Refusal("capture", "The Source was not written: \(writer.error?.localizedDescription ?? "unknown")") }
-    if let latest {
-      let context = CIContext()
-      try? context.writePNGRepresentation(of: CIImage(cvPixelBuffer: latest), to: URL(fileURLWithPath: request.poster), format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
-    }
+    if let latest { writePoster(latest, to: request.poster) }
     let windows = tracker?.track() ?? []
     await quitApp()
     return ["duration": (CMTimeGetSeconds(CMTimeSubtract(end, first)) * 1000).rounded() / 1000, "frames": times, "dropped": dropped,
@@ -412,10 +394,40 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
   }
 }
 
+/** How a Source is encoded: H.264 at a rate its size and frame rate ask for, without reordering, so each frame keeps its time. */
+func sourceSettings(width: Int, height: Int, fps: Int) -> [String: Any] {
+  [
+    AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
+    AVVideoCompressionPropertiesKey: [
+      AVVideoAverageBitRateKey: min(80_000_000, max(8_000_000, width * height * fps / 6)),
+      AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
+      AVVideoExpectedSourceFrameRateKey: fps, AVVideoMaxKeyFrameIntervalKey: fps * 2,
+      AVVideoAllowFrameReorderingKey: false,
+    ],
+    AVVideoColorPropertiesKey: [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2, AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2, AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2],
+  ]
+}
+
+/** Writes `pixels`, whose values are sRGB's, to `path` as a PNG, for the Take's poster. */
+func writePoster(_ pixels: CVPixelBuffer, to path: String) {
+  try? CIContext().writePNGRepresentation(of: CIImage(cvPixelBuffer: pixels, options: [.colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!]), to: URL(fileURLWithPath: path), format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
+}
+
+/** Lines the Node CLI writes to stdin, as they come, until it closes it. */
+func commandLines() -> AsyncStream<String> {
+  AsyncStream { continuation in
+    Thread.detachNewThread {
+      while let line = readLine() { continuation.yield(line.trimmingCharacters(in: .whitespaces)) }
+      continuation.finish()
+    }
+  }
+}
+
 /** A failure the Node CLI shows as it is. */
 struct Refusal: Error {
   let code: String, message: String
   init(_ code: String, _ message: String) { self.code = code; self.message = message }
 }
 
-private func rect(_ r: CGRect) -> [String: Double] { ["x": Double(r.minX), "y": Double(r.minY), "width": Double(r.width), "height": Double(r.height)] }
+/** A rectangle as JSON takes it. */
+func rect(_ r: CGRect) -> [String: Double] { ["x": Double(r.minX), "y": Double(r.minY), "width": Double(r.width), "height": Double(r.height)] }

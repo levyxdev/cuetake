@@ -12,6 +12,7 @@ import { FINISH, createDirector } from './director.js';
 import { createAppDirector } from './app-director.js';
 import { appLocators } from './app-locators.js';
 import { startDesktop } from './app-capture.js';
+import { startSimulator } from './simulator.js';
 import { desktopWarnings, windowOpenings } from './desktop.js';
 import { appChangeEvents } from './changes.js';
 import { collectTimeline } from './probe.js';
@@ -49,13 +50,14 @@ const MAX_SCALE = 3;
  * bundle id with its arguments, or a list of them sharing one Desktop), never both (ADR 0009). A page
  * without a `viewport` is captured at 1440×900; for Apps, the Scenario's `viewport` sets the Desktop's
  * size in points, and otherwise Capture decides it from the screen (`desktopFor`, ADR 0013): a Look's
- * viewport, shrunk to fit with its proportions, or the usable area.
+ * viewport, shrunk to fit with its proportions, or the usable area. An App with a `simulator`, the name or
+ * UDID of a device, is an iOS App that runs there, alone, on the device's own screen (ADR 0026).
  */
-const appSchema = z.object({ path: z.string().min(1), args: z.array(z.string()).default([]) }).strict();
+const appSchema = z.object({ path: z.string().min(1), args: z.array(z.string()).default([]), simulator: z.string().min(1).optional() }).strict();
 export const scenarioSchema = z.object({
   name: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
   url: z.string().url().refine(s => /^https?:/.test(s), 'Capture requires HTTP(S)').optional(),
-  app: z.union([appSchema, z.array(appSchema).min(1)]).optional(),
+  app: z.union([appSchema, z.array(appSchema).min(1).refine(apps => !apps.some(app => app.simulator), 'An App in the Simulator is recorded alone: name one App, not a list')]).optional(),
   viewport: z.object({ width: evenSize, height: evenSize }).optional(),
   capture: z.object({ fps: z.union([z.literal(30), z.literal(60)]).default(60), resolutionScale: z.number().int().min(1).max(MAX_SCALE).default(CAPTURE_SCALE) }).default({}),
   director: z.object({ speed: z.number().positive().default(1), seed: z.number().int().default(1) }).strict().default({}),
@@ -259,6 +261,8 @@ function setOff(events, aims) {
 
 /** The Apps a Scenario starts, as a list: `config.app` names one or several. */
 export const appsOf = config => [config.app].flat().filter(Boolean);
+/** Whether a Scenario records an iOS App in the Simulator (ADR 0026). */
+const inSimulator = config => Boolean(config.app?.simulator);
 
 /**
  * The Timeline of a Take of Apps (ADR 0009) from `take` (the Apps, the Desktop's size in points as the
@@ -267,7 +271,8 @@ export const appsOf = config => [config.app].flat().filter(Boolean);
  * element the Apps created or whose value or size changed, `changed`, and the frames of each masked
  * element, `watched`) and what the Director noted: its pointer path and
  * input, since the App shows none of its own, focus targets, Lines, fast-forwards, Holds (`hold`), masks, scrolls, where the Cursor is hidden and where the Apps are heard, the Dialogs and menus its windows show (desktop.js windowOpenings), and what each action changed (changes.js appChangeEvents). Input the Director did not make never enters it. The Take has one
- * Tab, its Desktop; positions are Desktop points.
+ * Tab, its Desktop; positions are Desktop points. An App in the Simulator fills its screen and has no
+ * windows, so Render draws its Source whole, as a page's.
  */
 export function desktopTimelineOf({ apps, viewport, scale }, stopped, notes) {
   // Each element a mask follows, with the boxes the helper read it at.
@@ -293,12 +298,14 @@ const sourcesOf = (dir, timeline) => Object.fromEntries(timeline.tabs.map(tab =>
 
 /**
  * Refuses what does not apply to an App: an Auth profile, since the App runs with the user's own login
- * and data; and a resolution scale, since the Desktop takes its display's (ADR 0009).
+ * and data; a resolution scale, since the Desktop takes its display's (ADR 0009); and, in the Simulator,
+ * the Scenario's `own` viewport, since the device has its screen.
  */
-function refuseForApp(given, options) {
+function refuseForApp(given, options, own) {
   if (options.authProfile) throw new Error('--auth-profile is for web pages: an App runs with the login and data it already has');
   if (given.capture?.resolutionScale !== undefined) throw new Error('capture.resolutionScale does not apply to an App: the Desktop records at the scale of the display it sits on');
   if (options.headed) throw new Error('--headed is for web pages: an App always shows on the screen');
+  if (inSimulator(given) && own?.viewport) throw new Error('viewport does not apply to an App in the Simulator: it records the whole screen of the device app.simulator names; name another device for another size');
 }
 
 /**
@@ -395,7 +402,7 @@ async function captureOnce(scenario, config, dir, { authState, headed, voiced, o
 }
 
 /**
- * Captures a Desktop of the Apps (ADR 0009) through the helper: source-0.mp4, capture.json and
+ * Captures a Desktop of the Apps (ADR 0009), or an App on the screen of a Simulator's device (ADR 0026), through the helper: source-0.mp4, capture.json and
  * poster.png in `dir`. The Desktop records at its display's scale, which `config.capture` then holds,
  * and at the size Capture decided (ADR 0013), which the Timeline holds as its viewport; the config keeps
  * the viewport asked for, if any: the Scenario's own, or with `fit` the Look's, which the Desktop fits.
@@ -404,9 +411,11 @@ async function captureOnce(scenario, config, dir, { authState, headed, voiced, o
  * Returns the Timeline, the Director's notes, the evidence, the Apps the user runs that it recorded, and whether it recorded their Sound.
  */
 async function captureApp(scenario, config, dir, { voiced, useRunning, fit }) {
-  const { fps } = config.capture, given = appsOf(config);
-  process.stderr.write(`CueTake ${useRunning ? 'records' : 'starts'} ${given.map(app => app.path).join(', ')}${useRunning ? ', as the user runs it where it is running' : ` and records ${given.length > 1 ? 'them' : 'it'}`}. Leave the Mac alone until the Take ends: the Scenario moves the real pointer and acts on the real ${given.length > 1 ? 'Apps' : 'App'} and their data.\n`);
-  const desktop = await startDesktop({ apps: given, viewport: config.viewport, fit, fps, source: join(dir, 'source-0.mp4'), poster: join(dir, 'poster.png'), useRunning });
+  const { fps } = config.capture, given = appsOf(config), touch = inSimulator(config);
+  if (touch) process.stderr.write(`CueTake records ${given[0].path} on ${given[0].simulator} in the Simulator, which it boots if it must; the Mac stays free.\n`);
+  else process.stderr.write(`CueTake ${useRunning ? 'records' : 'starts'} ${given.map(app => app.path).join(', ')}${useRunning ? ', as the user runs it where it is running' : ` and records ${given.length > 1 ? 'them' : 'it'}`}. Leave the Mac alone until the Take ends: the Scenario moves the real pointer and acts on the real ${given.length > 1 ? 'Apps' : 'App'} and their data.\n`);
+  const files = { source: join(dir, 'source-0.mp4'), poster: join(dir, 'poster.png') };
+  const desktop = touch ? await startSimulator({ app: given[0], fps, ...files, useRunning }) : await startDesktop({ apps: given, viewport: config.viewport, fit, fps, ...files, useRunning });
   try {
     config.capture.resolutionScale = desktop.ready.scale;
     const viewport = { width: desktop.ready.desktop.width, height: desktop.ready.desktop.height };
@@ -424,7 +433,7 @@ async function captureApp(scenario, config, dir, { voiced, useRunning, fit }) {
     const startedAtMs = await desktop.start();
     const notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [], elements: [], masks: [] };
     const ran = new AbortController();
-    const director = createAppDirector({ startedAt: startedAtMs, fps, voiced, ...config.director, helper: desktop, apps, signal: ran.signal, edit, chrome, viewport }, notes);
+    const director = createAppDirector({ startedAt: startedAtMs, fps, voiced, ...config.director, helper: desktop, apps, signal: ran.signal, edit, chrome, viewport, touch }, notes);
     const evidence = await scenario.run(director).then(async evidence => { await director[FINISH](); return evidence; }).finally(() => ran.abort());
     const stopped = await desktop.stop();
     const { width, height } = stopped.size;
@@ -433,17 +442,18 @@ async function captureApp(scenario, config, dir, { voiced, useRunning, fit }) {
       frames: stopped.frames.map(([t, scale]) => ({ timeMs: Math.round(t * 1e6) / 1000, scale })),
     }] });
     const timeline = desktopTimelineOf({ apps, viewport, scale: desktop.ready.scale }, stopped, notes);
-    return { timeline, notes, evidence, running: desktop.ready.apps.filter(app => app.running).map(app => app.name), sound: soundOf(desktop.ready, stopped) };
+    return { timeline, notes, evidence, running: desktop.ready.apps.filter(app => app.running).map(app => app.name), ...(desktop.ready.device && { device: desktop.ready.device }), sound: soundOf(desktop.ready, stopped) };
   } finally { await desktop.kill(); }
 }
 
 /**
  * Whether the helper recorded the Apps' Sound into the Desktop's Source, from its `ready` (`sound` false
- * where macOS cannot, before 14.2, with the `macOS` it runs) and `stopped` (`audio`, the Sound's format,
+ * where macOS cannot, before 14.2, with the `macOS` it runs, or the `device` of the Simulator's, which gives none) and `stopped` (`audio`, the Sound's format,
  * or null, and `audioError`, why it could not record it): { recorded, why, track }, `track` true when
  * the Source still has an audio track, silent where the helper could not record.
  */
 function soundOf(ready, stopped) {
+  if (ready.device) return { recorded: false, why: 'the Simulator gives none', track: false };
   if (ready.sound === false) return { recorded: false, why: `this Mac runs macOS ${ready.macOS}, and recording the Sound of Apps needs macOS 14.2 or later`, track: false };
   if (stopped.audioError || !stopped.audio) return { recorded: false, why: `the helper could not record it: ${stopped.audioError ?? 'it wrote no audio track'}`, track: Boolean(stopped.audio) };
   return { recorded: true };
@@ -527,15 +537,18 @@ export async function openScenario(scenarioPath, options = {}) {
   const look = await scenarioLook(scenario.config, scenarioPath, options.look);
   const given = scenarioOverLook(absolute(scenario.config, dirname(resolve(scenarioPath))), look && resolvedLook(look));
   const config = scenarioSchema.parse(given);
-  if (config.app) refuseForApp(given, options);
+  if (config.app) refuseForApp(given, options, scenario.config);
   else if (options.useRunning) throw new Error('--use-running is for Apps: it records an App the user already runs, as it is');
+  // The device's screen sets the size, whatever the Look was made for.
+  if (inSimulator(config)) delete config.viewport;
   // A relative .app path names an App beside the Scenario.
   for (const app of appsOf(config)) if (app.path.includes('/')) app.path = resolve(dirname(resolve(scenarioPath)), app.path);
   const authState = options.authProfile ? await resolveAuthProfile(options.authProfile) : undefined;
   const ready = await doctor();
   if (!ready.ok) throw new Error(JSON.stringify(ready));
-  if (config.app && !ready.apps?.ok) {
-    const missing = ready.apps ? ready.checks.filter(check => !check.ok).map(check => `${check.name}: ${check.fix}`) : ['Recording an App needs macOS'];
+  const wanted = inSimulator(config) ? ready.simulator : ready.apps;
+  if (config.app && !wanted?.ok) {
+    const missing = wanted ? ready.checks.filter(check => !check.ok && (inSimulator(config) ? check.for !== 'Apps' || check.name === 'helper' : check.for !== 'iOS Apps')).map(check => `${check.name}: ${check.fix}`) : ['Recording an App needs macOS'];
     throw new Error(`This Mac cannot record an App yet. ${missing.join(' ')} Nothing was requested; run cuetake doctor after the change.`);
   }
   const gpu = ready.checks.find(check => check.name === 'gpu');
@@ -587,7 +600,7 @@ export async function recordScenario(scenarioPath, outputDir, options = {}) {
   return { directory: dir, final: join(dir, 'final.mp4'), verification,
     ...(look && { look: { name: look.name, from: options.look ? '--look' : "the Scenario's look" } }),
     ...(lowered && { capture: { resolutionScale, note: `Chromium draws without a GPU here (${gpu.renderer}), so Capture used resolutionScale 1; set capture.resolutionScale to ${CAPTURE_SCALE} in the Scenario to override` } }),
-    ...(config.app && { capture: { resolutionScale: config.capture.resolutionScale, note: 'The Desktop records at the scale of the display it sits on' } }),
+    ...(config.app && { capture: { resolutionScale: config.capture.resolutionScale, ...(captured.device && { device: captured.device }), note: captured.device ? "The device's own screen, pixel for pixel" : 'The Desktop records at the scale of the display it sits on' } }),
     ...(captured.checked?.length && { checked: { hosts: captured.checked, note: 'A human check held back these hosts; the user passed it in a window and the Take was recorded again from the start, headed, without it' } }),
     ...(final.lowered && { output: { width: final.width, height: final.height, note: `Chromium draws without a GPU here, so the Final is ${final.width}×${final.height}, 1080 pixels on its short side, which Render composes several times faster; to raise it, set output in edit.json and run cuetake render, or name output in the Scenario` } }),
     ...(config.app && appReport(captured) && { app: appReport(captured) }),
@@ -892,7 +905,7 @@ export async function verifyTake(directory) {
   const { marks, actions } = marksInFinal(timeline, edit, map, rendered?.stage);
   const verification = {
     passed: true, checkedAt: new Date().toISOString(), media: final,
-    warnings: [...(timeline.windows ? [] : capture.tabs.flatMap(stats => captureWarnings(stats, { scale: config.capture.resolutionScale, fps: config.capture.fps }, several ? tabOf(stats.tab) : null))), ...timelineWarnings(timeline), ...maskWarnings(edit.masks, timeline.elements, rendered?.masks, edit.output.fps), ...(timeline.windows ? desktopWarnings(timeline, capture.tabs[0]) : []),
+    warnings: [...(timeline.apps ? [] : capture.tabs.flatMap(stats => captureWarnings(stats, { scale: config.capture.resolutionScale, fps: config.capture.fps }, several ? tabOf(stats.tab) : null))), ...timelineWarnings(timeline), ...maskWarnings(edit.masks, timeline.elements, rendered?.masks, edit.output.fps), ...(timeline.apps ? desktopWarnings(timeline, capture.tabs[0]) : []),
       ...soundWarnings({ volume: edit.sound.volume, heard, lines: spokenInFinal, powers }), ...cameraWarnings(camera)],
     sources: capture.tabs.map(stats => ({ tab: stats.tab, settings: stats.settings, ...summarizeFrames(stats), ...(stats.pageFrames && { pageFramesPerSecond: stats.pageFrames }) })), fullDecode: 'passed',
     ...(spoken && { narration: { lines: spoken.lines.map(line => ({ id: line.id, ...placeOf(line), duration: lines.find(each => each.id === line.id).duration })), subtitles: SUBTITLE_FILES.map(([name]) => name), burned: burnsIn(edit.subtitles) } }),

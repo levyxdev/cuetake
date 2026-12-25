@@ -23,6 +23,10 @@ const PASSAGE_TURNS = 3;
 const FOUND_NOTHING = 'found nothing to scroll to';
 // How long a window clicked into may take to come in front, and how often the Director looks.
 const SWITCH_TIMEOUT_MS = 3000, SWITCH_POLL_MS = 50;
+// How a text field in the Simulator selects all it holds: with its own keyboard on the screen, iOS leaves Meta+A undone.
+const SELECT_ALL_ON_SCREEN = ['Meta+ArrowDown', 'Shift+Meta+ArrowUp'];
+// How long a text field touched in the Simulator may take to get focus, its keyboard coming up for the first time.
+const KEYBOARD_TIMEOUT_MS = 10_000;
 /** How long the Director waits for the window an action lands in to show on the Desktop, in ms. */
 const SHOW_TIMEOUT_MS = 2000;
 // The widest a title bar's empty stretch counts as a target, in points: a person aims at a spot of it, not the whole bar.
@@ -38,6 +42,17 @@ const shows = found => found?.frame?.width > 0 && found.frame.height > 0;
 const written = value => typeof value === 'string' ? `'${value}'` : String(value);
 // Process taps, which record an App's Sound, came with macOS 14.2 (ADR 0015).
 const NO_SOUND = 'has nothing to hear: this Mac records no Sound of Apps, since recording it needs macOS 14.2 or later; update macOS, or remove the call to record the picture alone';
+// What the Director does on the Desktop and not on a phone's screen, where a finger touches one App, and what to do instead.
+const UNTOUCHED = {
+  hover: 'a finger rests on nothing without touching it; use d.move to bring the Cursor there',
+  switchTo: 'one App fills the screen',
+  scroll: "swipe instead: d.swipe({ x: 200, y: 700 }, { x: 200, y: 300 })",
+  mask: 'the Simulator does not tell where an element moves; leave out what must not show',
+  unmute: 'no Sound of the Simulator is recorded; add sound in the Film or the Narration',
+  mute: 'no Sound of the Simulator is recorded',
+};
+// How long a finger takes to flick, and how it goes: gathering speed, for the App to go on moving once it lifts.
+const SWIPE_MS = 260, flick = t => t ** 1.5;
 
 /**
  * The Director of a Take of Apps (ADR 0009). It keeps time, says Lines, fast-forwards waits, adds
@@ -84,9 +99,10 @@ const NO_SOUND = 'has nothing to hear: this Mac records no Sound of Apps, since 
  * for it, and `reached`, when it came to rest there: the Cursor's glide to what the camera moves for takes as long as the camera takes to come to
  * rest, as `edit` (the camera, frame and output the first Edit will hold) moves it over the Desktop of
  * `viewport` points, below the `chrome` Render draws above it, its height in points (render.js
- * chromeHeight), none by default (ADR 0019).
+ * chromeHeight), none by default (ADR 0019). With `touch`, the App runs in the Simulator (ADR 0026): the pointer is a finger, which touches
+ * the device's screen, its points those of the Desktop, and swipes; what a finger or the Simulator cannot do says so (UNTOUCHED).
  */
-export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 1, seed = 1, helper: desktop, apps = [], signal, switchTimeout = SWITCH_TIMEOUT_MS, edit = DEFAULT_STYLE, chrome = 0, viewport = null }, notes) {
+export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 1, seed = 1, helper: desktop, apps = [], signal, switchTimeout = SWITCH_TIMEOUT_MS, edit = DEFAULT_STYLE, chrome = 0, viewport = null, touch = false }, notes) {
   const { elements = [], masks = [], scrolls = [], searches = [] } = notes;
   Object.assign(notes, { elements, masks, scrolls, searches });
   // The camera as Render will lay out the Final (stage.js cameraStage), with the chrome it draws; without a
@@ -195,10 +211,15 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
       if (Date.now() - since >= SHOW_TIMEOUT_MS) return true;
     }
   }
+  /** Where a target lies once it holds still: in the Simulator a list goes on after a swipe, and a screen slides in. */
+  async function restingBox(target, action) {
+    const look = () => boxOf(target, action);
+    return touch && isAppLocator(target) ? settled(look) : look();
+  }
   /** Moves onto a target, landing a little off its center; returns its box, the size of its text (boxOf), where it landed, and when the Cursor set off and came to rest (glideFor). */
   async function approach(target, duration, action, type = 'click') {
     if (await windowShown(target) && following) await clock.cameraFree(0);
-    const { box, text } = await boxOf(target, action);
+    const { box, text } = await restingBox(target, action);
     const land = box.width && box.height ? landing(box, rand) : box, at = { x: round(land.x), y: round(land.y) };
     const size = Math.min(box.width, box.height) || undefined;
     const { setOff, reached } = await glideFor(at, { size, duration }, { type, box, ...text });
@@ -228,6 +249,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
   /** `button: 'right'` opens the App's context menu instead. */
   function click(target, opts) {
     const { duration, button = 'left', ...rest } = options(opts, 'duration');
+    if (touch && button !== 'left') return Promise.reject(new Error("d.click has one button in the Simulator: a finger's tap"));
     return act(rest, async () => {
       const { box, text, at, ...glided } = await approach(target, duration, 'click');
       await clickAt(at, box, button, 'click', isAppLocator(target) && String(target), text, glided);
@@ -311,6 +333,11 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
         await windowShown(target);
         if (following) await clock.cameraFree();
       }
+      // An App in the Simulator stands still for a second, or several on a device just booted, as the keyboard first comes up, and
+      // would show the first characters late, all at once: it says what has focus only once it goes on.
+      for (const since = Date.now(); touch && !isField(await helper.request({ focused: {} }) ?? {}); await wait(SWITCH_POLL_MS)) {
+        if (Date.now() - since >= KEYBOARD_TIMEOUT_MS) throw new Error(`d.type(${written(target)}) touched it, but no text field has focus`);
+      }
       // The typing is noted on the field's box: the one the click just noted, or the focused field's own.
       const { box, fontSize } = focused ? await boxOf(target, 'type').then(({ box, text }) => ({ box, ...text })) : notes.events.at(-1);
       const chars = [...text], delays = typingDelays(text, msPerChar, rand);
@@ -321,7 +348,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
         if (!isField(has)) throw new Error(`d.type(${isAppLocator(target) ? target : `{ x: ${target.x}, y: ${target.y} }`}, { replace: true }) needs a text field, but ${focused ? '' : 'after the click '}${has.role ?? 'nothing'} has focus`);
         await pause('beforeKey');
         selected = now();
-        await key('Meta+A', pauseMs('press', speed, rand));
+        for (const keys of touch ? SELECT_ALL_ON_SCREEN : ['Meta+A']) await key(keys, pauseMs('press', speed, rand));
         await pause('afterKey');
         if (!chars.length) await key('Backspace', 0);
       }
@@ -361,6 +388,36 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
       notes.events.push({ type: 'drag', t, end: now(), from: { x: from.x, y: from.y }, to: { x: to.x, y: to.y }, ...(box && { box }), setOff, reached });
       await seenWhole();
     }, { ahead: 0 });
+  }
+  /**
+   * Flicks a finger from one point to another, in `duration` ms, and lifts it while it still moves, so the App
+   * scrolls on, turns its page or opens a row's actions; d.drag rests at both ends, which picks a thing up instead.
+   */
+  function swipe(from, to, opts) {
+    const { duration = SWIPE_MS / speed, ...rest } = options(opts, 'duration');
+    if (!touch) return Promise.reject(new Error('d.swipe is for an App in the Simulator; scroll a macOS App with d.scroll'));
+    if (![from, to].every(p => !isAppLocator(p) && typeof p?.x === 'number' && typeof p?.y === 'number')) return Promise.reject(new Error("d.swipe goes from one point { x, y } to another, in points of the device's screen"));
+    // It moves what the screen shows, so the camera is wide for it, as for a scroll, unless `focus` is on.
+    return act({ focus: false, ...rest }, async () => {
+      clock.assertCursorShown();
+      await clock.beforeScroll();
+      const begun = now(), { setOff, reached } = await glideFor(from, {}, { type: 'drag', from, to });
+      await pause('beforePress');
+      await down(from, 'left', 'swipe');
+      const t = now(), start = Date.now();
+      try {
+        for (let i = 1, k = 0; k < 1; i++) {
+          await wait(start + i * 1000 / fps - Date.now());
+          k = Math.min(1, (Date.now() - start) / duration);
+          await point(from.x + (to.x - from.x) * flick(k), from.y + (to.y - from.y) * flick(k));
+        }
+      } finally { await helper.request({ up: { x: to.x, y: to.y, button: 'left' } }); }
+      cursor = { x: to.x, y: to.y };
+      const end = now();
+      notes.events.push({ type: 'drag', t, end, from: { x: from.x, y: from.y }, to: { x: to.x, y: to.y }, setOff, reached });
+      scrolls.push({ t: begun, end });
+      await pause('afterScroll');
+    });
   }
   /**
    * Masks every element or passage `locator` matches from now until `end()` is called or the Take ends,
@@ -614,7 +671,7 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
   }
   /** Marks this moment (director.js clockOf mark), with the frame of an App locator's element as it is now, or a box in Desktop points. */
   const mark = async (name, target) => clock.mark(name, isAppLocator(target) ? (await resolveOne(target)).frame : target);
-  return {
+  const director = {
     /** The window in front, whichever App owns it, offering Accessibility locators. */
     get page() { return locators.page('front'); },
     app: locators.app,
@@ -622,9 +679,11 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
     move: (x, y, duration) => act({}, async () => {
       const box = { x, y, width: 0, height: 0 }, { setOff, reached } = await glideFor({ x, y }, { duration }, { type: 'glide', box });
       notes.events.push({ type: 'glide', t: reached, box, setOff });
-    }), hover, click, press, type, drag, scroll, mask, switchTo,
+    }), hover, click, press, type, drag, swipe, scroll, mask, switchTo,
     unmute() { if (!sound) throw new Error(`d.unmute ${NO_SOUND}`); clock.unmute(); },
     mute() { if (!sound) throw new Error(`d.mute ${NO_SOUND}`); clock.mute(); },
     [FINISH]: clock.ending,
   };
+  if (touch) for (const [name, why] of Object.entries(UNTOUCHED)) director[name] = () => { throw new Error(`d.${name} does not work in the Simulator: ${why}`); };
+  return director;
 }

@@ -59,7 +59,7 @@ One short Scenario per shot, so one shot can be recorded again alone; actions th
 | `plate` | 1920×1080 | 3840×2160 |
 | `plate-vertical` | 540×960 | 1080×1920 |
 
-For another `viewport`, set `output` to twice its size, so the page is not scaled. For a vertical Film of a product with a phone layout, record that: `viewport: { width: 390, height: 844 }`, `capture.resolutionScale: 3`, an `output` three times the viewport, and `cursor: { draw: 'dot' }` for a finger. A product without one goes in as a landscape Plate, cropped or moved over in the composition.
+For another `viewport`, set `output` to twice its size, so the page is not scaled. For a vertical Film of a product with a phone layout, record that: `viewport: { width: 390, height: 844 }`, `capture.resolutionScale: 3`, an `output` three times the viewport, and `cursor: { draw: 'dot' }` for a finger. For an iOS App, record the App itself in the Simulator ([apps.md](apps.md#an-ios-app-in-the-simulator)), with the `plate` Look and an `output` of the device's own pixels, which `record` reports as `capture.device`; the finger is the default there. A product without one goes in as a landscape Plate, cropped or moved over in the composition.
 
 **The same data in every Plate.** Open the page twice before you record. Where names or numbers differ, fix them in `prepare`: import the same data, or seed `Math.random` before the page loads, in its worker's script too when they are made there (`page.context().route`), and throw when an amount you count on is not there.
 

@@ -39,11 +39,11 @@ A span the Scenario chose to keep the Take on what shows, with `d.wait` or `d.at
 _Avoid_: pause, delay, sleep
 
 **App**:
-An installed desktop application that a Scenario starts instead of opening a start page.
+An installed desktop application, or an iOS one on a device of the Simulator, that a Scenario starts instead of opening a start page.
 _Avoid_: client, program, binary
 
 **Desktop**:
-The part of the screen a Take of Apps shows: the windows of the Apps it records, where they are and in their order, with nothing else on the screen.
+The part of the screen a Take of Apps shows: the windows of the Apps it records, where they are and in their order, with nothing else on the screen; for an iOS App, its device's whole screen.
 _Avoid_: screen, display, stage
 
 **Take**:
@@ -125,7 +125,7 @@ The card a Final closes on after its Take ends, such as a logo, an address and a
 _Avoid_: outro, end screen, closing slide
 
 **Cursor**:
-The pointer Render draws over the page or Desktop, following the Timeline's pointer path, in the shape the page or macOS showed once it settled, so passing over links and text keeps the shape before, pressed while a button is held. It is gone where the Scenario hid it, while a spotlight shows, and as the Final heads back to the wide shot at its end, and it fades while a field is typed into, returning as the pointer next moves, unless the Edit's `cursor.hideWhileTyping` is off.
+The pointer Render draws over the page or Desktop, following the Timeline's pointer path, in the shape the page or macOS showed once it settled, so passing over links and text keeps the shape before, pressed while a button is held; for an iOS App it is a finger's dot. It is gone where the Scenario hid it, while a spotlight shows, and as the Final heads back to the wide shot at its end, and it fades while a field is typed into, returning as the pointer next moves, unless the Edit's `cursor.hideWhileTyping` is off.
 _Avoid_: mouse, pointer sprite
 
 **Look**:

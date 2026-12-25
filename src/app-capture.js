@@ -80,14 +80,33 @@ export async function appChecks() {
  * The helper's refusals (a running App, a missing grant) reject with its message.
  */
 export async function startDesktop({ apps, viewport, fit = false, fps, source, poster, useRunning = false }) {
+  const helper = await openHelper('record', { apps: apps.map(app => ({ path: app.path, args: app.args ?? [] })), fps, source, poster, useRunning });
+  try {
+    const { usable, window, display } = await helper.launched;
+    // A Desktop that cannot be placed closes stdin, so the helper quits the Apps it started before the Take fails.
+    let desktop;
+    try { desktop = desktopFor({ usable, apps: apps.length, window, viewport, fit, display }); }
+    catch (error) { await helper.kill(); throw error; }
+    return await helper.recorder({ desktop });
+  } catch (error) { helper.end(); throw error; }
+}
+
+/**
+ * Starts the helper's `command`, `record` or `simulator`, which speak the same way, with its `request`:
+ * - `launched`, a promise of its first answer;
+ * - `recorder(answer)`, which sends the CLI's `answer` to that and resolves, once the helper is ready, with
+ *   `ready` and the `start`, `stop`, `request` and `kill` startDesktop returns;
+ * - `kill()`, which closes its stdin and resolves once it has exited, and `end()`, which ends it at once.
+ */
+export async function openHelper(command, request) {
   const path = await helper();
   if (!path) throw new Error(MISSING);
-  const child = spawn(path, ['record'], { stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = spawn(path, [command], { stdio: ['pipe', 'pipe', 'pipe'] });
   let stderr = '';
   child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-4000); });
   const waiting = [], requests = new Map();
   let ended = null, next = 0;
-  const settle = (key, value) => { const i = waiting.findIndex(w => w.key === key || key === 'error'); if (i >= 0) waiting.splice(i, 1)[0][key === 'error' ? 'reject' : 'resolve'](value); };
+  const settle = (key, value) => { const i = waiting.findIndex(w => w.key === key); if (i >= 0) waiting.splice(i, 1)[0].resolve(value); };
   const failed = message => {
     ended = new Error(message);
     for (const w of [...waiting.splice(0), ...requests.values()]) w.reject(ended);
@@ -106,36 +125,35 @@ export async function startDesktop({ apps, viewport, fit = false, fps, source, p
   });
   child.on('error', error => failed(error.message));
   child.on('close', code => failed(`cuetake-capture stopped (exit ${code})${stderr.trim() ? `: ${stderr.trim()}` : ''}`));
+  // A helper that is gone closes its stdin; what it said, or its exit, is the error to show.
+  child.stdin.on('error', () => {});
   const reply = key => new Promise((resolve, reject) => { if (ended) reject(ended); else waiting.push({ key, resolve, reject }); });
   const send = message => child.stdin.write(JSON.stringify(message) + '\n');
   const closed = new Promise(resolve => child.on('close', resolve));
+  const kill = async () => { if (child.exitCode === null) child.stdin.end(); await closed; };
   const launched = reply('launched'), ready = reply('ready');
-  ready.catch(() => {});
-  send({ apps: apps.map(app => ({ path: app.path, args: app.args ?? [] })), fps, source, poster, useRunning });
-  try {
-    const { usable, window, display } = await launched;
-    let desktop;
-    // A Desktop that cannot be placed closes stdin, so the helper quits the Apps it started before the Take fails.
-    try { desktop = desktopFor({ usable, apps: apps.length, window, viewport, fit, display }); }
-    catch (error) { child.stdin.end(); await closed; throw error; }
-    send({ desktop });
-    await ready;
-  } catch (error) { child.kill(); throw error; }
+  for (const promise of [launched, ready]) promise.catch(() => {});
+  send(request);
   return {
-    ready: await ready,
-    async start() { const started = reply('started'); send({ start: true }); return (await started).epochMs; },
-    async stop() { const stopped = reply('stopped'); send({ stop: true }); return stopped; },
-    async request(message) {
-      try {
-        if (ended) throw ended;
-        const id = ++next;
-        return await new Promise((resolve, reject) => { requests.set(id, { resolve, reject }); send({ id, ...message }); });
-      } catch (error) {
-        // A fresh error, made here after the await, carries the Scenario's call on its stack, which the helper's reply cannot.
-        throw new Error(error.message, { cause: error });
-      }
+    launched, kill, end: () => child.kill(),
+    async recorder(answer) {
+      send(answer);
+      return {
+        ready: await ready, kill,
+        async start() { const started = reply('started'); send({ start: true }); return (await started).epochMs; },
+        async stop() { const stopped = reply('stopped'); send({ stop: true }); return stopped; },
+        async request(message) {
+          try {
+            if (ended) throw ended;
+            const id = ++next;
+            return await new Promise((resolve, reject) => { requests.set(id, { resolve, reject }); send({ id, ...message }); });
+          } catch (error) {
+            // A fresh error, made here after the await, carries the Scenario's call on its stack, which the helper's reply cannot.
+            throw new Error(error.message, { cause: error });
+          }
+        },
+      };
     },
-    async kill() { if (child.exitCode === null) child.stdin.end(); await closed; },
   };
 }
 
@@ -143,10 +161,13 @@ export async function startDesktop({ apps, viewport, fit = false, fps, source, p
  * The Accessibility tree of a running App (`app`: its bundle id, name or .app path), as the helper lists
  * it, for writing a Scenario's locators. It only reads, so it may look at an App the user started.
  */
-export async function appTree(app) {
+export const appTree = app => treeFrom('tree', app);
+
+/** The tree the helper prints for `args`, or its refusal as an error. */
+export async function treeFrom(...args) {
   const path = await helper();
   if (!path) throw new Error(MISSING);
-  const tree = await run(path, ['tree', app]);
+  const tree = await run(path, args);
   if (tree.error) throw new Error(tree.error.message);
   return tree;
 }

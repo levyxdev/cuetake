@@ -5,7 +5,7 @@ A Scenario is trusted JavaScript exporting `config`, an optional `prepare(page)`
 ```js
 export const config = {
   name: 'product-editor',                       // required
-  url: 'http://localhost:3000/editor',          // required; a desktop App names `app` instead (apps.md)
+  url: 'http://localhost:3000/editor',          // required; an App names `app` instead (apps.md)
   viewport: { width: 1440, height: 900 },
   capture: { fps: 60, resolutionScale: 2 },
   director: { speed: 1, seed: 1 },

@@ -11,6 +11,7 @@ import { filmBeats, filmMusic, filmMaster, reviewFilm } from './film.js';
 import { login } from './auth.js';
 import { extractFrame, closeRenderBrowser } from './render.js';
 import { appTree } from './app-capture.js';
+import { simulatorTree } from './simulator.js';
 import { askRehearsal, closeRehearsal, rehearse } from './rehearsal.js';
 import { treeLines } from './app-locators.js';
 import { writeFile } from 'node:fs/promises';
@@ -28,6 +29,7 @@ const help = `CueTake ${pkg.version} — browser demos directed by code
   cuetake step <scenario.mjs> [<code>] [--try]
   cuetake record <scenario.mjs> [--out <new-directory>] [--auth-profile <name>] [--look <name|file.json>] [--narration <narration.json>] [--headed] [--use-running]
   cuetake tree <app|scenario.mjs>
+  cuetake tree --simulator <device>
   cuetake narrate import <take-directory> <narration.json>
   cuetake preview <take-directory> [--look <name|file.json>]... [--at <seconds>]
   cuetake render <take-directory>
@@ -68,12 +70,14 @@ record captures, renders and verifies a new take in <home>/takes/<name>/<time>, 
   A Scenario naming an app instead of a url records a desktop App on macOS: its windows on a Desktop.
   An App the user already runs stops it; --use-running, with the user's consent, records it as it is,
   leaves it running and puts its windows back.
+  An app with a simulator, such as 'iPhone 17', is an iOS App recorded on that device of Xcode's Simulator,
+  which needs no window, no grant and leaves the Mac free.
   --look seeds the first Edit from a Look and captures a page at the Look's viewport; fields the Scenario
   config names win. Without --look, the Look the Scenario config's look names is used, if any.
   --narration copies a Narration and its audio into the Take first: d.say(id) holds each Line for its audio.
 tree lists the Accessibility tree of a running App (bundle id, name or .app path) with the locator for each
   element, for writing a Scenario of the App. It only reads the App. For a Scenario being rehearsed, it lists
-  the elements of the held page.
+  the elements of the held page. With --simulator, it lists the App in front on that booted device.
 narrate import copies a Narration and its audio into a recorded Take, replacing its earlier one. Lines keep
   their start in edit.json; a new Line takes the start the file gives it. Render plays and subtitles them.
 preview writes preview.png in the take: the current Edit beside each Look, at --at seconds of the
@@ -109,7 +113,7 @@ Scenario files are trusted JavaScript. Recording runs locally and records each p
   Final plays only where the Scenario unmutes it; Narration is voiced beforehand by a speech tool of your choice.
 `;
 try {
-  const { values, positionals } = parseArgs({ args: process.argv.slice(2), allowPositionals: true, options: { out: { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'auth-profile': { type: 'string' }, headed: { type: 'boolean' }, look: { type: 'string', multiple: true }, narration: { type: 'string' }, at: { type: 'string' }, global: { type: 'boolean' }, replace: { type: 'boolean' }, auth: { type: 'boolean' }, looks: { type: 'boolean' }, takes: { type: 'boolean' }, scenarios: { type: 'boolean' }, films: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, 'use-running': { type: 'boolean' }, close: { type: 'boolean' }, try: { type: 'boolean' }, cues: { type: 'string' }, fade: { type: 'string' } } });
+  const { values, positionals } = parseArgs({ args: process.argv.slice(2), allowPositionals: true, options: { out: { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'auth-profile': { type: 'string' }, headed: { type: 'boolean' }, look: { type: 'string', multiple: true }, narration: { type: 'string' }, at: { type: 'string' }, global: { type: 'boolean' }, replace: { type: 'boolean' }, auth: { type: 'boolean' }, looks: { type: 'boolean' }, takes: { type: 'boolean' }, scenarios: { type: 'boolean' }, films: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, 'use-running': { type: 'boolean' }, close: { type: 'boolean' }, try: { type: 'boolean' }, cues: { type: 'string' }, simulator: { type: 'string' }, fade: { type: 'string' } } });
   const [command, target] = positionals, looks = values.look ?? [];
   const print = data => console.log(JSON.stringify(data, null, 2));
   if (values.help || !command) console.log(help);
@@ -120,6 +124,7 @@ try {
   else if (command === 'rehearse' && target && values.close) console.log(await closeRehearsal(target) ? 'The Rehearsal is closed' : 'No Rehearsal of it was open');
   else if (command === 'rehearse' && target && looks.length <= 1) console.log(await rehearse(target, { authProfile: values['auth-profile'], look: looks[0]?.endsWith('.json') ? resolve(looks[0]) : looks[0], narration: values.narration && resolve(values.narration), headed: values.headed }));
   else if (command === 'step' && target) console.log(await askRehearsal(target, 'step', { code: positionals[2] ?? await text(process.stdin), tried: values.try }));
+  else if (command === 'tree' && !target && values.simulator) console.log(treeLines(await simulatorTree(values.simulator)).join('\n'));
   else if (command === 'tree' && target?.endsWith('.mjs')) console.log(await askRehearsal(target, 'tree'));
   else if (command === 'record' && target && looks.length <= 1) {
     // The page a Rehearsal holds would go on running beside Capture.

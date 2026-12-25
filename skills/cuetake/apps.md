@@ -1,4 +1,6 @@
-# Recording a desktop App
+# Recording an App
+
+For an iPhone or iPad App, go to [An iOS App in the Simulator](#an-ios-app-in-the-simulator).
 
 On macOS a Scenario can record a desktop App instead of a page: it names `app` in place of `url`. Everything in [scenarios.md](scenarios.md) and [directing.md](directing.md) applies, with the differences below. Coordinates and boxes are Desktop points.
 
@@ -112,3 +114,42 @@ export async function run(d) {
 - `d.switchTo(window)` switches like a person: the Director clicks an empty part of the window's title bar. Leave one uncovered, or it fails.
 - A click lands on whichever window lies at that point, so bring an App's window in front with `d.switchTo` before clicking in it.
 - `d.press('Meta+Tab')` also switches, without waiting for the other App: hold a moment after it.
+
+## An iOS App in the Simulator
+
+An App with a `simulator` is an iOS App, recorded on that device of Xcode's Simulator: its whole screen, pixel for pixel, with a finger's dot as the Cursor.
+
+```js
+export const config = {
+  name: 'app-tour',
+  // The bundle id of an App installed on the device, or a .app built for the Simulator, which CueTake installs.
+  app: { path: './build/Notes.app', args: [], simulator: 'iPhone 17' },   // a device's name or UDID
+};
+export async function prepare(page) { await page.getByRole('button', { name: 'New note' }).waitFor(); }
+export async function run(d) {
+  await d.click(d.page.getByRole('button', { name: 'New note' }));
+  await d.type(d.page.getByRole('textbox'), 'Buy milk');
+  await d.wait(600);
+  await d.swipe({ x: 200, y: 650 }, { x: 200, y: 300 });   // the list scrolls up, and on after the finger lifts
+  await d.wait(1200);
+}
+```
+
+- It needs Xcode 27 or newer with an iOS Simulator (`doctor`: `simulator.ok`), and none of the grants above. The Mac stays free, and no window opens.
+- CueTake boots the device when it is shut down, and shuts it down after the Take. Booting takes about half a minute, so while you iterate, boot it yourself (`xcrun simctl boot <device>`) and leave it without opening Device Hub: a device Device Hub or another tool has controlled is refused until it boots again.
+- An App already running on the device stops `record`; ask the user, as for a macOS App. CueTake launches an App it starts with autocorrect off, so fields hold what you type; one recorded with `--use-running` may correct it.
+- Points and boxes are the device's points, such as 402×874 on an iPhone 17. The device's screen sets the size, so the config names no `viewport`.
+
+**Locators.** Boot the device, open the App on it, then run `scripts/cuetake tree --simulator <device>`. It lists the App in front, with a system alert over it when one shows. The keys of the keyboard on the screen are buttons too.
+
+**Actions.** `d.click`, `d.type`, `d.press`, `d.drag`, `d.move`, `d.wait`, `d.mark`, `d.focus` and `d.say` work as for a macOS App.
+
+| To | Use |
+| --- | --- |
+| scroll, turn a page, open a row's actions, close a sheet | `d.swipe(from, to, { duration })`, from one point to another; the finger lifts as it moves. A shorter `duration` (260 ms by default) sends the list farther. |
+| move or reorder a thing | `d.drag(from, to)`, which rests at both ends |
+
+- `d.scroll`, `d.hover`, `d.mask`, `d.switchTo` and `d.unmute` fail and say why: no Sound of the Simulator is recorded.
+- `d.type` types only what a US keyboard has, and refuses other characters: have the App start with such a text already there. `d.press` sends keys, but iOS ignores many Shortcuts while its own keyboard shows.
+- The first field typed into brings up the keyboard, for up to a second, and its first letters may show a few frames late.
+- An element is in the tree before its screen is drawn, and moves while the screen slides in. Before `d.mark`, wait until it holds still, then look at `frame <take> <t>`.

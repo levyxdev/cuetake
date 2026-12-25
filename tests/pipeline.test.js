@@ -39,6 +39,7 @@ import { windowsAt, drawnWindows, desktopWarnings, titleBarSpot, desktopFor, win
 import { createAppDirector } from '../src/app-director.js';
 import { clockOf, pressPace } from '../src/director.js';
 import { macKeys } from '../src/mac-keys.js';
+import { deviceNamed, xcodeProblem } from '../src/simulator.js';
 import { treeLines, appLocators } from '../src/app-locators.js';
 import fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -4388,6 +4389,44 @@ test('a Scenario names exactly one of a start page or an App, given by path or b
   expect(scenarioSchema.parse({ name: 'notes', app: { path: 'com.apple.TextEdit' }, viewport: { width: 1200, height: 760 } }).viewport).toEqual({ width: 1200, height: 760 });
 });
 
+test('a Scenario names a device of the Simulator for an iOS App, which is recorded alone', () => {
+  expect(scenarioSchema.parse({ name: 'notes', app: { path: 'com.example.notes', simulator: 'iPhone 17' } }).app).toEqual({ path: 'com.example.notes', args: [], simulator: 'iPhone 17' });
+  expect(() => scenarioSchema.parse({ name: 'notes', app: { path: 'com.example.notes', simulator: '' } })).toThrow();
+  expect(() => scenarioSchema.parse({ name: 'notes', app: [{ path: 'com.example.notes', simulator: 'iPhone 17' }, { path: 'com.apple.TextEdit' }] })).toThrow('An App in the Simulator is recorded alone');
+});
+
+test('the device a Scenario names is found by name or UDID, a booted one first, then the one with the newest iOS', () => {
+  const runtime = 'com.apple.CoreSimulator.SimRuntime.', listed = { devices: {
+    [`${runtime}iOS-26-4`]: [{ udid: 'A1', name: 'iPhone 17', state: 'Booted' }, { udid: 'A2', name: 'iPad mini', state: 'Shutdown' }],
+    [`${runtime}iOS-27-2`]: [{ udid: 'B1', name: 'iPhone 17', state: 'Shutdown' }, { udid: 'B2', name: 'iPad mini', state: 'Shutdown' }],
+    [`${runtime}iOS-27-10`]: [{ udid: 'C2', name: 'iPad mini', state: 'Shutdown' }],
+    [`${runtime}watchOS-27-0`]: [{ udid: 'W1', name: 'Apple Watch', state: 'Booted' }],
+  } };
+  expect(deviceNamed('iphone 17', listed)).toEqual({ udid: 'A1', name: 'iPhone 17', booted: true, system: 'iOS 26.4' });
+  expect(deviceNamed('b1', listed)).toMatchObject({ udid: 'B1', booted: false, system: 'iOS 27.2' });
+  expect(deviceNamed('iPad mini', listed).udid).toBe('C2');
+  expect(() => deviceNamed('Apple Watch', listed)).toThrow("The Simulator has no device 'Apple Watch'; it has iPhone 17, iPad mini");
+});
+
+test('an iOS App needs an Xcode whose Simulator the helper knows, and says which one the Mac has', () => {
+  expect(xcodeProblem({ version: '27.2' })).toBeNull();
+  expect(xcodeProblem({ version: '26.4' })).toContain('needs Xcode 27 or newer, with an iOS Simulator; this Mac uses Xcode 26.4');
+  expect(xcodeProblem(null)).toContain('xcode-select names none');
+});
+
+test('a Take of an iOS App has no windows, warns of no one using the Mac, and draws a finger unless the Scenario draws its own Cursor', () => {
+  const app = { path: 'com.example.notes', args: [], simulator: 'iPhone 17' }, notes = { focus: [], said: [], forwarded: [], pointer: [[1, 120, 20]], events: [] };
+  const timeline = desktopTimelineOf({ apps: [app], viewport: { width: 402, height: 874 }, scale: 3 }, { duration: 5 }, notes);
+  expect(timeline.windows).toBeUndefined();
+  expect(desktopWarnings(timeline, { frames: [{ timeMs: 0, scale: 3 }], dropped: 0 })).toEqual([]);
+  const cursor = more => createEdit(scenarioSchema.parse({ name: 'notes', app, ...more }), timeline, []).cursor;
+  expect(cursor()).toMatchObject({ draw: 'dot' });
+  expect(cursor({ cursor: { size: 40 } })).toMatchObject({ draw: 'dot', size: 40 });
+  expect(cursor({ cursor: { draw: 'ring' } }).draw).toBe('ring');
+  expect(cursor({ cursor: false })).toBe(false);
+  expect(createEdit(scenarioSchema.parse({ name: 'notes', app: { path: 'com.apple.TextEdit' } }), timeline, []).cursor?.draw).not.toBe('dot');
+});
+
 test('a Take of Apps has no browser chrome or address bar by default, unless the Scenario names a chrome', () => {
   const app = scenarioSchema.parse({ name: 'notes', app: { path: 'com.apple.TextEdit' } });
   const edit = createEdit(app, { viewport: desktopViewport, windows: sidecarWindows, events: [] }, []);
@@ -5341,6 +5380,63 @@ test('the App Director types over what a field holds after Select All, which is 
   await expect(onButton.type(onButton.page.getByRole('button', { name: 'Bold' }), 'x', { replace: true })).rejects.toThrow("d.type(d.page.getByRole('button', { name: 'Bold' }), { replace: true }) needs a text field, but after the click AXButton has focus");
 });
 
+// A phone's screen: a field above a button, as the Simulator's helper lists it.
+const phone = () => [{ role: 'AXWindow', title: 'Notes', focused: true, frame: { x: 0, y: 0, width: 402, height: 874 }, children: [
+  { role: 'AXTextField', label: 'Title', value: 'Old', frame: { x: 40, y: 480, width: 320, height: 44 } }, button('Add', { frame: { x: 100, y: 400, width: 200, height: 50 } }),
+] }];
+const finger = (helper, notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] }) => createAppDirector({ startedAt: Date.now(), fps: 120, speed: 8, helper, touch: true }, notes);
+
+test('d.swipe drags a finger from one point to another and lifts it while it moves, and the camera is wide for it as for a scroll', async () => {
+  const helper = fakeHelper(phone()), notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] }, d = finger(helper, notes);
+  await d.swipe({ x: 200, y: 700 }, { x: 200, y: 300 }, { duration: 200 });
+  const from = helper.posted.findIndex(p => p.down), moves = helper.posted.slice(from + 1, -1).map(p => p.move.y);
+  expect(helper.posted[from].down).toMatchObject({ x: 200, y: 700, button: 'left' });
+  expect(helper.posted.at(-1)).toEqual({ up: { x: 200, y: 300, button: 'left' } });
+  expect(moves.at(-1)).toBe(300);
+  // It sets off slowly and is fastest as it lifts, so the App throws the list on.
+  const middle = moves[Math.floor(moves.length / 2)];
+  expect(middle).toBeGreaterThan(500);
+  expect(moves).toEqual(moves.toSorted((a, b) => b - a));
+  const [event] = notes.events, [scroll] = notes.scrolls;
+  expect(event).toMatchObject({ type: 'drag', from: { x: 200, y: 700 }, to: { x: 200, y: 300 } });
+  expect(event.end - event.t).toBeGreaterThanOrEqual(0.19);
+  expect(scroll.t).toBeLessThan(event.t);
+  expect(scroll.end).toBe(event.end);
+  expect(notes.wide.length).toBe(1);
+  await expect(d.swipe(d.page.getByRole('button'), { x: 0, y: 0 })).rejects.toThrow('d.swipe goes from one point { x, y } to another');
+  const mac = appDirector(fakeHelper(textEdit()));
+  await expect(mac.swipe({ x: 0, y: 10 }, { x: 0, y: 0 })).rejects.toThrow('d.swipe is for an App in the Simulator; scroll a macOS App with d.scroll');
+});
+
+test('in the Simulator the Director refuses what a finger or the Simulator cannot do, saying what to do instead', async () => {
+  const d = finger(fakeHelper(phone())), add = d.page.getByRole('button', { name: 'Add' });
+  expect(() => d.scroll(add)).toThrow('d.scroll does not work in the Simulator: swipe instead: d.swipe(');
+  for (const name of ['hover', 'switchTo', 'mask', 'unmute', 'mute']) expect(() => d[name](add)).toThrow(`d.${name} does not work in the Simulator: `);
+  await expect(d.click(add, { button: 'right' })).rejects.toThrow("d.click has one button in the Simulator: a finger's tap");
+});
+
+test('in the Simulator typing waits until the touched field has focus, and types over what it holds after a Select All its keyboard obeys', async () => {
+  const windows = phone(), focused = {}, helper = fakeHelper(windows, { focused }), d = finger(helper);
+  setTimeout(() => { focused.role = 'AXTextField'; helper.posted.push('focused'); }, 900);
+  await d.type(d.page.getByRole('textbox', { name: 'Title' }), 'Hi', { replace: true, msPerChar: 5 });
+  const after = helper.posted.slice(helper.posted.indexOf('focused') + 1), keys = helper.posted.filter(p => p.key || p.text);
+  expect(after.filter(p => p.key || p.text)).toEqual(keys);
+  expect(keys.map(p => p.text ?? p.key)).toEqual([
+    { keyCode: 125, modifiers: ['command'], down: true }, { keyCode: 125, modifiers: ['command'], down: false },
+    { keyCode: 126, modifiers: ['shift', 'command'], down: true }, { keyCode: 126, modifiers: ['shift', 'command'], down: false }, 'H', 'i',
+  ]);
+});
+
+test('in the Simulator a click waits for an element that is still moving, as a list does after a swipe', async () => {
+  const windows = phone(), add = windows[0].children[1], helper = fakeHelper(windows), d = finger(helper);
+  const rolling = setInterval(() => { add.frame = { ...add.frame, y: Math.max(100, add.frame.y - 20) }; }, 20);
+  await d.click(d.page.getByRole('button', { name: 'Add' }));
+  clearInterval(rolling);
+  const { y } = helper.posted.find(p => p.down).down;
+  expect(y).toBeGreaterThan(100);
+  expect(y).toBeLessThan(150);
+});
+
 test('the App Director types into the field that has focus without clicking it, but clicks a passage, which places the caret', async () => {
   const windows = story(), text = windows[0].children[1].children[0], notes = { focus: [], wide: [], said: [], forwarded: [], pointer: [], events: [] };
   const helper = fakeHelper(windows, { focused: text }), d = appDirector(helper, notes);
@@ -6058,6 +6154,8 @@ test('an App\'s Accessibility tree lists each element with the locator that name
     '    AXSplitter 256, 32, 1×568',
     "  AXMenuButton 'list style' 525, 39, 48×22: getByRole('AXMenuButton', { name: 'list style' })",
   ]);
+  // The Simulator's tree knows no bundle id.
+  expect(treeLines({ ...tree, bundle: undefined })[0]).toStartWith('LocalSend: frames in points');
   expect(treeLines({ ...tree, truncated: true }).at(-1)).toBe('… the tree is longer than 5000 elements; the rest is left out');
 });
 

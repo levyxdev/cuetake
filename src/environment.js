@@ -4,11 +4,13 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { chromium } from 'playwright';
 import { appChecks } from './app-capture.js';
+import { simulatorCheck } from './simulator.js';
 
 /**
  * Checks what CueTake needs; installs nothing and requests no permission. Each failed check names the
  * exact fix. `ok` covers web pages; on macOS, `apps.ok` also covers the checks marked `for: 'Apps'`,
- * which a Take of an App needs too.
+ * which a Take of an App needs too, and `simulator.ok` the helper and those marked `for: 'iOS Apps'`, which
+ * a Take of an App in the Simulator does.
  */
 export async function doctor() {
   const checks = [];
@@ -24,8 +26,9 @@ export async function doctor() {
     ? { name: 'platform', ok: true, value: 'macOS' }
     : { name: 'platform', ok: true, value: process.platform, note: 'Only macOS is verified; capture and Render may behave differently here.' };
   checks.push(platform);
-  if (process.platform === 'darwin') checks.push(...await appChecks());
-  return { ok: checks.every(c => c.ok || c.for), ...(process.platform === 'darwin' && { apps: { ok: checks.every(c => c.ok) } }), checks };
+  if (process.platform === 'darwin') checks.push(...(await Promise.all([appChecks(), simulatorCheck()])).flat());
+  const without = (...kinds) => checks.every(c => c.ok || kinds.includes(c.for));
+  return { ok: without('Apps', 'iOS Apps'), ...(process.platform === 'darwin' && { apps: { ok: without('iOS Apps') }, simulator: { ok: checks.every(c => c.ok || (c.for === 'Apps' && c.name !== 'helper')) } }), checks };
 }
 
 /** Whether a WebGL renderer name is a GPU; null when Chromium reports none. */

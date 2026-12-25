@@ -136,7 +136,7 @@ const around = ({ text, index, length }) => {
 
 const quote = value => value instanceof RegExp ? String(value) : `'${String(value).replaceAll('\\', '\\\\').replaceAll('\n', '\\n').replaceAll("'", "\\'")}'`;
 const shown = element => `${element.role} ${quote(nameOf(element) || element.identifier)}`;
-const where = frame => frame ? `at ${frame.x}, ${frame.y}, ${frame.width}×${frame.height}` : 'not laid out yet';
+const where = frame => frame ? `at ${[frame.x, frame.y].map(v => +v.toFixed(2)).join(', ')}, ${+frame.width.toFixed(2)}×${+frame.height.toFixed(2)}` : 'not laid out yet';
 const visible = found => found.frame?.width > 0 && found.frame?.height > 0;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -315,7 +315,7 @@ function ariaRole(role, subrole) {
 const relative = ({ x, y, width, height }, origin) => `${Math.round(x - origin.x)}, ${Math.round(y - origin.y)}, ${Math.round(width)}×${Math.round(height)}`;
 
 /**
- * The lines `cuetake tree` prints for the tree the helper lists (`cuetake-capture tree`): each element,
+ * The lines `cuetake tree` prints for the tree the helper lists (`cuetake-capture tree`, or `simulator-tree`, which knows no `bundle`): each element,
  * indented under its parent, with its role, name, value and frame from its window's top-left corner, and
  * the locator that finds it, by test id where it has one of its own, else a static text by the first line of
  * its text and any other element by role and the first line of its name. A container, an element with a
@@ -324,7 +324,7 @@ const relative = ({ x, y, width, height }, origin) => `${Math.round(x - origin.x
  * (containerSteps).
  */
 export function treeLines({ app, bundle, windows, truncated }) {
-  const lines = [`${app} (${bundle}): frames in points from each window's top-left corner, which are Desktop points for the window that fills the Desktop`];
+  const lines = [`${app}${bundle ? ` (${bundle})` : ''}: frames in points from each window's top-left corner, which are Desktop points for the window that fills the Desktop`];
   for (const window of windows) {
     const { width, height } = window.frame;
     lines.push(`window ${quote(nameOf(window))} ${Math.round(width)}×${Math.round(height)}: d.app(${quote(app)}).window(${quote(nameOf(window))})`);
