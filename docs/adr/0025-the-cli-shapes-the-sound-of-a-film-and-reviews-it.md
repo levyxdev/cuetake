@@ -4,7 +4,7 @@ The first two Films each came with the same helpers, written by hand: FFmpeg exp
 
 The line of ADR 0024 stays where it was. The agent writes the Film, its story, pictures, motion and cues, as code of its own. The CLI does what is the same whatever the Film is: arithmetic on sound, and showing an agent, which cannot watch or listen, what it made. `film music`, `film voice` and `film review` read the cue list that `film.mjs` writes, so the beat and the seams have one source.
 
-The first Film with a voice added `film voice`, and music that steps down under it. The cue list holds the Narration and when each of its Lines starts; the CLI lays them out, refuses Lines that overlap, and measures how far each is over the music, which is the number that tells an agent whether a voice it cannot hear can be understood.
+The first Film with a voice added `film voice`, and music that steps down under it. The cue list holds the Narration and when each of its Lines starts; the CLI lays them out, refuses Lines that overlap, and measures how far each is over the music, a first sign of whether a voice the agent cannot hear can be understood; a transcript of the mix is the surer one.
 
 ## Considered options
 
