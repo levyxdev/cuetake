@@ -46,7 +46,22 @@ In it, write the shots as a table: beats, picture, words, sound, what stays on s
 - **Drawn**: type, shapes, or the product's own art in motion.
 - **Both**: animation that starts from something in a Plate, or lands on it. This is what CueTake is for: a button, a card or a character leaves the real page from the exact place it was in.
 
-The subject of a shot fills at least 40% of the frame's height or width. Show the whole page once or twice, to say where we are; play each action close, at 1.5 to 2 times that size. Where the subject is as wide as the page, as a table row is on a phone, move along it from the name to the amount, or let a drawn copy of the amount leave the row and grow.
+**Stage the Proof.** The middle is where a Film goes slack: the whole page, its text too small for a phone, under a caption that names the verb, shot after shot. Take the interface apart instead, keep its footage running, and give each shot one part, large. Write its framing in the table:
+
+| Framing | What is in the frame |
+| --- | --- |
+| Whole | The page, once, to say where we are. |
+| Piece | One part cut out of the Plate, at 80% of the frame's width or more, on a ground in a color of the product that sets it off: a dialog, a card, the button about to be pressed. |
+| Macro | One detail filling the frame at 3 to 6 times its size: the digit that changes, the face, the knob. |
+| Split | Two crops of the same Plate running together, edge to edge: the cause in one, the effect in the other. |
+| Many | Copies of the piece, or its siblings, arriving faster and faster. |
+| Word | One to three words, or a number, at a fifth of the frame's height or more. |
+
+- **The next shot takes another framing.** The product's own words (a button's label, a result) say the verb wherever they can be read; a caption is for what they leave out.
+- **Text to be read is at least 40 px** in a frame 1080 px wide, 30 px in one 1920 px wide, measured after every zoom. When a piece cannot reach that, cut a smaller piece: the part the action changes. A row as wide as the page is mostly the space between its name and its amount: cut out those two and set them side by side, or one above the other.
+- **Before, during, after.** The target is in the frame for 0.3 to 0.5 s before the press, with the finger or sinking under it; it changes on the press, on a beat, as what was not chosen goes dim; the result shows where the press was, and holds until it is read. Then it is the next shot's subject.
+- **The space around the piece answers it.** The amount leaves its row and lands beside it, the color of what was pressed floods the ground, the copies pile up. It moves when the piece is used, and because of it.
+- **Build once**: the first action slowly, each next one shorter, the last in a burst that stops dead before the payoff.
 
 Give the user the table when they want to approve it; otherwise go on.
 
@@ -86,6 +101,8 @@ await d.drag(grip, home, { via: [{ ...wrongSpot, hold: async () => {
 Start each level or state in `prepare`, so a shot opens where it matters. A page may save its old state as it is left, over what you stored: store it, reload, and check that it shows.
 
 **A second person** in a product people share is real too: in `prepare`, open the invite link in `page.context().browser().newContext()`, and in `run` act there with that page's own `mouse` and `keyboard`, while the viewer watches it arrive on `d.page`.
+
+**Pixels for the pieces.** A piece can be enlarged to twice the size it has in the Final and still look sharp, so record a page as narrow as a phone with `capture.resolutionScale: 3` and an `output` three times the viewport.
 
 **The product's own drawing.** Where the product exports what it shows (copy as SVG, an image, its data), take the cut-outs from there: they are sharp at any zoom, transparent, and lie exactly over the Plate. Return the state from `run`, export each piece alone, and keep its place on the page.
 
@@ -131,6 +148,19 @@ tl.fromTo('#stage', look(640, 360, 1.5), { ...look(642, 455, 2.5), duration: .7,
 
 Frame each stop so that no half toolbar, hint or cursor hangs in at an edge, and give the stage a ground of the page's own color for where the camera sees past its end. What must keep its colors over a ground that changes goes in a second layer above it, moved by the same tweens.
 
+**A piece** is a window on a Plate, and a Macro or one side of a Split is the same window filled further:
+
+```js
+// The page's box, k times its size, with its corner at (x, y) in the frame. The Plate inside is laid out in the page's CSS pixels.
+const piece = (id, box, k, x, y, clips) => `<div id="${id}" style="position:absolute;overflow:hidden;opacity:0;left:${x}px;top:${y}px;width:${box.width * k}px;height:${box.height * k}px">
+  <div class="cam" style="transform-origin:0 0;transform:translate(${-box.x * k}px,${-box.y * k}px) scale(${k})">${clips}</div></div>`;
+```
+
+- Take the box from a Mark or a frame, and end it between words and rows: every word in it is whole.
+- Start its clip once the part stands still in the Plate. A dialog that is still sliding in shows the page behind it through the window.
+- Show and hide it with `opacity`: the engine sets `visibility` on a video itself, so one inside a hidden parent shows.
+- Move `.cam` to go closer inside the window, and the window to bring it on, sink it under a press or send it off.
+
 **Footage at a beat.** A Plate's actions land on beats when you say which second of it plays on which beat, and let each stretch between two of them be a clip at its own rate. `null` is a jump cut, for the waits:
 
 ```js
@@ -167,7 +197,7 @@ Music carries the Film and acts the story: held back or muffled in the tension, 
 ## 7. Check, then show
 
 1. `npx hyperframes check --json` until it has no errors; read each warning and fix what is real.
-2. Look at single moments as you build with `npx hyperframes snapshot --at 1.5,4.3`, which takes seconds. Then render a draft (`render -q draft -f 30`) and run `cuetake film review draft.mp4 --cues film/cues.json`. It lays out a frame every half beat, a strip across each seam and the cover, and prints what is wrong in numbers: length, loudness, a black opening. Look at every sheet. Write each problem as `beat · where · problem → change`, and fix first what stops a stranger from following: name every object as they would, and look for what is covered, cut off, on the list of what the Film must not be, or too small to read. A cell of a landscape sheet is about as large as the Film on a phone held upright. Read the words alone, then the pictures alone. A second round after the fixes finds what the first hid.
+2. Look at single moments as you build with `npx hyperframes snapshot --at 1.5,4.3`, which takes seconds. Then render a draft (`render -q draft -f 30`) and run `cuetake film review draft.mp4 --cues film/cues.json`. It lays out a frame every half beat, a strip across each seam and the cover, and prints what is wrong in numbers: length, loudness, a black opening. Look at every sheet. Write each problem as `beat · where · problem → change`, and fix first what stops a stranger from following: name every object as they would, and look for what is covered, cut off, on the list of what the Film must not be, or too small to read. In the Proof, two neighbouring shots laid out alike are one of these problems too. A cell of a landscape sheet is about as large as the Film on a phone held upright. Read the words alone, then the pictures alone. A second round after the fixes finds what the first hid.
 3. On the strips, look at the frames just before, inside and after every seam: that is where a stray edge, a flash or a jump hides. `still` and `silent` in the report are spans to answer for: a hold you meant, or a hole.
 4. Render at full quality: `render -q delivery -f 60 --video-frame-format png -o ../<name>.mp4`. Review it too; `ok` must be true.
 5. Give the user the video in each shape, `cover.png` and one to three sentences to post with it, and say for each shot what kind it is, so their notes can name one. Say which shot is the weakest, and what you measured but could not hear. For a product that is not theirs, say that the Film is unofficial.
