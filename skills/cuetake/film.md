@@ -36,7 +36,7 @@ A story that holds a stranger:
 
 The payoff answers the hook in its own words: "He doesn't fit." returns as "He fits." Its result is the largest thing in the Film, filling the frame, and the shot before it is smaller and quieter. The end card grows from what the payoff left on screen, and says in a few words what the product is, for someone who still does not know. Claim only what is true today: ask before saying that a product is out, free or fastest.
 
-**A voice or not.** Decide with the story, since the voice sets the length of the shots. A voice carries what the picture cannot: a dialogue, a joke with a punch line, a character of the product who speaks. When the words on screen already tell it, music alone is stronger. Ask the user when they have not said; section 6 says how to build one in.
+**A voice or not.** Decide with the story, since the voice sets the length of the shots. A voice carries what the picture cannot: a dialogue, a joke with a punch line, a character of the product who speaks. When the words on screen already tell it, music alone is stronger. Ask the user when they have not said; section 6 says how to build one in. When they have not heard the voice yet, let them hear one Line before the Film is built on it: a voice they dislike costs the whole mix.
 
 **The words.** Before the shots, write every word of the Film in order, shown and spoken, in the language of its viewers. Someone who reads only that list should be able to retell the story.
 
@@ -166,7 +166,7 @@ const look = (cx, cy, z) => ({ x: 960 - cx * z, y: 540 - cy * z, scale: z });   
 tl.fromTo('#stage', look(640, 360, 1.5), { ...look(642, 455, 2.5), duration: .7, ease: 'power3.inOut' }, 8.5);
 ```
 
-Frame each stop so that no half toolbar, hint or cursor hangs in at an edge, and give the stage a ground of the page's own color for where the camera sees past its end. What must keep its colors over a ground that changes goes in a second layer above it, moved by the same tweens.
+Frame each stop so that no half toolbar, hint or cursor hangs in at an edge, and give the stage a ground of the page's own color for where the camera sees past its end. What must keep its colors over a ground that changes goes in a second layer above it, moved by the same tweens. An app that draws its picture in a frame or a rounded card shows that frame's edge at a scale of 1: go in until it leaves the picture. Where the camera must see past it, carry the scene on instead of a flat band, with the product's own art mirrored below the edge, or an empty part of the same Plate, large and blurred, behind it.
 
 **A piece** is a window on a Plate, and a Macro or one side of a Split is the same window filled further:
 
@@ -187,7 +187,7 @@ const knots = [[20, 2.05], [21, 2.84], [22.5, 3.92], null, [22.5, 4.45], [24, 5.
 const clips = knots.slice(1).flatMap((to, i) => { const from = knots[i]; return from && to ? [{ start: B(from[0]), duration: B(to[0]) - B(from[0]), mediaStart: from[1], rate: (to[1] - from[1]) / (B(to[0]) - B(from[0])) }] : []; });
 ```
 
-A rate of 0.7 to 2 still looks like a person's hand. Look at 60 fps around each jump: a page may flash an old state for a few frames as a dialog closes. To carry a cut-out from a Mark, give it the Mark's box as its place at that beat, under the Plate's own zoom, and let it leave from there.
+A rate of 0.7 to 2 still looks like a person's hand. Look at 60 fps around each jump: a page may flash an old state for a few frames as a dialog closes. To carry a cut-out from a Mark, give it the Mark's box as its place at that beat, under the Plate's own zoom, and let it leave from there. A sound of the product that holds several hits, such as a riser, a slam and applause made for one animation, no longer fits where its Plate is slowed: place it by the hit that matters, `t` = the beat of that hit minus the seconds from the sound's start to it, where the Plate runs at its own rate from there on, and read the finished mix around the beat.
 
 **Motion.**
 
