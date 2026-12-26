@@ -4619,7 +4619,8 @@ test('a Take that hides the Cursor before it first waits draws no Cursor from it
   const edit = createEdit(scenarioSchema.parse({ name: 'notes', app: { path: 'com.apple.TextEdit' } }), timeline, []);
   const [{ start, end }] = edit.cursorHidden;
   expect(start).toBe(0);
-  expect(end).toBeGreaterThan(0.68);
+  // The 280 ms and the wait of 400 ms, less what a timer may be early.
+  expect(end).toBeGreaterThan(0.67);
   // A Start card of 2 s holds the Take's first frame as it hands over: the Cursor is gone there too, with no fade-out.
   const spans = cursorHiddenSpans(edit.cursorHidden, t => t + 2, { duration: 12, endWide: 1.5 });
   for (const t of [0, 1.9, 2, 2.1]) expect(cursorHiddenAt(spans, t)).toBe(1);
@@ -4627,7 +4628,7 @@ test('a Take that hides the Cursor before it first waits draws no Cursor from it
   expect(cursorHiddenAt(spans, 2 + end)).toBe(0);
   // Once the Scenario has waited, a span starts where it is called, and fades out.
   d.hideCursor();
-  expect(notes.hidden[1].t).toBeGreaterThan(0.68);
+  expect(notes.hidden[1].t).toBeGreaterThan(0.67);
 });
 
 test('the Director of a Take of Apps marks where the Apps are heard, with the rules of a page, naming the Apps, and the first Edit hears them there', async () => {
