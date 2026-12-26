@@ -1,6 +1,6 @@
 # A Film is built in HyperFrames from Plates and Marks
 
-CueTake records one continuous operation. Shown on social media, that is accurate and flat: it has no hook, no animation, no music and no cuts. A promo Film needs all four, so the skill now makes Films (`skills/cuetake/film.md`), and splits the work in two. CueTake records the real footage as Plates and tells where things are in them (`d.mark`, `src/marks.js`). HyperFrames draws the animation, cuts and mixes.
+CueTake records one continuous operation. Shown on social media, that is accurate and flat: it has no hook, no animation, no music and no cuts. A promo Film needs all four, so the skill now makes Films (`skills/cuetake/film.md`), and splits the work in two. CueTake records the real footage as Plates and tells where things are in them (`d.mark`, `src/marks.js`). HyperFrames draws the animation and cuts it together; its sound is made by the CLI (ADR 0025).
 
 What CueTake adds to a Film is precision. It drives the page, so it knows which pixel an element is on in which frame, and a cut-out can leave a real button from exactly there. A Mark is noted in Source seconds and CSS pixels like everything else in the Timeline, and the verification report moves it through the time map, the window and the camera, so it holds for a Final with any Look.
 

@@ -31,6 +31,7 @@ A Take whose Edit names a `loop` also gets a Loop (`loop.js`): once the Final is
 - `follow-tabs.js`: the Tabs a Take shows, which is in front, and starting each one's capture.
 - `app-capture.js` / `helper/`: Capture of a Desktop of macOS Apps (ADR 0009) through `cuetake-capture`, a Swift helper run as a child process over JSON lines, and the `doctor` checks of its grants. The helper starts the Take's Apps and records their windows (ScreenCaptureKit, filtered to those Apps, no pointer) to an H.264 Source and samples each window's frame, layer and corner radius with every frame.
 - `app-director.js`: the Director of a Take of Apps, acting with real input through the helper in Desktop points, and finding and scrolling to an element the App has not exposed or placed yet.
+- `simulator.js`: Capture of an iOS App in Xcode's Simulator (ADR 0026): booting the device and starting the App with `simctl`, while `cuetake-capture` reads the device's own screen and elements and sends it touches and keys. `app-director.js` directs it too, in the device's points, and its Source is drawn as a page's is.
 - `app-locators.js`: the Accessibility locators of a Take of Apps (by role, text and test id, passages of text inside a text element), and the lines `cuetake tree` prints.
 - `app-scroll.js`: how an App's `d.scroll` plans its turns from what the helper reports: the steps through each container, where the pointer rests, and how far a row or passage it has not placed lies; pure.
 - `desktop.js`: which App windows show at each moment, where Render draws them, the warnings about the Desktop, and where on a title bar `d.switchTo` clicks; shared by Node and the render page.
@@ -49,7 +50,9 @@ A Take whose Edit names a `loop` also gets a Loop (`loop.js`): once the Final is
 - `loop.js` / `gif.js`: the Loop's span, files and checks, and its Cursor and camera heading back to its start, shared by Node and the render page; and, in the render page, writing a GIF from composed frames.
 - `cards.js`: the Final's timing: the Start card before the Take, the End card after it, the time map opening with the Start card, and where each Line falls, on a card or in the Take; shared by Node and the render page. Render lays the Title and cards out in layers (render.js `rasterizeSheet`) and draws them with their shaders, the Start card's over the Take's held first frame and the End card's over its last (render-page.js `loadSheet`).
 - `styles.js` / `styles/`: built-in styling files, and the file refs an Edit or Look names (copying, serving).
-- `home.js`: the Home, where Scenarios, Takes and Looks live: `CUETAKE_HOME`, which the skill's launcher sets for a skill installed in a project, else the user Home (ADR 0011).
+- `marks.js`: where a Take's Marks and actions show in its Final, in seconds, frames and pixels, for a Film built over it (ADR 0024).
+- `film.js`: the `film` commands (ADR 0025), which run FFmpeg: the beat and bars of a track, the music, voice and effects of a Cue list, mixed and mastered, and the sheets, strips and numbers a Film is checked by. No Take or Render uses it.
+- `home.js`: the Home, where Scenarios, Takes, Films and Looks live: `CUETAKE_HOME`, which the skill's launcher sets for a skill installed in a project, else the user Home (ADR 0011).
 - `look.js`: saving, listing and adopting Looks, in the Home and then the user Home.
 - `environment.js`: `doctor`, `install-browser`, and removing the browser.
 - `uninstall.js`: the `uninstall` command; it removes only what CueTake owns, and the user Home's files only when asked.
