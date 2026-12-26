@@ -38,6 +38,18 @@ The payoff answers the hook in its own words: "He doesn't fit." returns as "He f
 
 **A voice or not.** Decide with the story, since the voice sets the length of the shots. A voice carries what the picture cannot: a dialogue, a joke with a punch line, a character of the product who speaks. When the words on screen already tell it, music alone is stronger. Ask the user when they have not said; section 6 says how to build one in.
 
+**The words.** Before the shots, write every word of the Film in order, shown and spoken, in the language of its viewers. Someone who reads only that list should be able to retell the story.
+
+- **Someone is speaking, with something to lose.** Decide who before the first line: the character, the thing being made, the person it went wrong for; proud, sulking, holding a grudge. Let it get worse for them, in a number that changes on screen where the story has one. The cat of a personality test keeps score: 「行，我记住你了」. A voice with no stake reads out instructions, however short its lines.
+- **The screen carries the facts, the voice the reaction.** Rules, amounts and names are shown; what is said is what the speaker makes of them, best when it plays down or denies what the viewer sees. The screen counts six seconds over "how much do you earn?", and the cat says 「想了六秒，说身材很曼妙」. Two things are said plainly, once: what is wrong without the product, before its name, and what it does about it.
+- **The first line is trouble already happening**, whole enough to get without the picture, and shown so that it works without the sound: who did what to whom, a mistake anyone sees or hears at once, or a question the viewer answers in their head. "He doesn't fit." "How do you get a pizza to the moon?" The product's name waits for the Reveal.
+- **The last line asks for one act**, one that works where the Film is posted: an address on YouTube, 「点我头像，主页就能测」 on Douyin, where a link in the picture cannot be tapped. The joke or the detail of the opening comes back beside it.
+- **About this case, in the words of a friend telling it.** "Cover December. Name Tokyo." is a budget app; "Take control of your money" is any of them. Rewrite each line a competitor could use unchanged.
+- **The turn comes last in its line**, so the picture can change on it: 「洗过澡了。没洗。」, "A box. A moon. An arrow. A rocket, obviously."
+- **Count.** A voice reads about 5 Chinese characters or 2.5 English words a second, and speaks for at most two thirds of the Film: some 130 characters or 65 words in 40 seconds. Check each line against its shot, with what is on screen to read in the same seconds. Over that, cut a line, not the pauses.
+
+Write five first lines, each spoken by someone else or about another trouble, and keep the one you would stop for. Then read the list aloud: a line that explains how to use the product goes to the screen, and one nobody would say to a friend is written again. Last, give the list alone to an agent that knows nothing of the product and ask what it is, what happens and what to do now. What it gets wrong is cheapest to change here.
+
 ## 3. Fix the look, list the shots
 
 Write `SPEC.md` in the Film's folder, with a number or a name wherever an adjective would go: ground, ink, one accent and what may wear it, typeface and four sizes at most, all taken from the product. Then list what this Film must not fall back on. Generated films land on the same few: small type on a black void, glow and gradients, glass cards, three cards in a row, a title over a dimmed page, everything fading in and sliding up.
