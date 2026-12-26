@@ -10,7 +10,8 @@ import { lineProblems } from './narration.js';
  * of it runs FFmpeg, which a Film needs anyway for HyperFrames.
  */
 
-const LOUDNESS = -14, PEAK = -1.5, SAMPLE_RATE = 48000;
+// Peaks are held well under -1 dBTP: the render's AAC encoder raises them, and HyperFrames turns the whole mix down when one then passes it.
+const LOUDNESS = -14, PEAK = -3, SAMPLE_RATE = 48000;
 
 /** Runs `command`; resolves with what it wrote to both outputs, `out` as text and `bytes`, refused with its last lines when it fails. */
 const run = (command, args) => new Promise((done, fail) => {
@@ -325,7 +326,8 @@ export async function reviewFilm(video, { cues: cuesFile, out = join(dirname(vid
   await fs.mkdir(out, { recursive: true });
   // What an earlier review of a longer Film left would be read as this one's.
   await Promise.all((await fs.readdir(out)).filter(name => /^(sheet-\d+|seams-\d+|seam-\d+)\.jpg$/.test(name)).map(name => fs.rm(join(out, name))));
-  // The first frame at or after each step.
+  // The first frame at or after each step, and before them the Film's own first, in the step the Film opens in: `opening`.
+  const opening = Math.floor(-offset / step + 0.001), stepAt = cell => cell ? offset + (opening + cell) * step : 0;
   const nth = at => `floor((${at}-${offset})/${step}+0.001)`, tile = `${safe ? `drawbox=x=${safe.x}:y=${safe.y}:w=${safe.width}:h=${safe.height}:color=cyan:t=${Math.ceil(width / grid.cell)},` : ''}scale=${grid.cell}:-2,tile=${grid.columns}x${grid.rows}:padding=4:color=red`;
   const seamWidth = 2 * Math.floor(2300 / SEAM.frames / 2), seamHeight = seamWidth * height / width + 6, stripsPerPage = Math.max(1, Math.floor(1560 / seamHeight));
   const pages = Array.from({ length: Math.ceil(seams.length / stripsPerPage) }, (_, i) => seams.slice(i * stripsPerPage, (i + 1) * stripsPerPage));
@@ -347,10 +349,10 @@ export async function reviewFilm(video, { cues: cuesFile, out = join(dirname(vid
     const starts = [...log.matchAll(new RegExp(`${name}_start: ?(-?[\\d.]+)`, 'g'))].map(m => Number(m[1])), ends = [...log.matchAll(new RegExp(`${name}_end: ?([\\d.]+)`, 'g'))].map(m => Number(m[1]));
     return starts.map((from, i) => `${fixed(Math.max(0, from), 2)} to ${fixed(ends[i] ?? duration, 2)} s`);
   };
-  const at = t => `${fixed(t, 2)} s${beat ? `, beat ${fixed((t - offset) / beat, 2)}` : ''}`, count = Math.ceil((duration - offset) / step - 0.001);
+  const at = t => `${fixed(t, 2)} s${beat ? `, beat ${fixed((t - offset) / beat, 2)}` : ''}`, count = Math.ceil((duration - offset) / step - 0.001) - opening;
   const problems = [], due = cues.duration ?? duration;
   if (Math.abs(frames - due * fps) > 1.5) problems.push(`it has ${frames} frames, where ${fixed(due, 2)} s at ${fixed(fps, 2)} fps are ${Math.round(due * fps)}`);
-  if (/black_start: ?0(\.0+)?\b/.test(still.log)) problems.push('it opens on black: its first frame is the thumbnail');
+  if (/black_start: ?0(\.0+)?(?![\d.])/.test(still.log)) problems.push('it opens on black: its first frame is the thumbnail');
   if (!hasSound || !loud) problems.push(hasSound ? 'its sound is silent' : 'it has no sound');
   else {
     if (Math.abs(loud.loudness - LOUDNESS) > 1) problems.push(`it plays at ${loud.loudness} LUFS, not ${LOUDNESS}: run film master on the mix`);
@@ -360,7 +362,7 @@ export async function reviewFilm(video, { cues: cuesFile, out = join(dirname(vid
     ok: !problems.length, problems, video: { width, height, fps: fixed(fps, 2), duration: fixed(duration, 2), frames, megabytes: fixed(format.size / 1e6, 1) }, ...(loud && { sound: loud }),
     still: spans(still.log, 'freeze'), silent: quiet ? spans(quiet.log, 'silence') : [],
     cover: join(out, 'cover.png'),
-    sheets: Array.from({ length: Math.ceil(count / perSheet) }, (_, i) => ({ file: join(out, `sheet-${i + 1}.jpg`), columns: grid.columns, everySeconds: fixed(step), rowsStartAt: Array.from({ length: Math.min(grid.rows, Math.ceil((count - i * perSheet) / grid.columns)) }, (_, row) => at(offset + (i * perSheet + row * grid.columns) * step)) })),
+    sheets: Array.from({ length: Math.ceil(count / perSheet) }, (_, i) => ({ file: join(out, `sheet-${i + 1}.jpg`), columns: grid.columns, everySeconds: fixed(step), rowsStartAt: Array.from({ length: Math.min(grid.rows, Math.ceil((count - i * perSheet) / grid.columns)) }, (_, row) => at(stepAt(i * perSheet + row * grid.columns))) })),
     seams: pages.map((strips, i) => ({ file: join(out, `seams-${i + 1}.jpg`), everySeconds: SEAM.step, secondsBefore: SEAM.before, rows: strips.map(at) })),
   };
 }

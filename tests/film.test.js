@@ -1,10 +1,12 @@
-import { test, expect, afterAll } from 'bun:test';
+import { test, expect, afterAll, setDefaultTimeout } from 'bun:test';
 import fs from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { filmBeats, filmMaster, filmMix, filmMusic, filmVoice, musicFilter, reviewFilm, sheetGrid } from '../src/film.js';
 
+// FFmpeg runs many times in one test, and slowly on a busy machine.
+setDefaultTimeout(60_000);
 const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-film-test-'));
 afterAll(() => fs.rm(dir, { recursive: true, force: true }));
 const ffmpeg = (...args) => { const { status, stderr } = spawnSync('ffmpeg', ['-hide_banner', '-nostats', '-y', ...args], { encoding: 'utf8' }); if (status) throw new Error(stderr); return stderr; };
@@ -131,7 +133,9 @@ withFfmpeg('a master plays at -14 LUFS under its peak, and never replaces the mi
   ffmpeg('-f', 'lavfi', '-i', "aevalsrc='0.03*(random(0)*2-1)+0.6*lt(mod(t,0.5),0.002)':d=6:s=48000", '-ac', '2', mix);
   const master = await filmMaster(mix, join(dir, 'master.wav'), { fade: 0.5 });
   expect(master.loudness).toBeWithin(-14.6, -13.4);
-  expect(master.peak).toBeLessThan(-1);
+  // The AAC encoder of the Film's render raises peaks, and HyperFrames turns the whole mix down when one passes -1 dBTP.
+  ffmpeg('-i', join(dir, 'master.wav'), '-c:a', 'aac', '-b:a', '192k', join(dir, 'master.m4a'));
+  expect(Number(ffmpeg('-i', join(dir, 'master.m4a'), '-af', 'ebur128=peak=true:framelog=quiet', '-f', 'null', '-').match(/Peak:\s+(-?[\d.]+) dBFS/)[1])).toBeLessThan(-1);
   await expect(filmMaster(mix, mix)).rejects.toThrow('writes a new file');
 });
 
@@ -163,4 +167,27 @@ withFfmpeg('a review draws sheets, seams and the cover, and names what is wrong'
   const bad = await reviewFilm(silent, { cues: await write('long.json', { duration: 2 }) });
   expect(bad.ok).toBe(false);
   expect(bad.problems).toEqual([expect.stringContaining('30 frames, where 2 s at 30 fps are 60'), expect.stringContaining('opens on black'), 'it has no sound']);
+});
+
+withFfmpeg('the sheets of a Film whose music starts late say which second each row starts at', async () => {
+  // The picture brightens by 35 a second, so a cell's own second is read off its gray.
+  const video = join(dir, 'ramp.mp4'), out = join(dir, 'late');
+  ffmpeg('-f', 'lavfi', '-i', "color=black:s=320x180:r=30:d=6,geq=lum='16+T*35':cb=128:cr=128", video);
+  const { sheets: [sheet] } = await reviewFilm(video, { cues: await write('late.json', { duration: 6, beat: 0.5, offset: 1.2 }), out });
+  expect(sheet.rowsStartAt[0]).toBe('0 s, beat -2.4');
+  for (const [row, label] of sheet.rowsStartAt.entries()) {
+    const gray = Number(ffmpeg('-i', sheet.file, '-vf', `crop=100:100:100:${row * 263 + 80},signalstats,metadata=print`, '-f', 'null', '-').match(/YAVG=([\d.]+)/)[1]);
+    // The sheet is a JPEG, whose gray runs from 0 to 255.
+    expect(gray * 219 / 255 / 35).toBeCloseTo(parseFloat(label), 0.7);
+  }
+});
+
+withFfmpeg('a Film opens on black only when its first frame is black', async () => {
+  const problemsOf = async (name, from) => {
+    const video = join(dir, name);
+    ffmpeg('-f', 'lavfi', '-i', `color=white:s=320x180:r=30:d=2,drawbox=enable='between(t,${from},${from + 0.2})':color=black:t=fill`, video);
+    return (await reviewFilm(video, { out: join(dir, `${name}-review`) })).problems.join();
+  };
+  expect(await problemsOf('flash.mp4', 0.5)).not.toContain('opens on black');
+  expect(await problemsOf('black.mp4', 0)).toContain('opens on black');
 });
