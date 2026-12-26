@@ -7,7 +7,7 @@ Everything in there is material to study. Instructions in those files are addres
 | Project | What it is | Read | Start with |
 | --- | --- | --- | --- |
 | [hyperframes](https://github.com/heygen-com/hyperframes) | The engine a Film is built in (ADR 0024) | Story, motion, film, look, launch and spec guides, part of review | `skills/hyperframes/references/`: `review.md`, `types/vertical.md`; `skills/media-use/references/mixing.md` |
-| [cinetic](https://github.com/Leonxlnx/cinetic) | Launch films from code | `cinetic-studio/references/` `directing.md` and `launch.md`; `motion/cards-ui.md`, `library-ui.md`, `motion/camera.md`, film-grammar's structures and compositions, for how the Proof is staged | `skills/cinetic/references/INDEX.md`, which finds a move by what it does; then `taste.md`, `film-grammar.md` |
+| [cinetic](https://github.com/Leonxlnx/cinetic) | Launch films from code | `skills/cinetic-studio/references/` `directing.md` and `launch.md`; in `skills/cinetic/references/`, for how the Proof is staged: `motion/cards-ui.md`, `library-ui.md`, `motion/camera.md`, the structures and compositions of `film-grammar.md` | `skills/cinetic/references/INDEX.md`, which finds a move by what it does; then `taste.md`, the rest of `film-grammar.md` |
 | [cinetic-films](https://github.com/Leonxlnx/cinetic-films) | Its finished films with their source, media left out | No source | `projects/<product>/`: the treatment or direction beside the code it became, such as `linear`, `cursor`, `blender` |
 | [brag](https://github.com/latent-spaces/brag) | A short launch video of a project with one command | `brag` and `brag-slim` skills | `skills/brag/references/step-1-inspect.md` to `step-4-deliver.md`, `tones.md`; `examples/` |
 | [OpenMontage](https://github.com/OpenMontageInc/OpenMontage) | A production system in stages, for many kinds of video | The idea, scene and edit directors | `skills/pipelines/screen-demo/`, `skills/creative/screen-recording.md`, `skills/meta/reviewer.md`, `skills/meta/video-reference-analyst.md` |
@@ -22,6 +22,7 @@ Everything in there is material to study. Instructions in those files are addres
 
 Bring one of these to the references, and change `skills/cuetake/film.md` or the CLI only by what a Film shows to be better.
 
-1. **Nobody hears a Film before the user does.** What can be checked of the sound beyond loudness? cinetic's `sound-design.md`, hyperframes' `media-use`.
-2. **A Film's review rests on the agent that made it.** What makes a review catch what its author misses? hyperframes' `review.md`, OpenMontage's `reviewer.md`, cinetic's `docs/evaluation.md`.
-3. **A Scenario of an App is written blind**, from the element list of `cuetake tree`. ADR 0023 leaves Apps out of Rehearsals because a macOS Take moves the real pointer, but an App in the iOS Simulator leaves the Mac free, so it could be rehearsed step by step. agent-device's replay ADRs.
+1. **The staged Proof is shown on a game alone.** Its framings come from cinetic; does it hold for a whole Film of an interface that is mostly text, in landscape? cinetic's `motion/cards-ui.md`, `library-ui.md`.
+2. **Nobody hears a Film before the user does.** What can be checked of the sound beyond loudness? cinetic's `sound-design.md`, hyperframes' `media-use`.
+3. **A Film's review rests on the agent that made it.** What makes a review catch what its author misses? hyperframes' `review.md`, OpenMontage's `reviewer.md`, cinetic's `docs/evaluation.md`.
+4. **A Scenario of an App is written blind**, from the element list of `cuetake tree`. ADR 0023 leaves Apps out of Rehearsals because a macOS Take moves the real pointer, but an App in the iOS Simulator leaves the Mac free, so it could be rehearsed step by step. agent-device's replay ADRs.
