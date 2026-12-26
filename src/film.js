@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import { spawn } from 'node:child_process';
-import { availableParallelism } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { lineProblems } from './narration.js';
 
@@ -23,6 +23,11 @@ const run = (command, args) => new Promise((done, fail) => {
 });
 const ffmpeg = (...args) => run('ffmpeg', ['-hide_banner', '-nostats', '-y', ...args]);
 const fixed = (n, digits = 3) => +n.toFixed(digits);
+/** The samples of a sound as numbers from -1 to 1, its channels side by side. */
+async function samplesOf(file, rate, channels) {
+  const { bytes } = await run('ffmpeg', ['-v', 'error', '-i', file, '-vn', '-ac', String(channels), '-ar', String(rate), '-f', 'f32le', '-']), frame = 4 * channels;
+  return new Float32Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length - bytes.length % frame));
+}
 
 // The three bands beats are heard in, at a rate that holds them, and the seconds between two looks at their level.
 const HEARD_RATE = 11025, HOP = 128, LOOK = HOP / HEARD_RATE;
@@ -40,12 +45,31 @@ async function heardIn(file) {
   return { looks, levels, rises };
 }
 
+// The four octaves chords are heard in, from the A at 110 Hz, by semitone.
+const SEMITONES = Array.from({ length: 48 }, (_, i) => 110 * 2 ** (i / 12));
+/** How much each beat's harmony differs from the beat's before, 0 to 1: the angle between their twelve notes. */
+function harmonyChanges(samples, first, beat, count) {
+  const chords = Array.from({ length: count }, (_, k) => {
+    const from = Math.max(0, Math.round((first + k * beat) * HEARD_RATE)), length = Math.min(samples.length - from, Math.round(beat * HEARD_RATE)), notes = new Array(12).fill(0);
+    // Goertzel's filter: how much of one frequency is in the beat, faded in and out so that its edges add none.
+    for (const [i, frequency] of SEMITONES.entries()) {
+      const turn = 2 * Math.cos(2 * Math.PI * frequency / HEARD_RATE);
+      let last = 0, before = 0;
+      for (let n = 0; n < length; n++) [last, before] = [samples[from + n] * (0.5 - 0.5 * Math.cos(2 * Math.PI * n / length)) + turn * last - before, last];
+      notes[i % 12] += Math.max(0, last ** 2 + before ** 2 - turn * last * before);
+    }
+    const size = Math.sqrt(notes.reduce((a, b) => a + b, 0));
+    return notes.map(power => size ? Math.sqrt(power) / size : 0);
+  });
+  return chords.map((chord, k) => k ? 1 - chord.reduce((sum, note, i) => sum + note * chords[k - 1][i], 0) : 0);
+}
+
 /**
  * The clock of a piece of music with a steady tempo: its beat in seconds, its first bar, and its bars of four
  * beats with the level of each and of its lows and highs, in dB under the loudest bar. A tempo shows as the
  * rate at which the levels rise again and again. A piece that lasts a whole number of bars is a loop, which
  * starts on the first beat of one, so its bars are `sure`. In any other the bars are a guess: the beat is taken
- * where the levels rise most, which an accent between beats can outdo, and the bar where the music changes.
+ * where the levels rise most, which an accent between beats can outdo, and the bar where the harmony changes.
  */
 export async function filmBeats(file) {
   const { looks, levels, rises } = await heardIn(file);
@@ -86,9 +110,11 @@ export async function filmBeats(file) {
   });
   const count = beatsFrom(first);
   const level = (band, from, to) => { let sum = 0; const a = Math.max(0, Math.round((first + from * beat) / LOOK)), b = Math.min(looks, Math.round((first + to * beat) / LOOK)); for (let i = a; i < b; i++) sum += 10 ** (levels[band][i] / 10); return 10 * Math.log10(sum / Math.max(1, b - a) + 1e-7); };
-  // A bar starts where four beats differ most from the four before them: a part enters, or leaves.
+  // How much the four beats from each differ from the four before them: a part enters, or leaves.
   const change = Array.from({ length: count }, (_, k) => k < 4 || k + 4 > count ? 0 : [0, 1, 2].reduce((sum, band) => sum + Math.min(12, Math.abs(level(band, k, k + 4) - level(band, k - 4, k))), 0));
-  const share = [0, 1, 2, 3].map(phase => change.reduce((sum, v, k) => sum + (k % 4 === phase ? v ** 2 : 0), 0)), start = loop ? 0 : share.indexOf(Math.max(...share));
+  // Harmony changes on the first beat of a bar more than on the others, whether or not a part enters there.
+  const harmony = loop ? [] : harmonyChanges(await samplesOf(file, HEARD_RATE, 1), first, beat, count);
+  const start = loop ? 0 : best([0, 1, 2, 3], phase => { const own = harmony.filter((_, k) => k && k % 4 === phase); return own.reduce((a, b) => a + b, 0) / own.length; });
   const bars = Array.from({ length: Math.floor((count - start) / 4) }, (_, n) => { const k = start + n * 4; return { t: first + k * beat, change: change[k], levels: [0, 1, 2].map(band => level(band, k, k + 4)) }; });
   const all = bar => 10 * Math.log10(bar.levels.reduce((sum, db) => sum + 10 ** (db / 10), 0)), top = Math.max(...bars.map(all)), lows = Math.max(...bars.map(bar => bar.levels[0])), highs = Math.max(...bars.map(bar => bar.levels[2]));
   const strong = [...bars].sort((a, b) => b.change - a.change).slice(0, 8).filter(bar => bar.change > 6);
@@ -189,7 +215,7 @@ export async function filmMusic(cuesFile, out) {
   const lines = voice ? await voiceLines(cuesFile, cues) : [];
   await ffmpeg('-i', resolve(dirname(cuesFile), music.file), '-filter_complex', musicFilter(music.parts, { duration, from: music.from, gain: music.gain, lines, duck: voice?.duck }), '-map', '[out]', '-c:a', 'pcm_s24le', out);
   const over = await few(lines.map(line => async () => {
-    const [spoken, under] = [await loudnessOf(line.audio), await loudnessOf(out, ['-ss', String(line.start), '-t', String(line.duration)])];
+    const [spoken, under] = [await loudnessOf(line.audio, ['-t', String(line.duration)]), await loudnessOf(out, ['-ss', String(line.start), '-t', String(line.duration)])];
     return { id: line.id, over: spoken && under ? fixed(spoken.loudness + (voice.gain ?? 0) - under.loudness, 1) : null };
   }));
   return { out: resolve(out), duration, ...(voice && { lines: over }) };
@@ -197,10 +223,54 @@ export async function filmMusic(cuesFile, out) {
 
 /** The loudness in LUFS and true peak in dBTP of a sound, or of the `part` of it FFmpeg's options name; null when it is silent. */
 async function loudnessOf(file, part = []) {
-  const { log } = await ffmpeg(...part, '-i', file, '-vn', '-af', 'ebur128=peak=true:framelog=quiet', '-f', 'null', '-');
+  // Loudness is measured over 0.4 s at a time, so what may be shorter, a Line or a part, is repeated to fill it.
+  const { log } = await ffmpeg(...part, '-i', file, '-vn', '-af', `${part.length ? 'aloop=loop=8:size=2147483647,' : ''}ebur128=peak=true:framelog=quiet`, '-f', 'null', '-');
   const summary = log.split('Summary:').pop(), read = pattern => Number(summary.match(pattern)?.[1] ?? NaN);
   const loudness = read(/I:\s+(-?[\d.]+) LUFS/), peak = read(/Peak:\s+(-?[\d.]+) dBFS/);
   return loudness > -70 && Number.isFinite(peak) ? { loudness, peak } : null;
+}
+
+// What an effect is placed by: its first sample this near its peak, and the seconds of music it is measured against.
+const ONSET = 0.05, UNDER = 0.4;
+const meanOf = (samples, from = 0, to = samples.length) => { let sum = 0; for (let i = from; i < to; i++) sum += (samples[i] ?? 0) ** 2; return Math.sqrt(sum / Math.max(1, to - from)); };
+
+/**
+ * Writes the Film's whole sound, mastered: its music, its voice, and the cue list's `cues`, each { t, file, over,
+ * meet }. An effect is heard from `t`, or is loudest there when it is to `meet: 'peak'`, as a whoosh is. Its peak
+ * is `over` dB above the mean of the music at that moment, or above half the music's own mean where that is
+ * quieter, so that an effect in a silence is not lost. `cues` tells what each was given and the Lines it is over.
+ */
+export async function filmMix(cuesFile, out, { fade } = {}) {
+  const film = await readCues(cuesFile), { duration, voice, cues = [] } = film;
+  for (const [i, cue] of cues.entries()) {
+    if (!cue.file) throw new Error(`cue ${i + 1} at ${cue.t} s needs the file of its sound`);
+    if (!(cue.t >= 0 && cue.t < duration)) throw new Error(`cue ${i + 1}, ${cue.file}, needs a time t inside the Film's ${duration} s`);
+    if (![undefined, 'start', 'peak'].includes(cue.meet)) throw new Error(`cue ${i + 1} meets its start or its peak, not ${cue.meet}`);
+  }
+  const work = await fs.mkdtemp(join(tmpdir(), 'cuetake-mix-'));
+  try {
+    const bedFile = join(work, 'bed.wav'), voiceFile = join(work, 'voice.wav'), sumFile = join(work, 'sum.f32');
+    const [{ lines }, spoken] = await Promise.all([filmMusic(cuesFile, bedFile), voice && filmVoice(cuesFile, voiceFile)]);
+    const bed = await samplesOf(bedFile, SAMPLE_RATE, 2), sum = Float32Array.from({ length: Math.round(duration * SAMPLE_RATE) * 2 }, (_, i) => bed[i] ?? 0);
+    if (voice) (await samplesOf(voiceFile, SAMPLE_RATE, 2)).forEach((value, i) => { if (i < sum.length) sum[i] += value; });
+    const paths = [...new Set(cues.map(cue => resolve(dirname(cuesFile), cue.file)))];
+    const sounds = new Map(await few(paths.map(path => async () => {
+      const samples = await samplesOf(path, SAMPLE_RATE, 2), peak = samples.reduce((top, value) => Math.max(top, Math.abs(value)), 0);
+      if (!peak) throw new Error(`${path} is silent`);
+      return [path, { samples, peak, start: samples.findIndex(value => Math.abs(value) >= peak * ONSET) >> 1, loudest: samples.findIndex(value => Math.abs(value) === peak) >> 1 }];
+    })));
+    const floor = meanOf(bed) / 2, laid = cues.map(({ t, file, over = 11, meet = 'start' }) => {
+      const { samples, peak, start, loudest } = sounds.get(resolve(dirname(cuesFile), file)), at = Math.round(t * SAMPLE_RATE);
+      const gain = Math.max(floor, meanOf(bed, at * 2, (at + UNDER * SAMPLE_RATE) * 2)) * 10 ** (over / 20) / peak, first = (at - (meet === 'peak' ? loudest : start)) * 2;
+      for (let i = Math.max(0, -first); i < samples.length && first + i < sum.length; i++) sum[first + i] += samples[i] * gain;
+      const from = Math.max(0, first / 2 / SAMPLE_RATE), to = from + samples.length / 2 / SAMPLE_RATE, under = spoken?.lines.filter(line => line.start < to && line.end > from).map(line => line.id) ?? [];
+      return { t, file, gain: fixed(20 * Math.log10(gain), 1), ...(under.length && { lines: under }) };
+    });
+    await fs.writeFile(sumFile, Buffer.from(sum.buffer));
+    const mix = join(work, 'mix.wav');
+    await ffmpeg('-f', 'f32le', '-ar', String(SAMPLE_RATE), '-ac', '2', '-i', sumFile, '-c:a', 'pcm_f32le', mix);
+    return { ...await filmMaster(mix, out, { fade }), duration, ...(lines && { lines }), cues: laid };
+  } finally { await fs.rm(work, { recursive: true, force: true }); }
 }
 
 /** Brings a mix to the loudness social media plays at, its peaks limited, with a fade at its end. */

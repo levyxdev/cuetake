@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { filmBeats, filmMaster, filmMusic, filmVoice, musicFilter, reviewFilm, sheetGrid } from '../src/film.js';
+import { filmBeats, filmMaster, filmMix, filmMusic, filmVoice, musicFilter, reviewFilm, sheetGrid } from '../src/film.js';
 
 const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-film-test-'));
 afterAll(() => fs.rm(dir, { recursive: true, force: true }));
@@ -65,6 +65,12 @@ withFfmpeg('a voice is laid out by its Lines, and the music steps down under eac
   await refused({ one: 1, two: 5.5 }, 'the Film');
   await refused({ one: 1 }, 'for two too');
   await refused({ one: 1, two: 4, three: 5 }, 'no Line three');
+
+  // A Line of one short word has a loudness too.
+  ffmpeg('-i', join(dir, 'line.wav'), '-t', '0.3', join(dir, 'word.wav'));
+  await write('narration.json', { language: 'en', lines: [{ id: 'one', text: 'One.', audio: 'word.wav' }, { id: 'two', text: 'Two.', audio: 'line.wav' }] });
+  const [word, sentence] = (await filmMusic(cues, bed)).lines;
+  expect(Math.abs(word.over - sentence.over)).toBeLessThan(2);
 });
 
 withFfmpeg('the clock of music is its tempo and, in a loop, its bars; of a cut piece the bars are a guess', async () => {
@@ -80,6 +86,43 @@ withFfmpeg('the clock of music is its tempo and, in a loop, its bars; of a cut p
   const part = await filmBeats(cut), off = (part.firstBar + 0.3) / beat;
   expect(part).toMatchObject({ bpm: 124, sure: false });
   expect(Math.abs(off - Math.round(off))).toBeLessThan(0.1);
+});
+
+withFfmpeg('the bars of a cut piece start where its harmony changes, not where a part enters', async () => {
+  // A chord a bar at 120 bpm, one from the next, cut one beat into a bar; a louder tone enters on a third beat.
+  const song = join(dir, 'song.wav'), chord = root => [0, 4, 7].map(step => `sin(2*PI*${(root * 2 ** (step / 12)).toFixed(2)}*t)`).join('+');
+  const bar = (n, root) => `eq(mod(floor(t/2),4),${n})*(${chord(root)})`;
+  ffmpeg('-f', 'lavfi', '-i', `aevalsrc='0.5*sin(2*PI*60*t)*exp(-25*mod(t,0.5))+0.06*(${[220, 174.61, 261.63, 196].map((root, n) => bar(n, root)).join('+')})+0.2*sin(2*PI*3000*t)*gte(t,17)':d=32:s=44100`, song);
+  const cut = join(dir, 'song-cut.wav');
+  ffmpeg('-ss', '0.5', '-t', '29.3', '-i', song, cut);
+  const { bpm, firstBar, sure } = await filmBeats(cut);
+  expect(bpm).toBeCloseTo(120, 0);
+  expect(sure).toBe(false);
+  expect(firstBar).toBeCloseTo(1.5, 1);
+});
+
+withFfmpeg('a mix lays each effect on its moment, a margin over the music, and is mastered', async () => {
+  ffmpeg('-f', 'lavfi', '-i', 'sine=frequency=200:duration=6', join(dir, 'low.wav'));
+  // A quarter of a second of nothing, then a sound that swells for half a second and stops.
+  ffmpeg('-f', 'lavfi', '-i', "aevalsrc='gte(t,0.25)*(t-0.25)*sin(2*PI*5000*t)':d=0.75:s=48000", join(dir, 'swell.wav'));
+  ffmpeg('-f', 'lavfi', '-i', 'sine=frequency=700:duration=1', join(dir, 'said.wav'));
+  await write('said.json', { language: 'en', lines: [{ id: 'one', text: 'One.', audio: 'said.wav' }] });
+  const film = { duration: 6, music: { file: 'low.wav' }, voice: { file: 'said.json', starts: { one: 4 } } }, out = join(dir, 'whole.wav');
+  const mixed = await filmMix(await write('mix.json', { ...film, cues: [{ t: 1, file: 'swell.wav', over: 12 }, { t: 3, file: 'swell.wav', over: 12, meet: 'peak' }, { t: 4.2, file: 'swell.wav', over: 0 }] }), out, { fade: 0 });
+  expect(mixed.loudness).toBeWithin(-14.6, -13.4);
+  expect(mixed.lines.map(line => line.id)).toEqual(['one']);
+  expect(mixed.cues.map(cue => cue.lines)).toEqual([undefined, undefined, ['one']]);
+  expect(mixed.cues[0].gain).toBeCloseTo(mixed.cues[1].gain, 0);
+  // Only the effects are up here.
+  const high = join(dir, 'high.wav');
+  ffmpeg('-i', out, '-af', 'highpass=f=3500,highpass=f=3500', high);
+  expect(level(high, 1.35, 0.1)).toBeGreaterThan(level(high, 0.7, 0.2) + 20);
+  expect(level(high, 2.85, 0.1)).toBeGreaterThan(level(high, 3.1, 0.2) + 20);
+
+  const refused = async (cue, message) => expect(filmMix(await write('bad-mix.json', { ...film, cues: [cue] }), out)).rejects.toThrow(message);
+  await refused({ t: 1, sound: 'click' }, 'needs the file');
+  await refused({ t: 7, file: 'swell.wav' }, 'inside the Film');
+  await refused({ t: 1, file: 'swell.wav', meet: 'end' }, 'not end');
 });
 
 withFfmpeg('a master plays at -14 LUFS under its peak, and never replaces the mix', async () => {

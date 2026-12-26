@@ -6,15 +6,18 @@ The line of ADR 0024 stays where it was. The agent writes the Film, its story, p
 
 The first Film with a voice added `film voice`, and music that steps down under it. The cue list holds the Narration and when each of its Lines starts; the CLI lays them out, refuses Lines that overlap, and measures how far each is over the music, a first sign of whether a voice the agent cannot hear can be understood; a transcript of the mix is the surer one.
 
+Three Films in a row then came with the same mixer, copied from one to the next, because the sounds that fit a Film best are its product's own and no library's tool takes those. `film mix` lays any sound file on its moment, at a margin over the music there, and writes the whole sound, mastered. Which sound, where and how strong stays in the cue list, with the agent.
+
 ## Considered options
 
 - **Scripts in the skill's folder.** Rejected: the CLI is the only interface, and scripts there have no tests.
-- **Mixing sound effects too.** Rejected: that needs a library of sounds and knowledge of each one, which is a sound skill's work. The cue list fits the `sfx` skill's, which ignores the fields it does not know.
+- **A library of sounds, or advice on which to take.** Rejected: that is a sound skill's work. `film mix` knows files alone. `film music`, `film voice` and `film master` stay for a mix made with such a skill's own tool.
+- **A gain for each effect**, in dB. Rejected: a file's own level is unknown to the agent, so each gain was found by mixing twice. A margin over the music says what is meant, and stays right when the music changes.
 - **Ducking the music by the voice's level**, as a compressor does. Rejected: it pumps with every syllable and between two sentences. When each Line starts and ends is known, so the music steps down once under it.
 - **Judging the picture in the review**, such as text too small or a cut that jars. Rejected: its `problems` hold only what is wrong in any Film. The rest is laid out for the agent to look at.
 - **Doing it without FFmpeg**, as Render does. Rejected: HyperFrames already requires FFmpeg, so nobody who makes a Film lacks it.
 
-- **Naming the first beat of a bar in any music.** Rejected: of ten loops whose first beat is known, the beat was found in seven from the sound alone, and the bar in fewer. A loop, which lasts a whole number of bars, starts on one, so there the answer is `sure`; elsewhere it says that it guesses.
+- **Naming the first beat of a bar in any music.** Rejected: of ten loops whose first beat is known, the beat was found in seven from the sound alone, and the bar in six, by where the harmony changes. Where the level changes, which was tried first, gave it in three: a part often enters on an upbeat. A loop, which lasts a whole number of bars, starts on one, so there the answer is `sure`; elsewhere it says that it guesses.
 
 ## Consequences
 

@@ -115,13 +115,13 @@ Start each level or state in `prepare`, so a shot opens where it matters. A page
 
 ## 5. Build on one clock
 
-Everything is timed in beats of the music. `cuetake film beats <music>` gives the beat, the first bar, and how loud each bar is, so you can see where a part enters or leaves; derive every time from a beat's number. Where it says `sure: false`, the bars are a guess: set beat 0 on a moment in `changes`. End on a whole number of frames. `film.mjs` holds that clock, the shots and the cue list, and writes both `film/index.html` and `film/cues.json`, so moving a shot moves its sound. The cue list also tells CueTake where the beats and the seams are, and what the music does:
+Everything is timed in beats of the music. `cuetake film beats <music>` gives the beat, the first bar, and how loud each bar is, so you can see where a part enters or leaves; derive every time from a beat's number. Where it says `sure: false`, the bars are a guess, from where the harmony changes: when most moments in `changes` lie off them, set beat 0 on one of those. End on a whole number of frames. `film.mjs` holds that clock, the shots and the cue list, and writes both `film/index.html` and `film/cues.json`, so moving a shot moves its sound. The cue list also tells CueTake where the beats and the seams are, and what the music does:
 
 ```json
 { "duration": 33.14, "beat": 0.5714, "offset": 0, "seams": [4.6, 10.29],
   "safe": { "x": 90, "y": 290, "width": 800, "height": 960 },
   "music": { "file": "../music.mp3", "from": 0, "parts": [{ "t": 0, "lowpass": 700 }, { "t": 4.51, "silent": true }, { "t": 6.86 }, { "t": 22.2, "gain": -16, "over": 0.3 }, { "t": 24, "from": 52.29 }] },
-  "cues": [{ "t": 8.14, "sound": "click-mouse-medium", "gain": 3 }] }
+  "cues": [{ "t": 8.14, "file": "../sounds/press.wav", "over": 11 }, { "t": 10.29, "file": "../sounds/whoosh.wav", "over": 9, "meet": "peak" }] }
 ```
 
 ```html
@@ -196,7 +196,7 @@ A rate of 0.7 to 2 still looks like a person's hand. Look at 60 fps around each 
 
 ## 6. Sound
 
-Music carries the Film and acts the story: held back or muffled in the tension, silent for the moment that ends it, open on the product's name or first action, and pulled down for the last beat before the payoff. Each effect has a cause on screen. Use the product's own sounds, a track the user gives or one whose license you have checked, and write down where each came from. `cuetake film music film/cues.json --out bed.wav` cuts and shapes the track as the cue list says. Mix the effects over it with a sound skill the user has, or FFmpeg, adding the voice as it is, and finish with `cuetake film master mix.wav --out film/assets/mix.wav`, which brings it to -14 LUFS with its peaks under -1 dBTP and fades the end.
+Music carries the Film and acts the story: held back or muffled in the tension, silent for the moment that ends it, open on the product's name or first action, and pulled down for the last beat before the payoff. Each effect has a cause on screen. Use the product's own sounds, a track the user gives or one whose license you have checked, and write down where each came from. `cuetake film mix film/cues.json --out film/assets/mix.wav` writes the whole sound from the cue list: the track cut and shaped, the voice, and the effects over them, at -14 LUFS with its peaks under -1 dBTP and its end faded. When you mix with another tool, `film music` and `film voice` give it the parts, and `film master` finishes what it made.
 
 **Where the music goes.** A part with `from` jumps to another second of the track, so that a song longer than the Film still ends on its own last bars: find where they start in `changes`, and jump there on the first beat of a bar, from the same place in a bar, best out of a silence.
 
@@ -206,7 +206,7 @@ Music carries the Film and acts the story: held back or muffled in the tension, 
 "voice": { "file": "../voice/narration.json", "starts": { "ask": 0.05, "pick": 3.6 }, "duck": -10 }
 ```
 
-- `cuetake film voice film/cues.json --out voice.wav` lays the Lines out as one sound of the Film's length, and refuses two that overlap. `film music` then steps down `duck` dB under each Line and comes back between them. `lines` tells how many LU each Line is over the music: 8 to 14 is clear. Lower the music's `gain` or `duck` until it is.
+- Lines may not overlap. The music steps down `duck` dB under each and comes back between them. `lines` tells how many LU each Line is over the music: 8 to 14 is clear. Lower the music's `gain` or `duck` until it is.
 - A shot starts on a beat, and its Line up to half a beat after. The picture answers on the word: take the word's time from `words` in the completed Narration, add the Line's start, and put the press, the number or the cut there.
 - A feed is often watched without sound, so the story must hold on the screen too: the product's own text shows what is said, or the two or three words that matter do. A subtitle of every Line would be one more thing to read over text that says the same.
 - Leave holes. A burst of quick shots, the silence before the payoff and the last bar of the music are better without a voice.
@@ -215,12 +215,13 @@ Music carries the Film and acts the story: held back or muffled in the tension, 
 **Effects.**
 
 - An effect lands on the frame of its picture, or one after.
-- Bring each effect to 9 to 15 dB over the music under it, by its peak against the music's mean. Mix once, read each margin in the sound skill's report, add what is missing to the cue's `gain`, and mix again.
+- `over` is how far an effect's peak is above the mean of the music under it: 9 to 15 dB, 11 when you leave it out. In a silence it is measured from the rest of the music. The effect starts to sound at `t`; with `meet: "peak"` it is loudest there, for a whoosh that carries a cut.
+- Take sounds from the product itself first, then from a sound skill the user has. `film mix` prints the `lines` each effect sounds over: move it off a word, or lower its `over`.
 
 ## 7. Check, then show
 
 1. `npx hyperframes check --json` until it has no errors; read each warning and fix what is real.
-2. Look at single moments as you build with `npx hyperframes snapshot --at 1.5,4.3`, which takes seconds. Then render a draft (`render -q draft -f 30`) and run `cuetake film review draft.mp4 --cues film/cues.json`. It lays out a frame every half beat, a strip across each seam and the cover, and prints what is wrong in numbers: length, loudness, a black opening. Look at every sheet. Write each problem as `beat · where · problem → change`, and fix first what stops a stranger from following: name every object as they would, and look for what is covered, cut off, soft, on the list of what the Film must not be, too small to read, framed like the shot before it, or, in a vertical feed, outside the box of the safe area. A cell of a landscape sheet is about as large as the Film on a phone held upright. Read the words alone, then the pictures alone. A second round after the fixes finds what the first hid.
+2. Look at single moments as you build with `npx hyperframes snapshot --at 1.5,4.3`, which takes seconds and lays the moments out on a contact sheet; `--no-end -o <folder>` keeps it to those moments, outside the project. For the second shape, snapshot a folder that holds the page as `index.html` beside a link to `assets/`, its `../assets/` made `assets/`: a page in `compositions/` alone shows no pictures. Then render a draft (`render -q draft -f 30`) and run `cuetake film review draft.mp4 --cues film/cues.json`. It lays out a frame every half beat, a strip across each seam and the cover, and prints what is wrong in numbers: length, loudness, a black opening. Look at every sheet. Write each problem as `beat · where · problem → change`, and fix first what stops a stranger from following: name every object as they would, and look for what is covered, cut off, soft, on the list of what the Film must not be, too small to read, framed like the shot before it, or, in a vertical feed, outside the box of the safe area. A cell of a landscape sheet is about as large as the Film on a phone held upright. Read the words alone, then the pictures alone. A second round after the fixes finds what the first hid.
 3. **Show the draft to eyes that did not make it.** Start one agent that knows nothing of the Film, and give it only what a viewer gets: the sheets, the strips, what the cyan box means, and the words of the voice with their times; no `SPEC.md` and none of your doubts. Ask it first as a stranger: what is this product, what happens, what am I asked to do, and at which second was I lost or bored? Then as an editor: at most eight problems, the most harmful first, each with its change. It finds what you know too well to see, such as a result shown twice, a speech bubble that points at the wrong one, or a line that explains it all and stands for less than a second. Weigh each one against the story, and look again after the changes.
 4. **With a voice, transcribe the finished mix**, when the user's voice skill can, and compare it with the Lines. A word heard wrong there and right in the Line alone is covered, even where `lines` looks fine, since a short consonant needs more room than a Line's average tells. Transcribe the voice with the music alone and with the effects alone to see which covers it, then move the effect, or hold the music back with a part under that Line.
 5. On the strips, look at the frames just before, inside and after every seam: that is where a stray edge, a flash or a jump hides. Lay out the 60 fps frames around each cut of the full render as well: words left over from the moment before a clip starts show for three frames that a draft can skip. `still` and `silent` in the report are spans to answer for: a hold you meant, or a hole.

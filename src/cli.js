@@ -7,7 +7,7 @@ import { ensureHome } from './home.js';
 import { BUILTINS, BUILTIN_DIR } from './styles.js';
 import { doctor, installBrowser } from './environment.js';
 import { uninstall } from './uninstall.js';
-import { filmBeats, filmMusic, filmVoice, filmMaster, reviewFilm } from './film.js';
+import { filmBeats, filmMix, filmMusic, filmVoice, filmMaster, reviewFilm } from './film.js';
 import { login } from './auth.js';
 import { extractFrame, closeRenderBrowser } from './render.js';
 import { appTree } from './app-capture.js';
@@ -42,6 +42,7 @@ const help = `CueTake ${pkg.version} — browser demos directed by code
   cuetake look rm <name> [--global]
   cuetake styles
   cuetake film beats <music>
+  cuetake film mix <cues.json> --out <mix.wav> [--fade <seconds>]
   cuetake film voice <cues.json> --out <voice.wav>
   cuetake film music <cues.json> --out <bed.wav>
   cuetake film master <mix.wav> --out <master.wav> [--fade <seconds>]
@@ -100,7 +101,11 @@ A Look is a take's reusable styling, with the files it draws with. Looks are sav
   each Look runs. apply rewrites edit.json and copies files into styles/.
 film beats prints the clock of music with a steady tempo: bpm, beat and firstBar in seconds, the level of each bar
   of four beats under the loudest, and changes, where the music changes most. sure is true for a loop, which
-  starts on the first beat of a bar; otherwise firstBar is a guess.
+  starts on the first beat of a bar; otherwise firstBar is a guess, from where the harmony changes.
+film mix writes a Film's whole sound: its music and voice, as film music and film voice below make them, and the
+  cue list's cues, each { t, file, over, meet }: a sound file relative to the cue list, heard from t seconds, or
+  loudest there with meet: "peak", its peak over dB, 11 by default, above the music at that moment. The result is
+  mastered as film master does. It prints the gain each cue got and the Lines it sounds over.
 film voice lays a Film's Narration out as the cue list's voice says: { file, starts, gain, duck }, the file a
   Narration relative to the cue list, starts the second each Line starts at, by its id. Lines may not overlap.
 film music cuts and shapes a Film's music as the cue list's music says: { file, from, gain, parts }, the file
@@ -153,6 +158,7 @@ try {
   else if (command === 'look' && target === 'apply' && positionals[3]) print(await applyLookToTake(positionals[2], positionals[3]));
   else if (command === 'look' && target === 'rm' && positionals[2]) print(await removeLook(positionals[2], { global: values.global }));
   else if (command === 'film' && target === 'beats' && positionals[2]) print(await filmBeats(positionals[2]));
+  else if (command === 'film' && target === 'mix' && positionals[2] && values.out) print(await filmMix(positionals[2], values.out, { fade: values.fade === undefined ? undefined : Number(values.fade) }));
   else if (command === 'film' && target === 'voice' && positionals[2] && values.out) print(await filmVoice(positionals[2], values.out));
   else if (command === 'film' && target === 'music' && positionals[2] && values.out) print(await filmMusic(positionals[2], values.out));
   else if (command === 'film' && target === 'master' && positionals[2] && values.out) print(await filmMaster(positionals[2], values.out, { fade: values.fade === undefined ? undefined : Number(values.fade) }));
