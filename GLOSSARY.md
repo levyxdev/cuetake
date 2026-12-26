@@ -163,7 +163,7 @@ A moment the Scenario named with `d.mark`, with the box of what showed there whe
 _Avoid_: cue, keyframe, anchor
 
 **Cue list**:
-The file a Film's code writes beside its picture: its duration, its beat, its Seams, what its music does and when each sound effect meets the picture, in seconds.
+The file a Film's code writes beside its picture: its duration, its beat, its Seams, what its music does, and when each Line of its Narration starts and each sound effect meets the picture, in seconds.
 _Avoid_: soundtrack, timeline, audio script
 
 **Seam**:

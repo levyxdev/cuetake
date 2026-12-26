@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { filmBeats, filmMaster, filmMusic, musicFilter, reviewFilm, sheetGrid } from '../src/film.js';
+import { filmBeats, filmMaster, filmMusic, filmVoice, musicFilter, reviewFilm, sheetGrid } from '../src/film.js';
 
 const dir = await fs.mkdtemp(join(tmpdir(), 'cuetake-film-test-'));
 afterAll(() => fs.rm(dir, { recursive: true, force: true }));
@@ -33,6 +33,38 @@ withFfmpeg('music is cut to the Film, silent, muffled and turned down where its 
   expect(level(out, 3.7)).toBeCloseTo(open - 12, 0);
   expect(level(out, 4.7, 0.2)).toBeCloseTo(open - 12, 0);
   expect(ffmpeg('-i', out, '-f', 'null', '-')).toContain('Duration: 00:00:05.00');
+});
+
+withFfmpeg('music jumps to another second of its track where a part says', async () => {
+  // Silent but for its last two seconds, which a Film ends on by jumping to them.
+  ffmpeg('-f', 'lavfi', '-i', "aevalsrc='0.3*sin(2*PI*440*t)*gte(t,8)':d=10:s=48000", join(dir, 'late.wav'));
+  const out = join(dir, 'jump.wav');
+  await filmMusic(await write('jump.json', { duration: 5, music: { file: 'late.wav', from: 1, parts: [{ t: 0 }, { t: 3, from: 8 }] } }), out);
+  expect(level(out, 2.6)).toBeLessThan(-80);
+  expect(level(out, 3.05)).toBeGreaterThan(-20);
+  expect(level(out, 4.6)).toBeGreaterThan(-20);
+});
+
+withFfmpeg('a voice is laid out by its Lines, and the music steps down under each', async () => {
+  ffmpeg('-f', 'lavfi', '-i', 'sine=frequency=300:duration=1', '-af', 'volume=6dB', join(dir, 'line.wav'));
+  ffmpeg('-f', 'lavfi', '-i', 'sine=frequency=2000:duration=10', join(dir, 'music.wav'));
+  await write('narration.json', { language: 'en', lines: [{ id: 'one', text: 'One.', audio: 'line.wav' }, { id: 'two', text: 'Two.', audio: 'line.wav' }] });
+  const list = starts => ({ duration: 6, music: { file: 'music.wav' }, voice: { file: 'narration.json', starts, duck: -10 } }), out = join(dir, 'voice.wav'), bed = join(dir, 'under.wav');
+  const cues = await write('voice.json', list({ one: 1, two: 4 })), voice = await filmVoice(cues, out);
+  expect(voice.lines).toEqual([{ id: 'one', start: 1, end: 2 }, { id: 'two', start: 4, end: 5 }]);
+  expect(level(out, 0.5)).toBeLessThan(-80);
+  expect(level(out, 1.3)).toBeCloseTo(level(out, 4.3), 0);
+  expect(ffmpeg('-i', out, '-f', 'null', '-')).toContain('Duration: 00:00:06.00');
+  const { lines } = await filmMusic(cues, bed);
+  expect(level(bed, 1.3)).toBeCloseTo(level(bed, 3) - 10, 0);
+  expect(lines.map(line => line.id)).toEqual(['one', 'two']);
+  expect(lines[0].over).toBeGreaterThan(10);
+
+  const refused = async (starts, message) => expect(filmVoice(await write('bad.json', list(starts)), out)).rejects.toThrow(message);
+  await refused({ one: 1, two: 1.5 }, 'overlap');
+  await refused({ one: 1, two: 5.5 }, 'the Film');
+  await refused({ one: 1 }, 'for two too');
+  await refused({ one: 1, two: 4, three: 5 }, 'no Line three');
 });
 
 withFfmpeg('the clock of music is its tempo and, in a loop, its bars; of a cut piece the bars are a guess', async () => {
@@ -76,6 +108,12 @@ withFfmpeg('a review draws sheets, seams and the cover, and names what is wrong'
   expect((await fs.readdir(out)).sort()).toEqual(['cover.png', 'seams-1.jpg', 'sheet-1.jpg']);
   expect(good.problems).toEqual([expect.stringContaining('LUFS'), expect.stringContaining('dBTP')].slice(0, good.problems.length));
   expect(good.problems.length).toBeGreaterThan(0);
+
+  // The safe area is a cyan line on the sheets: the pixel at its left edge, in the first cell.
+  await reviewFilm(video, { cues: await write('safe.json', { duration: 4, beat: 0.5, safe: { x: 80, y: 40, width: 160, height: 100 } }), out });
+  const { cell } = sheetGrid(320 / 180), pixel = spawnSync('ffmpeg', ['-v', 'error', '-i', join(out, 'sheet-1.jpg'), '-vf', `crop=2:2:${Math.round(80 * cell / 320)}:${Math.round(90 * cell / 320)},scale=1:1`, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']).stdout;
+  expect(pixel[0]).toBeLessThan(90);
+  expect(Math.min(pixel[1], pixel[2])).toBeGreaterThan(150);
 
   const silent = join(dir, 'silent.mp4');
   ffmpeg('-f', 'lavfi', '-i', 'color=c=black:size=180x320:rate=30:duration=1', '-pix_fmt', 'yuv420p', silent);

@@ -1,6 +1,6 @@
 # Making a Film
 
-A Film promotes a product in 15 to 45 seconds: real footage of it, animation, type, music and sound effects, cut together. A demo shows how something is done; a Film makes someone want it. CueTake records the footage as Plates and tells where things are in them. [HyperFrames](https://hyperframes.heygen.com) (HTML and GSAP, rendered to MP4) draws the animation, cuts and mixes.
+A Film promotes a product in 15 to 45 seconds: real footage of it, animation, type, music, sound effects and, where it helps, a voice, cut together. A demo shows how something is done; a Film makes someone want it. CueTake records the footage as Plates and tells where things are in them. [HyperFrames](https://hyperframes.heygen.com) (HTML and GSAP, rendered to MP4) draws the animation, cuts and mixes.
 
 Each step also stands alone: record one Plate, animate the user's own footage, or recut a finished Film.
 
@@ -35,6 +35,8 @@ A story that holds a stranger:
 **One example carries the whole Film.** Pick a case with names and stakes, such as getting a pizza to the moon on a whiteboard, or three customers reporting the same bug in a tracker, and let every verb work on it from the hook to the payoff. A list of features with a new example each is a tour. Plant a detail in the middle that comes back at the end.
 
 The payoff answers the hook in its own words: "He doesn't fit." returns as "He fits." Claim only what is true today: ask before saying that a product is out, free or fastest.
+
+**A voice or not.** Decide with the story, since the voice sets the length of the shots. A voice carries what the picture cannot: a dialogue, a joke with a punch line, a character of the product who speaks. When the words on screen already tell it, music alone is stronger. Ask the user when they have not said; section 6 says how to build one in.
 
 ## 3. Fix the look, list the shots
 
@@ -77,7 +79,7 @@ One short Scenario per shot, so one shot can be recorded again alone; actions th
 | `plate` | 1920×1080 | 3840×2160 |
 | `plate-vertical` | 540×960 | 1080×1920 |
 
-For another `viewport`, set `output` to twice its size, so the page is not scaled. For a vertical Film of a product with a phone layout, record that: `viewport: { width: 390, height: 844 }`, `capture.resolutionScale: 3`, an `output` three times the viewport, and `cursor: { draw: 'dot' }` for a finger. For an iOS App, record the App itself in the Simulator ([apps.md](apps.md#an-ios-app-in-the-simulator)), with the `plate` Look and an `output` of the device's own pixels, which `record` reports as `capture.device`; the finger is the default there. A product without one goes in as a landscape Plate, cropped or moved over in the composition.
+For another `viewport`, set `output` to twice its size, so the page is not scaled. For a 9:21.5 Film, a phone page is 432×1032, recorded at three times that. For a vertical Film of a product with a phone layout, record that: `viewport: { width: 390, height: 844 }`, `capture.resolutionScale: 3`, an `output` three times the viewport, and `cursor: { draw: 'dot' }` for a finger. For an iOS App, record the App itself in the Simulator ([apps.md](apps.md#an-ios-app-in-the-simulator)), with the `plate` Look and an `output` of the device's own pixels, which `record` reports as `capture.device`; the finger is the default there. A product without one goes in as a landscape Plate, cropped or moved over in the composition.
 
 **The same data in every Plate.** Open the page twice before you record. Where names or numbers differ, fix them in `prepare`: import the same data, or seed `Math.random` before the page loads, in its worker's script too when they are made there (`page.context().route`), and throw when an amount you count on is not there.
 
@@ -105,7 +107,7 @@ Start each level or state in `prepare`, so a shot opens where it matters. A page
 
 **A second person** in a product people share is real too: in `prepare`, open the invite link in `page.context().browser().newContext()`, and in `run` act there with that page's own `mouse` and `keyboard`, while the viewer watches it arrive on `d.page`.
 
-**Pixels for the pieces.** A piece stays sharp up to about 1.5 times the Final's own pixels: `k` in section 5 is at most 1.5 times `output` over `viewport`. Raise both `output` and `capture.resolutionScale` for a closer one, then look at a frame at full size, since the product may be what is soft: a canvas can cap its own resolution, and a game's sprites are packed for a phone. In a copy of the product, lift the cap and pack the sprites from the original art, larger; what happens on screen stays the same.
+**Pixels for the pieces.** A piece stays sharp up to about 1.5 times the Final's own pixels: `k` in section 5 is at most 1.5 times `output` over `viewport`. Raise both `output` and `capture.resolutionScale` for a closer one, then look at a frame at full size. For a Macro of one word, record that moment alone in a `viewport` twice as wide, with the `output` and nothing else to match: a phone layout sized by its width comes out twice as large. The product may be what is soft: a canvas can cap its own resolution, and a game's sprites are packed for a phone. In a copy of the product, lift the cap and pack the sprites from the original art, larger; what happens on screen stays the same.
 
 **Record the product as it is today.** Ask what changed since you last looked, and build it anew before the recordings that go in the Film: one changed screen dates it.
 
@@ -117,7 +119,8 @@ Everything is timed in beats of the music. `cuetake film beats <music>` gives th
 
 ```json
 { "duration": 33.14, "beat": 0.5714, "offset": 0, "seams": [4.6, 10.29],
-  "music": { "file": "../music.mp3", "from": 0, "parts": [{ "t": 0, "lowpass": 700 }, { "t": 4.51, "silent": true }, { "t": 6.86 }, { "t": 22.2, "gain": -16, "over": 0.3 }] },
+  "safe": { "x": 90, "y": 290, "width": 800, "height": 960 },
+  "music": { "file": "../music.mp3", "from": 0, "parts": [{ "t": 0, "lowpass": 700 }, { "t": 4.51, "silent": true }, { "t": 6.86 }, { "t": 22.2, "gain": -16, "over": 0.3 }, { "t": 24, "from": 52.29 }] },
   "cues": [{ "t": 8.14, "sound": "click-mouse-medium", "gain": 3 }] }
 ```
 
@@ -182,7 +185,7 @@ A rate of 0.7 to 2 still looks like a person's hand. Look at 60 fps around each 
 
 **Seams.** One thing stays on screen through each seam, in place or moving to its new place, while the rest leaves: a word, a card, a character, the cursor. The next shot grows from it. And each transition has a cause in the picture: a zoom into the thing that becomes the next world, a color flooding out of what was pressed, a whip in the direction of the drag, the same gesture matched across two Plates. Use three to five kinds, and let what leaves and what arrives move the same way at the same speed. Never crossfade two worlds. Going from a Plate to its cut-outs, show them all on one frame, then fade the page behind them. Hide a world once the next one covers it.
 
-**A vertical feed** covers the edges: keep what must be read, the claims, names, amounts and the address, within y 290 to 1250 and x 90 to 890. One huge word may run wider. About five words a line.
+**A vertical feed** covers the edges: keep what must be read, the claims, names, amounts and the address, within y 290 to 1250 and x 90 to 890. In Douyin's taller 9:21.5 frame, 1080×2580, that is about y 420 to 1900 and x 80 to 900, and what stands above y 1200 may run wider, since the buttons start below it. One huge word may run wider anywhere. About five words a line. Give the area as `safe` in the cue list: the review draws it on the sheets.
 
 **Both shapes** share the story, the clock, the Plates and the mix; the camera and the words are placed for each. Let `film.mjs` build a page per shape from one function, with a value for each where they differ. The second page goes in `film/compositions/`, its assets under `../assets/`, and renders with `-c compositions/vertical.html`; `check` reads `index.html` alone, so look at the second one's sheets with more care:
 
@@ -193,7 +196,23 @@ A rate of 0.7 to 2 still looks like a person's hand. Look at 60 fps around each 
 
 ## 6. Sound
 
-Music carries the Film and acts the story: held back or muffled in the tension, silent for the moment that ends it, open on the product's name or first action, and pulled down for the last beat before the payoff. Each effect has a cause on screen. Use the product's own sounds, a track the user gives or one whose license you have checked, and write down where each came from. `cuetake film music film/cues.json --out bed.wav` cuts and shapes the track as the cue list says. Mix the effects over it with a sound skill the user has, or FFmpeg, and finish with `cuetake film master mix.wav --out film/assets/mix.wav`, which brings it to -14 LUFS with its peaks under -1 dBTP and fades the end.
+Music carries the Film and acts the story: held back or muffled in the tension, silent for the moment that ends it, open on the product's name or first action, and pulled down for the last beat before the payoff. Each effect has a cause on screen. Use the product's own sounds, a track the user gives or one whose license you have checked, and write down where each came from. `cuetake film music film/cues.json --out bed.wav` cuts and shapes the track as the cue list says. Mix the effects over it with a sound skill the user has, or FFmpeg, adding the voice as it is, and finish with `cuetake film master mix.wav --out film/assets/mix.wav`, which brings it to -14 LUFS with its peaks under -1 dBTP and fades the end.
+
+**Where the music goes.** A part with `from` jumps to another second of the track, so that a song longer than the Film still ends on its own last bars: find where they start in `changes`, and jump there on the first beat of a bar, from the same place in a bar, best out of a silence.
+
+**A voice.** Write its Lines with the story and voice them before you build, with a voice skill the user has, as [narration.md](narration.md) says: the Film is timed to what was read, not the other way round. Then name the second each Line starts at in the cue list, by its id:
+
+```json
+"voice": { "file": "../voice/narration.json", "starts": { "ask": 0.05, "pick": 3.6 }, "duck": -10 }
+```
+
+- `cuetake film voice film/cues.json --out voice.wav` lays the Lines out as one sound of the Film's length, and refuses two that overlap. `film music` then steps down `duck` dB under each Line and comes back between them. `lines` tells how many LU each Line is over the music: 8 to 14 is clear. Lower the music's `gain` or `duck` until it is.
+- A shot starts on a beat, and its Line up to half a beat after. The picture answers on the word: take the word's time from `words` in the completed Narration, add the Line's start, and put the press, the number or the cut there.
+- A feed is often watched without sound, so the story must hold on the screen too: the product's own text shows what is said, or the two or three words that matter do. A subtitle of every Line would be one more thing to read over text that says the same.
+- Leave holes. A burst of quick shots, the silence before the payoff and the last bar of the music are better without a voice.
+- A platform may ask to declare a synthetic voice: tell the user when you hand the Film over.
+
+**Effects.**
 
 - An effect lands on the frame of its picture, or one after.
 - Bring each effect to 9 to 15 dB over the music under it, by its peak against the music's mean. Mix once, read each margin in the sound skill's report, add what is missing to the cue's `gain`, and mix again.
@@ -201,9 +220,11 @@ Music carries the Film and acts the story: held back or muffled in the tension, 
 ## 7. Check, then show
 
 1. `npx hyperframes check --json` until it has no errors; read each warning and fix what is real.
-2. Look at single moments as you build with `npx hyperframes snapshot --at 1.5,4.3`, which takes seconds. Then render a draft (`render -q draft -f 30`) and run `cuetake film review draft.mp4 --cues film/cues.json`. It lays out a frame every half beat, a strip across each seam and the cover, and prints what is wrong in numbers: length, loudness, a black opening. Look at every sheet. Write each problem as `beat · where · problem → change`, and fix first what stops a stranger from following: name every object as they would, and look for what is covered, cut off, soft, on the list of what the Film must not be, too small to read, framed like the shot before it, or, in a vertical feed, outside the safe area: draw that box on the frames, or titles set a little high look right. A cell of a landscape sheet is about as large as the Film on a phone held upright. Read the words alone, then the pictures alone. A second round after the fixes finds what the first hid.
-3. On the strips, look at the frames just before, inside and after every seam: that is where a stray edge, a flash or a jump hides. Lay out the 60 fps frames around each cut of the full render as well: words left over from the moment before a clip starts show for three frames that a draft can skip. `still` and `silent` in the report are spans to answer for: a hold you meant, or a hole.
-4. Render at full quality: `render -q delivery -f 60 --video-frame-format png -o ../<name>.mp4`. Review it too; `ok` must be true.
-5. Give the user the video in each shape, `cover.png` and one to three sentences to post with it, and say for each shot what kind it is, so their notes can name one. Say which shot is the weakest, and what you measured but could not hear. For a product that is not theirs, say that the Film is unofficial.
+2. Look at single moments as you build with `npx hyperframes snapshot --at 1.5,4.3`, which takes seconds. Then render a draft (`render -q draft -f 30`) and run `cuetake film review draft.mp4 --cues film/cues.json`. It lays out a frame every half beat, a strip across each seam and the cover, and prints what is wrong in numbers: length, loudness, a black opening. Look at every sheet. Write each problem as `beat · where · problem → change`, and fix first what stops a stranger from following: name every object as they would, and look for what is covered, cut off, soft, on the list of what the Film must not be, too small to read, framed like the shot before it, or, in a vertical feed, outside the box of the safe area. A cell of a landscape sheet is about as large as the Film on a phone held upright. Read the words alone, then the pictures alone. A second round after the fixes finds what the first hid.
+3. **Show the draft to eyes that did not make it.** Start one agent that knows nothing of the Film, and give it only what a viewer gets: the sheets, the strips, what the cyan box means, and the words of the voice with their times; no `SPEC.md` and none of your doubts. Ask it first as a stranger: what is this product, what happens, what am I asked to do, and at which second was I lost or bored? Then as an editor: at most eight problems, the most harmful first, each with its change. It finds what you know too well to see, such as a result shown twice, a speech bubble that points at the wrong one, or a line that explains it all and stands for less than a second. Weigh each one against the story, and look again after the changes.
+4. **With a voice, transcribe the finished mix**, when the user's voice skill can, and compare it with the Lines. A word heard wrong there and right in the Line alone is covered, even where `lines` looks fine, since a short consonant needs more room than a Line's average tells. Transcribe the voice with the music alone and with the effects alone to see which covers it, then move the effect, or hold the music back with a part under that Line.
+5. On the strips, look at the frames just before, inside and after every seam: that is where a stray edge, a flash or a jump hides. Lay out the 60 fps frames around each cut of the full render as well: words left over from the moment before a clip starts show for three frames that a draft can skip. `still` and `silent` in the report are spans to answer for: a hold you meant, or a hole.
+6. Render at full quality: `render -q delivery -f 60 --video-frame-format png -o ../<name>.mp4`. Review it too; `ok` must be true.
+7. Give the user the video in each shape, `cover.png` and one to three sentences to post with it, and say for each shot what kind it is, so their notes can name one. Say which shot is the weakest, and what you measured but could not hear. For a product that is not theirs, say that the Film is unofficial.
 
 A note changes its shot alone: words, timing and motion in `film.mjs`, what the product does by recording that Plate again. Then render and look at the seams on both sides of it.

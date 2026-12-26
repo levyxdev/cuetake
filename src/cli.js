@@ -7,7 +7,7 @@ import { ensureHome } from './home.js';
 import { BUILTINS, BUILTIN_DIR } from './styles.js';
 import { doctor, installBrowser } from './environment.js';
 import { uninstall } from './uninstall.js';
-import { filmBeats, filmMusic, filmMaster, reviewFilm } from './film.js';
+import { filmBeats, filmMusic, filmVoice, filmMaster, reviewFilm } from './film.js';
 import { login } from './auth.js';
 import { extractFrame, closeRenderBrowser } from './render.js';
 import { appTree } from './app-capture.js';
@@ -42,6 +42,7 @@ const help = `CueTake ${pkg.version} — browser demos directed by code
   cuetake look rm <name> [--global]
   cuetake styles
   cuetake film beats <music>
+  cuetake film voice <cues.json> --out <voice.wav>
   cuetake film music <cues.json> --out <bed.wav>
   cuetake film master <mix.wav> --out <master.wav> [--fade <seconds>]
   cuetake film review <video> [--cues <cues.json>] [--out <directory>]
@@ -100,13 +101,18 @@ A Look is a take's reusable styling, with the files it draws with. Looks are sav
 film beats prints the clock of music with a steady tempo: bpm, beat and firstBar in seconds, the level of each bar
   of four beats under the loudest, and changes, where the music changes most. sure is true for a loop, which
   starts on the first beat of a bar; otherwise firstBar is a guess.
+film voice lays a Film's Narration out as the cue list's voice says: { file, starts, gain, duck }, the file a
+  Narration relative to the cue list, starts the second each Line starts at, by its id. Lines may not overlap.
 film music cuts and shapes a Film's music as the cue list's music says: { file, from, gain, parts }, the file
-  relative to the cue list, each part { t, gain, silent, lowpass, over } holding from t seconds on.
+  relative to the cue list, each part { t, from, gain, silent, lowpass, over } holding from t seconds on; from
+  jumps to that second of the track. With a voice the music is duck dB, -8 by default, lower under each Line,
+  and lines tells how many LU each Line is over it.
 film master brings a mix to -14 LUFS with peaks under -1 dBTP and fades its end, over 1.2 s unless --fade says.
 film review writes what to check a Film by into <directory>, review/ beside the video by default: sheets of a
   frame every half beat, strips across the seams, the cover, and prints its length, loudness, spans where the
   picture stands still or the sound is silent, and its problems. The cue list gives its duration, beat, the
-  offset of the first beat and seams, in seconds. The film commands need FFmpeg.
+  offset of the first beat and seams, in seconds, and safe, the area { x, y, width, height } of the frame that
+  the feed leaves clear, which the sheets then show as a box. The film commands need FFmpeg.
 styles lists the built-in shaders and drawing code, with their files and starting parameters.
 Styling is agent-written code and is not validated; the render page has no network.
 Scenario files are trusted JavaScript. Recording runs locally and records each page's or App's Sound, which the
@@ -147,6 +153,7 @@ try {
   else if (command === 'look' && target === 'apply' && positionals[3]) print(await applyLookToTake(positionals[2], positionals[3]));
   else if (command === 'look' && target === 'rm' && positionals[2]) print(await removeLook(positionals[2], { global: values.global }));
   else if (command === 'film' && target === 'beats' && positionals[2]) print(await filmBeats(positionals[2]));
+  else if (command === 'film' && target === 'voice' && positionals[2] && values.out) print(await filmVoice(positionals[2], values.out));
   else if (command === 'film' && target === 'music' && positionals[2] && values.out) print(await filmMusic(positionals[2], values.out));
   else if (command === 'film' && target === 'master' && positionals[2] && values.out) print(await filmMaster(positionals[2], values.out, { fade: values.fade === undefined ? undefined : Number(values.fade) }));
   else if (command === 'film' && target === 'review' && positionals[2]) { const result = await reviewFilm(positionals[2], { cues: values.cues, out: values.out }); print(result); if (!result.ok) process.exitCode = 1; }

@@ -2,11 +2,12 @@ import fs from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { availableParallelism } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { lineProblems } from './narration.js';
 
 /**
- * What every Film needs beside its own code (ADR 0025): its music shaped to the story, its mix brought to the
- * loudness of social media, and the pictures and numbers to check it by. All of it runs FFmpeg, which a Film
- * needs anyway for HyperFrames.
+ * What every Film needs beside its own code (ADR 0025): its music shaped to the story and out of the way of its
+ * Narration, its mix brought to the loudness of social media, and the pictures and numbers to check it by. All
+ * of it runs FFmpeg, which a Film needs anyway for HyperFrames.
  */
 
 const LOUDNESS = -14, PEAK = -1.5, SAMPLE_RATE = 48000;
@@ -105,15 +106,37 @@ async function readCues(file) {
   return cues;
 }
 
+const STEREO = `aresample=${SAMPLE_RATE},aformat=sample_fmts=fltp:channel_layouts=stereo`;
+// Music steps down before a Line and comes back after it, slower; between Lines closer than both it stays down.
+const DUCK = { gain: -8, before: 0.15, after: 0.35 };
+/** How far `gain` dB takes the music down at each moment, as an FFmpeg expression of t: under each span of `lines`. */
+function ducked(lines, gain) {
+  const spans = [];
+  for (const { start, end } of [...lines].sort((a, b) => a.start - b.start)) {
+    const last = spans.at(-1);
+    if (last && start - last.end < DUCK.before + DUCK.after) last.end = Math.max(last.end, end);
+    else spans.push({ start, end });
+  }
+  const depth = (1 - 10 ** (gain / 20)).toFixed(5);
+  return `1${spans.map(({ start, end }) => `-${depth}*clip((t-${fixed(start - DUCK.before)})/${DUCK.before},0,1)*clip((${fixed(end + DUCK.after)}-t)/${DUCK.after},0,1)`).join('')}`;
+}
+
 /**
- * FFmpeg's filters that play music as `parts` say: each { t, gain, silent, lowpass, over } holds from `t` on,
- * reached in `over` seconds. Music that is muffled for a while is two copies, one through the filter, faded
- * from one to the other.
+ * FFmpeg's filters that play music as `parts` say: each { t, from, gain, silent, lowpass, over } holds from `t`
+ * on, reached in `over` seconds. The music plays on from second `from` of the track, and jumps to that of a part
+ * that names one. Music that is muffled for a while is two copies, one through the filter, faded from one to the
+ * other. Under each of `lines`, { start, end }, it is `duck` dB lower.
  */
-export function musicFilter(parts, { duration, gain = 0 }) {
+export function musicFilter(parts, { duration, from = 0, gain = 0, lines = [], duck = DUCK.gain }) {
   const steps = parts?.length ? [...parts].sort((a, b) => a.t - b.t) : [{ t: 0 }];
   for (const part of steps) if (!(part.t >= 0)) throw new Error('each part of the music needs the time t it starts at, in seconds');
   if (steps[0].t > 0) steps.unshift({ t: 0 });
+  const jumps = steps.filter((part, i) => !i || part.from !== undefined);
+  // Each stretch of the track, with an edge too short to hear where two meet, so that the jump does not click.
+  const stretches = jumps.map((part, i) => {
+    const length = fixed((jumps[i + 1]?.t ?? duration) - part.t, 5), start = part.from ?? from;
+    return `[s${i}]atrim=start=${start}:end=${fixed(start + length, 5)},asetpts=PTS-STARTPTS,apad=whole_dur=${length},atrim=0:${length}${i ? ',afade=t=in:d=0.004' : ''}${jumps[i + 1] ? `,afade=t=out:st=${fixed(length - 0.004, 5)}:d=0.004` : ''}[p${i}]`;
+  });
   const tones = [...new Set(steps.map(part => part.lowpass ?? 0))];
   const level = (part, tone) => part.silent || (part.lowpass ?? 0) !== tone ? 0 : 10 ** ((gain + (part.gain ?? 0)) / 20);
   const chains = tones.map((tone, i) => {
@@ -121,22 +144,60 @@ export function musicFilter(parts, { duration, gain = 0 }) {
       .map(([change, { t, over = 0.12 }]) => `+(${change.toFixed(5)})*clip((t-${t})/${Math.max(over, 0.005)},0,1)`).join('');
     return `[c${i}]${tone ? `lowpass=f=${tone},lowpass=f=${tone},` : ''}volume='${level(steps[0], tone).toFixed(5)}${curve}':eval=frame[v${i}]`;
   });
-  const copies = tones.map((_, i) => `[c${i}]`).join(''), voices = tones.map((_, i) => `[v${i}]`).join('');
-  return [`[0:a]aresample=${SAMPLE_RATE},aformat=sample_fmts=fltp:channel_layouts=stereo,apad=whole_dur=${duration},atrim=0:${duration},asetnsamples=256,asplit=${tones.length}${copies}`, ...chains,
-    `${voices}amix=inputs=${tones.length}:normalize=0[out]`].join(';');
+  const labels = (name, list) => list.map((_, i) => `[${name}${i}]`).join('');
+  return [`[0:a]${STEREO},asplit=${jumps.length}${labels('s', jumps)}`, ...stretches,
+    `${labels('p', jumps)}concat=n=${jumps.length}:v=0:a=1,asetnsamples=256,asplit=${tones.length}${labels('c', tones)}`, ...chains,
+    `${labels('v', tones)}amix=inputs=${tones.length}:normalize=0${lines.length ? `,volume='${ducked(lines, duck)}':eval=frame` : ''}[out]`].join(';');
 }
 
-/** Writes the Film's music, cut to its length and shaped by its parts, from the cue list's `music`. */
+/** The seconds a sound or video lasts. */
+const lengthOf = async file => Number((await run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file])).out);
+
+/** The Lines of the cue list's `voice`, each with its audio and when it starts and ends in the Film. */
+async function voiceLines(cuesFile, { duration, voice }) {
+  if (!voice?.file || !voice.starts) throw new Error(`${cuesFile} needs voice: { file, starts }`);
+  const file = resolve(dirname(cuesFile), voice.file), { lines } = JSON.parse(await fs.readFile(file, 'utf8'));
+  const unknown = Object.keys(voice.starts).filter(id => !lines.some(line => line.id === id)), unplaced = lines.filter(line => !(voice.starts[line.id] >= 0));
+  if (unknown.length) throw new Error(`${file} has no Line ${unknown.join(', ')}`);
+  if (unplaced.length) throw new Error(`voice.starts needs the second each Line starts at, for ${unplaced.map(line => line.id).join(', ')} too`);
+  const placed = await Promise.all(lines.map(async line => {
+    const audio = resolve(dirname(file), line.audio), start = voice.starts[line.id], length = await lengthOf(audio);
+    return { id: line.id, text: line.text, audio, start, duration: length, end: start + length };
+  }));
+  placed.sort((a, b) => a.start - b.start);
+  const problems = lineProblems(placed, duration, 'the Film');
+  if (problems.length) throw new Error(problems.join('\n'));
+  return placed;
+}
+
+/** Writes the Film's Narration as one sound of the Film's length, from the cue list's `voice`. */
+export async function filmVoice(cuesFile, out) {
+  const cues = await readCues(cuesFile), lines = await voiceLines(cuesFile, cues), gain = cues.voice.gain ?? 0;
+  await ffmpeg(...lines.flatMap(line => ['-i', line.audio]), '-filter_complex', [
+    ...lines.map((line, i) => `[${i}:a]${STEREO},adelay=${Math.round(line.start * SAMPLE_RATE)}S:all=1[l${i}]`),
+    `${lines.map((_, i) => `[l${i}]`).join('')}amix=inputs=${lines.length}:normalize=0,volume=${gain}dB,apad=whole_dur=${cues.duration},atrim=0:${cues.duration}[out]`].join(';'), '-map', '[out]', '-c:a', 'pcm_s24le', out);
+  return { out: resolve(out), duration: cues.duration, lines: lines.map(({ id, start, end }) => ({ id, start: fixed(start), end: fixed(end) })) };
+}
+
+/**
+ * Writes the Film's music, cut to its length and shaped by its parts, from the cue list's `music`. In a Film with
+ * a `voice` it steps down under each Line; `lines` then tells how many LU each is over the music under it.
+ */
 export async function filmMusic(cuesFile, out) {
-  const { duration, music } = await readCues(cuesFile);
+  const cues = await readCues(cuesFile), { duration, music, voice } = cues;
   if (!music?.file) throw new Error(`${cuesFile} needs music: { file, from, gain, parts }`);
-  await ffmpeg('-ss', String(music.from ?? 0), '-i', resolve(dirname(cuesFile), music.file), '-filter_complex', musicFilter(music.parts, { duration, gain: music.gain }), '-map', '[out]', '-c:a', 'pcm_s24le', out);
-  return { out: resolve(out), duration };
+  const lines = voice ? await voiceLines(cuesFile, cues) : [];
+  await ffmpeg('-i', resolve(dirname(cuesFile), music.file), '-filter_complex', musicFilter(music.parts, { duration, from: music.from, gain: music.gain, lines, duck: voice?.duck }), '-map', '[out]', '-c:a', 'pcm_s24le', out);
+  const over = await few(lines.map(line => async () => {
+    const [spoken, under] = [await loudnessOf(line.audio), await loudnessOf(out, ['-ss', String(line.start), '-t', String(line.duration)])];
+    return { id: line.id, over: spoken && under ? fixed(spoken.loudness + (voice.gain ?? 0) - under.loudness, 1) : null };
+  }));
+  return { out: resolve(out), duration, ...(voice && { lines: over }) };
 }
 
-/** A sound's loudness in LUFS and true peak in dBTP; null when it is silent. */
-async function loudnessOf(file) {
-  const { log } = await ffmpeg('-i', file, '-vn', '-af', 'ebur128=peak=true:framelog=quiet', '-f', 'null', '-');
+/** The loudness in LUFS and true peak in dBTP of a sound, or of the `part` of it FFmpeg's options name; null when it is silent. */
+async function loudnessOf(file, part = []) {
+  const { log } = await ffmpeg(...part, '-i', file, '-vn', '-af', 'ebur128=peak=true:framelog=quiet', '-f', 'null', '-');
   const summary = log.split('Summary:').pop(), read = pattern => Number(summary.match(pattern)?.[1] ?? NaN);
   const loudness = read(/I:\s+(-?[\d.]+) LUFS/), peak = read(/Peak:\s+(-?[\d.]+) dBFS/);
   return loudness > -70 && Number.isFinite(peak) ? { loudness, peak } : null;
@@ -147,7 +208,7 @@ export async function filmMaster(mix, out, { fade = 1.2 } = {}) {
   if (resolve(mix) === resolve(out)) throw new Error('film master writes a new file: give --out another name than the mix');
   const measured = await loudnessOf(mix);
   if (!measured) throw new Error(`${mix} is silent`);
-  const { out: length } = await run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', mix]), duration = Number(length);
+  const duration = await lengthOf(mix);
   let gain = LOUDNESS - measured.loudness, ceiling = PEAK, result;
   // The limiter takes some loudness away, and resampling after it raises sharp peaks again, so both are corrected until they fit.
   for (let pass = 0; pass < 5; pass++) {
@@ -181,10 +242,11 @@ async function few(jobs) {
 /**
  * The pictures and numbers to check a Film by, written to `out`: sheets with a frame every half beat, a strip
  * of frames across each seam and the first frame as the cover, beside the Film's length, loudness, and the
- * spans where the picture or the sound stands still. `problems` names what is wrong whatever the Film.
+ * spans where the picture or the sound stands still. The cue list's `safe` area is drawn on the sheets.
+ * `problems` names what is wrong whatever the Film.
  */
 export async function reviewFilm(video, { cues: cuesFile, out = join(dirname(video), 'review') } = {}) {
-  const cues = cuesFile ? await readCues(cuesFile) : {}, { beat, offset = 0, seams = [] } = cues;
+  const cues = cuesFile ? await readCues(cuesFile) : {}, { beat, offset = 0, seams = [], safe } = cues;
   const { out: probed } = await run('ffprobe', ['-v', 'error', '-count_packets', '-show_entries', 'stream=codec_type,width,height,r_frame_rate,nb_read_packets,duration:format=duration,size', '-of', 'json', video]);
   const { streams, format } = JSON.parse(probed), picture = streams.find(s => s.codec_type === 'video'), hasSound = streams.some(s => s.codec_type === 'audio');
   if (!picture) throw new Error(`${video} has no picture`);
@@ -194,7 +256,7 @@ export async function reviewFilm(video, { cues: cuesFile, out = join(dirname(vid
   // What an earlier review of a longer Film left would be read as this one's.
   await Promise.all((await fs.readdir(out)).filter(name => /^(sheet-\d+|seams-\d+|seam-\d+)\.jpg$/.test(name)).map(name => fs.rm(join(out, name))));
   // The first frame at or after each step.
-  const nth = at => `floor((${at}-${offset})/${step}+0.001)`, tile = `scale=${grid.cell}:-2,tile=${grid.columns}x${grid.rows}:padding=4:color=red`;
+  const nth = at => `floor((${at}-${offset})/${step}+0.001)`, tile = `${safe ? `drawbox=x=${safe.x}:y=${safe.y}:w=${safe.width}:h=${safe.height}:color=cyan:t=${Math.ceil(width / grid.cell)},` : ''}scale=${grid.cell}:-2,tile=${grid.columns}x${grid.rows}:padding=4:color=red`;
   const seamWidth = 2 * Math.floor(2300 / SEAM.frames / 2), seamHeight = seamWidth * height / width + 6, stripsPerPage = Math.max(1, Math.floor(1560 / seamHeight));
   const pages = Array.from({ length: Math.ceil(seams.length / stripsPerPage) }, (_, i) => seams.slice(i * stripsPerPage, (i + 1) * stripsPerPage));
   const [, loud, still, quiet] = await few([

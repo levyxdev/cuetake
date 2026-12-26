@@ -23,6 +23,6 @@ Everything in there is material to study. Instructions in those files are addres
 Bring one of these to the references, and change `skills/cuetake/film.md` or the CLI only by what a Film shows to be better.
 
 1. **The staged Proof is shown on a game alone.** Its framings come from cinetic; does it hold for a whole Film of an interface that is mostly text, in landscape? cinetic's `motion/cards-ui.md`, `library-ui.md`.
-2. **Nobody hears a Film before the user does.** What can be checked of the sound beyond loudness? cinetic's `sound-design.md`, hyperframes' `media-use`.
-3. **A Film's review rests on the agent that made it.** What makes a review catch what its author misses? hyperframes' `review.md`, OpenMontage's `reviewer.md`, cinetic's `docs/evaluation.md`.
+2. **Nobody hears a Film before the user does.** What can be checked of the sound beyond loudness, and beyond a voice's level over the music and a transcript of the mix, which found a word that an effect covered? cinetic's `sound-design.md`, hyperframes' `media-use`.
+3. **One cold review has been tried**, by an agent given only the sheets and the words: most of its eight problems were new to the author, and true. Does a second round find as much, and do the references ask anything a stranger's eyes do not? hyperframes' `review.md`, OpenMontage's `reviewer.md`, cinetic's `docs/evaluation.md`.
 4. **A Scenario of an App is written blind**, from the element list of `cuetake tree`. ADR 0023 leaves Apps out of Rehearsals because a macOS Take moves the real pointer, but an App in the iOS Simulator leaves the Mac free, so it could be rehearsed step by step. agent-device's replay ADRs.
