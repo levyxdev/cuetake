@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { availableParallelism, tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, parse, resolve } from 'node:path';
 import { lineProblems } from './narration.js';
 
 /**
@@ -262,6 +262,52 @@ function overOnPhone(effect, gain, from, rest) {
     return levels.map((level, i) => first + i < 0 || first + i >= rest[band].length ? 0 : level * gain / Math.max(room, rest[band][first + i]));
   });
   return 20 * Math.log10(Math.max(1e-6, ...over));
+}
+
+// The least a track rises by, in dB, to be said to lift: every track is a little louder here than there.
+const LIFTS = 3;
+/**
+ * Where to hear `seconds` of a track from: the first beat of the bar whose first third is held back most against
+ * the rest, `lift` dB under it. A track that lifts nowhere, or is no longer than that, is heard from its start.
+ */
+async function liftIn(file, seconds) {
+  const { bpm, beat, firstBar, length } = await filmBeats(file), step = 0.1;
+  if (length <= seconds) return { bpm, from: 0, lift: 0 };
+  const samples = await samplesOf(file, HEARD_RATE, 1), size = Math.round(step * HEARD_RATE);
+  const powers = Array.from({ length: Math.floor(samples.length / size) }, (_, i) => meanOf(samples, i * size, (i + 1) * size) ** 2);
+  const mean = (from, to) => { const part = powers.slice(Math.round(from / step), Math.round(to / step)); return part.reduce((a, b) => a + b, 0) / Math.max(1, part.length); };
+  // Anything 20 dB under the track counts as equally quiet, so that a silence before its first note is no better than a held back part.
+  const floor = mean(0, length) / 100, third = seconds / 3;
+  let best = { from: firstBar, lift: LIFTS };
+  for (let from = firstBar; from + seconds <= length; from += 4 * beat) {
+    const lift = 10 * Math.log10(mean(from + third, from + seconds) / Math.max(floor, mean(from, from + third)));
+    if (lift > best.lift) best = { from, lift };
+  }
+  return { bpm, from: fixed(best.from), lift: best.lift > LIFTS ? fixed(best.lift, 1) : 0 };
+}
+
+/**
+ * Writes `seconds` of each track to the folder `out`, for the user to choose the Film's music by ear: named by
+ * a letter, each around its lift where it has one, and all equally loud, since the louder of two tracks sounds like the better.
+ */
+export async function filmAudition(tracks, out, { seconds = 15 } = {}) {
+  if (!(seconds >= 5 && seconds <= 60)) throw new Error('film audition plays 5 to 60 seconds of each track');
+  if (tracks.length > 26) throw new Error('film audition names tracks by a letter, so it takes 26 at most');
+  const heard = await few(tracks.map(file => async () => {
+    const { bpm, from, lift } = await liftIn(file, seconds), part = ['-ss', String(from), '-t', String(seconds)], level = await loudnessOf(file, part);
+    if (!level) throw new Error(`${file} is silent`);
+    return { file, bpm, from, lift, part, ...level };
+  }));
+  // The loudness they all reach with a gain alone, their peaks under PEAK.
+  const loudness = Math.min(LOUDNESS, ...heard.map(track => track.loudness - track.peak + PEAK));
+  await fs.mkdir(out, { recursive: true });
+  return {
+    loudness: fixed(loudness, 1), tracks: await few(heard.map(({ file, bpm, from, lift, part, loudness: own }, i) => async () => {
+      const letter = String.fromCharCode(97 + i), excerpt = join(resolve(out), `${letter}-${parse(file).name}.m4a`), length = Math.min(seconds, await lengthOf(file) - from);
+      await ffmpeg(...part, '-i', file, '-vn', '-af', `${STEREO},volume=${(loudness - own).toFixed(2)}dB,afade=t=in:d=0.02,afade=t=out:st=${fixed(length - 0.6)}:d=0.6`, '-c:a', 'aac', '-b:a', '192k', excerpt);
+      return { letter: letter.toUpperCase(), track: file, excerpt, from, lift, bpm };
+    })),
+  };
 }
 
 /**

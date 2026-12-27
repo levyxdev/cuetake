@@ -12,11 +12,14 @@ The music stepped down by the same amount in every band, bass included, which co
 
 `film mix` also listens as a phone does, both channels joined and without lows, and lists the effects that disappear there. Nobody finds those on headphones, and an agent finds them nowhere.
 
+The agent chose the music alone, though it cannot hear it, and the user first heard it in a finished Film, whose every cut was timed to it. `film audition` now writes an excerpt of each track worth considering, and the user picks before a shot is timed. The excerpts are equally loud, because the louder of two sounds better whatever it is, and each has the track's lift in it, where it has one, because that is what the Reveal or the payoff will lean on.
+
 ## Considered options
 
 - **Scripts in the skill's folder.** Rejected: the CLI is the only interface, and scripts there have no tests.
 - **A library of sounds, or advice on which to take.** Rejected: that is a sound skill's work. `film mix` knows files alone. `film music`, `film voice` and `film master` stay for a mix made with such a skill's own tool.
 - **A gain for each effect**, in dB. Rejected: a file's own level is unknown to the agent, so each gain was found by mixing twice. A margin over the music says what is meant, and stays right when the music changes.
+- **Auditioning tracks in one file, one after the other.** Rejected: the user wants to hear one again, and to name it.
 - **Ducking the music by the voice's level**, as a compressor does. Rejected: it pumps with every syllable and between two sentences. When each Line starts and ends is known, so the music steps down once under it.
 - **Bands chosen for each voice**, as HyperFrames' carve does. Rejected: fixed bands held for every Line of the Film they were tried on, and chosen ones are one more thing an agent cannot hear go wrong.
 - **Finding what a phone loses by loudness as a whole.** Rejected: it called short clicks lost that stand out in one band, 27 of a Film's 105 effects. By band it named four.

@@ -38,6 +38,14 @@ The payoff answers the hook in its own words: "He doesn't fit." returns as "He f
 
 **A voice or not.** Decide with the story, since the voice sets the length of the shots. A voice carries what the picture cannot: a dialogue, a joke with a punch line, a character of the product who speaks. When the words on screen already tell it, music alone is stronger. Ask the user when they have not said; section 6 says how to build one in. When they have not heard the voice yet, let them hear one Line before the Film is built on it: a voice they dislike costs the whole mix.
 
+**The music, by ear.** Shots, cuts and motion are timed to the music, so the user picks it before anything is, unless they gave a track or said to just make it. Find two or three that would each make a different Film of the story, as *Which music* in section 6 says, and write an excerpt of each:
+
+```sh
+cuetake film audition a.mp3 b.mp3 c.mp3 --out music/audition
+```
+
+It prints each track's `lift` in dB: with 0 the track stays level, and only its parts in the cue list can hold it back and open it. Give the user the files by their letters, with a few words on what each does to the story, its license, and your recommendation first. Wait for their pick before you time a shot; the words and the Plates do not depend on it. When they like none, ask what was wrong and look again. When they said to just make it, take your own first and name it in your reply. Sound effects are not part of this: you choose them, and they hear them in the Film.
+
 **The words.** Before the shots, write every word of the Film in order, shown and spoken, in the language of its viewers. Someone who reads only that list should be able to retell the story.
 
 - **Someone is speaking, with something to lose.** Decide who before the first line: the character, the thing being made, the person it went wrong for; proud, sulking, holding a grudge. Let it get worse for them, in a number that changes on screen where the story has one. The cat of a personality test keeps score: 「行，我记住你了」. A voice with no stake reads out instructions, however short its lines.
@@ -212,7 +220,7 @@ A rate of 0.7 to 2 still looks like a person's hand. Look at 60 fps around each 
 
 Music carries the Film and acts the story: held back or muffled in the tension, silent for the moment that ends it, open on the product's name or first action, and pulled down for the last beat before the payoff. Each effect has a cause on screen. Use the product's own sounds, and write down where each came from. `cuetake film mix film/cues.json --out film/assets/mix.wav` writes the whole sound from the cue list: the track cut and shaped, the voice, and the effects over them, at -14 LUFS with its peaks under -1 dBTP and its end faded. When you mix with another tool, `film music` and `film voice` give it the parts, and `film master` finishes what it made.
 
-**Which music.** The product's own or the user's first. Otherwise look, with a music skill the user has or in a library whose license allows the Film, for a feel and a tempo rather than the product's subject, and run `film beats` on two or three tracks: take the one that holds back and then lifts, in its bars' levels, and lay that lift on the Reveal or the payoff. Check the license before you build on it. When there is none to be had, ask the user for a track; never write music in code, which nobody has heard.
+**Which music.** The product's own or the user's first. Otherwise look, with a music skill the user has or in a library whose license allows the Film, for a feel and a tempo rather than the product's subject, and run `film beats` on several: keep the two or three that hold back and then lift, in their bars' levels, for the user to choose from (section 2), and lay the lift of the chosen one on the Reveal or the payoff. Check the license before you offer a track. When there is none to be had, ask the user for a track; never write music in code, which nobody has heard.
 
 **Where the music goes.** A part with `from` jumps to another second of the track, so that a song longer than the Film still ends on its own last bars: find where they start in `changes`, and jump there on the first beat of a bar, from the same place in a bar, best out of a silence.
 

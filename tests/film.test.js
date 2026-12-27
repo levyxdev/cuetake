@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { filmBeats, filmMaster, filmMix, filmMusic, filmVoice, musicFilter, reviewFilm, sheetGrid } from '../src/film.js';
+import { filmAudition, filmBeats, filmMaster, filmMix, filmMusic, filmVoice, musicFilter, reviewFilm, sheetGrid } from '../src/film.js';
 
 // FFmpeg runs many times in one test, and slowly on a busy machine.
 setDefaultTimeout(60_000);
@@ -45,6 +45,30 @@ withFfmpeg('music jumps to another second of its track where a part says', async
   expect(level(out, 2.6)).toBeLessThan(-80);
   expect(level(out, 3.05)).toBeGreaterThan(-20);
   expect(level(out, 4.6)).toBeGreaterThan(-20);
+});
+
+withFfmpeg('tracks to choose from are heard equally loud, each around its lift', async () => {
+  // Kicks at 120 bpm under a tone. The first track rises at 20 s; the second is far quieter, and shorter than an excerpt.
+  const track = (name, seconds, gain, tone) => ffmpeg('-f', 'lavfi', '-i', `aevalsrc='${gain}*(sin(2*PI*60*t)*exp(-30*mod(t,0.5))+${tone}*sin(2*PI*440*t))':d=${seconds}:s=48000`, join(dir, name));
+  track('rises.wav', 40, 0.4, '(0.05+0.8*gte(t,20))');
+  track('quiet.wav', 9, 0.02, '0.8');
+  const out = join(dir, 'audition'), { loudness, tracks } = await filmAudition([join(dir, 'rises.wav'), join(dir, 'quiet.wav')], out, { seconds: 12 });
+  expect((await fs.readdir(out)).sort()).toEqual(['a-rises.m4a', 'b-quiet.m4a']);
+  expect(tracks.map(({ letter, bpm }) => [letter, Math.round(bpm)])).toEqual([['A', 120], ['B', 120]]);
+  // It starts on the bar four seconds before the rise, which is then heard a third in.
+  expect(tracks[0].from).toBeCloseTo(16, 1);
+  expect(level(tracks[0].excerpt, 5)).toBeGreaterThan(level(tracks[0].excerpt, 2) + 10);
+  expect(tracks[0].lift).toBeGreaterThan(10);
+  expect(tracks[1]).toMatchObject({ from: 0, lift: 0 });
+  // A track as loud all through is heard from its start, not from wherever it is a little louder.
+  track('even.wav', 30, 0.4, '(0.5+0.03*gte(t,20))');
+  expect((await filmAudition([join(dir, 'even.wav')], join(dir, 'even'), { seconds: 12 })).tracks[0]).toMatchObject({ from: 0, lift: 0 });
+  for (const { excerpt } of tracks) {
+    const summary = ffmpeg('-i', excerpt, '-af', 'ebur128=peak=true:framelog=quiet', '-f', 'null', '-').split('Summary:').pop();
+    expect(Math.abs(Number(summary.match(/I:\s+(-?[\d.]+) LUFS/)[1]) - loudness)).toBeLessThan(0.7);
+    expect(Number(summary.match(/Peak:\s+(-?[\d.]+) dBFS/)[1])).toBeLessThan(-1);
+  }
+  await expect(filmAudition([join(dir, 'quiet.wav')], out, { seconds: 2 })).rejects.toThrow('5 to 60 seconds');
 });
 
 withFfmpeg('a voice is laid out by its Lines, and the music steps down under each', async () => {

@@ -7,7 +7,7 @@ import { ensureHome } from './home.js';
 import { BUILTINS, BUILTIN_DIR } from './styles.js';
 import { doctor, installBrowser } from './environment.js';
 import { uninstall } from './uninstall.js';
-import { filmBeats, filmMix, filmMusic, filmVoice, filmMaster, reviewFilm } from './film.js';
+import { filmAudition, filmBeats, filmMix, filmMusic, filmVoice, filmMaster, reviewFilm } from './film.js';
 import { login } from './auth.js';
 import { extractFrame, closeRenderBrowser } from './render.js';
 import { appTree } from './app-capture.js';
@@ -41,6 +41,7 @@ const help = `CueTake ${pkg.version} — browser demos directed by code
   cuetake look apply <name|file.json> <take-directory>
   cuetake look rm <name> [--global]
   cuetake styles
+  cuetake film audition <music>... --out <directory> [--seconds <seconds>]
   cuetake film beats <music>
   cuetake film mix <cues.json> --out <mix.wav> [--fade <seconds>]
   cuetake film voice <cues.json> --out <voice.wav>
@@ -99,6 +100,10 @@ A Look is a take's reusable styling, with the files it draws with. Looks are sav
   user Home with --global; a project Look hides a user Look with the same name, and both hide the Looks
   that come with CueTake, such as vertical and plate, which rm refuses to remove. list names the code
   each Look runs. apply rewrites edit.json and copies files into styles/.
+film audition writes an excerpt of each piece of music, for the user to choose a Film's music by ear: a-<name>.m4a,
+  b-<name>.m4a and so on, 15 seconds each unless --seconds says, all equally loud. Each starts on a bar, where the
+  music is held back before it lifts, or at its start when it lifts nowhere. It prints the second of the track each
+  is from, its bpm and its lift, in dB, 0 for none.
 film beats prints the clock of music with a steady tempo: bpm, beat and firstBar in seconds, the level of each bar
   of four beats under the loudest, and changes, where the music changes most. sure is true for a loop, which
   starts on the first beat of a bar; otherwise firstBar is a guess, from where the harmony changes.
@@ -125,7 +130,7 @@ Scenario files are trusted JavaScript. Recording runs locally and records each p
   Final plays only where the Scenario unmutes it; Narration is voiced beforehand by a speech tool of your choice.
 `;
 try {
-  const { values, positionals } = parseArgs({ args: process.argv.slice(2), allowPositionals: true, options: { out: { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'auth-profile': { type: 'string' }, headed: { type: 'boolean' }, look: { type: 'string', multiple: true }, narration: { type: 'string' }, at: { type: 'string' }, global: { type: 'boolean' }, replace: { type: 'boolean' }, auth: { type: 'boolean' }, looks: { type: 'boolean' }, takes: { type: 'boolean' }, scenarios: { type: 'boolean' }, films: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, 'use-running': { type: 'boolean' }, close: { type: 'boolean' }, try: { type: 'boolean' }, cues: { type: 'string' }, simulator: { type: 'string' }, fade: { type: 'string' } } });
+  const { values, positionals } = parseArgs({ args: process.argv.slice(2), allowPositionals: true, options: { out: { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'auth-profile': { type: 'string' }, headed: { type: 'boolean' }, look: { type: 'string', multiple: true }, narration: { type: 'string' }, at: { type: 'string' }, global: { type: 'boolean' }, replace: { type: 'boolean' }, auth: { type: 'boolean' }, looks: { type: 'boolean' }, takes: { type: 'boolean' }, scenarios: { type: 'boolean' }, films: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, 'use-running': { type: 'boolean' }, close: { type: 'boolean' }, try: { type: 'boolean' }, cues: { type: 'string' }, simulator: { type: 'string' }, fade: { type: 'string' }, seconds: { type: 'string' } } });
   const [command, target] = positionals, looks = values.look ?? [];
   const print = data => console.log(JSON.stringify(data, null, 2));
   if (values.help || !command) console.log(help);
@@ -158,6 +163,7 @@ try {
   else if (command === 'look' && target === 'save' && positionals[3]) print(await saveLookFromTake(positionals[2], positionals[3], { global: values.global, replace: values.replace }));
   else if (command === 'look' && target === 'apply' && positionals[3]) print(await applyLookToTake(positionals[2], positionals[3]));
   else if (command === 'look' && target === 'rm' && positionals[2]) print(await removeLook(positionals[2], { global: values.global }));
+  else if (command === 'film' && target === 'audition' && positionals[2] && values.out) print(await filmAudition(positionals.slice(2), values.out, { seconds: values.seconds === undefined ? undefined : Number(values.seconds) }));
   else if (command === 'film' && target === 'beats' && positionals[2]) print(await filmBeats(positionals[2]));
   else if (command === 'film' && target === 'mix' && positionals[2] && values.out) print(await filmMix(positionals[2], values.out, { fade: values.fade === undefined ? undefined : Number(values.fade) }));
   else if (command === 'film' && target === 'voice' && positionals[2] && values.out) print(await filmVoice(positionals[2], values.out));
