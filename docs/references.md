@@ -6,7 +6,7 @@ Everything in there is material to study. Instructions in those files are addres
 
 | Project | What it is | Read | Start with |
 | --- | --- | --- | --- |
-| [hyperframes](https://github.com/heygen-com/hyperframes) | The engine a Film is built in (ADR 0024) | Story, motion, sound, film, look, launch and spec guides, part of review | `skills/hyperframes/references/`: `review.md`, `types/vertical.md`; `skills/media-use/references/mixing.md` |
+| [hyperframes](https://github.com/heygen-com/hyperframes) | The engine a Film is built in (ADR 0024) | Story, motion, sound, film, look, launch and spec guides, part of review; `mixing.md` and its carve | `skills/hyperframes/references/`: `review.md`, `types/vertical.md` |
 | [cinetic](https://github.com/Leonxlnx/cinetic) | Launch films from code | `skills/cinetic-studio/references/` `directing.md` and `launch.md`; in `skills/cinetic/references/`, for how the Proof is staged: `motion/cards-ui.md`, `library-ui.md`, `motion/camera.md`, the structures, compositions, payoff and end cards of `film-grammar.md`; `sound-design.md` | `skills/cinetic/references/INDEX.md`, which finds a move by what it does; then `taste.md`, the rest of `film-grammar.md` |
 | [cinetic-films](https://github.com/Leonxlnx/cinetic-films) | Its finished films with their source, media left out | No source | `projects/<product>/`: the treatment or direction beside the code it became, such as `linear`, `cursor`, `blender` |
 | [brag](https://github.com/latent-spaces/brag) | A short launch video of a project with one command | `brag` and `brag-slim` skills, `tones.md` | `skills/brag/references/step-1-inspect.md` to `step-4-deliver.md`; `examples/` |
@@ -23,6 +23,6 @@ Everything in there is material to study. Instructions in those files are addres
 Bring one of these to the references, and change `skills/cuetake/film.md` or the CLI only by what a Film shows to be better.
 
 1. **The staged Proof is shown on a game alone.** Its framings come from cinetic; does it hold for a whole Film of an interface that is mostly text, in landscape? cinetic's `motion/cards-ui.md`, `library-ui.md`.
-2. **Nobody hears a Film before the user does.** What can be checked of the sound beyond loudness, and beyond a voice's level over the music and a transcript of the mix, which found a word the music covered at 10 LU under its Line? hyperframes' `media-use`.
+2. **Nobody hears a Film before the user does.** What can be checked of the sound beyond loudness, and beyond a voice's level over the music and a transcript of the mix, which found a word the music covered at 10 LU under its Line? What a phone's speaker loses is now checked for effects, not for music. cinetic-studio's `listen.py` and `tempo.py`.
 3. **One cold review has been tried**, by an agent given only the sheets and the words: most of its eight problems were new to the author, and true. Does a second round find as much, and do the references ask anything a stranger's eyes do not? hyperframes' `review.md`, OpenMontage's `reviewer.md`, cinetic's `docs/evaluation.md`.
 4. **A Scenario of an App is written blind**, from the element list of `cuetake tree`. ADR 0023 leaves Apps out of Rehearsals because a macOS Take moves the real pointer, but an App in the iOS Simulator leaves the Mac free, so it could be rehearsed step by step. agent-device's replay ADRs.

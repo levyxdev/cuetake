@@ -105,13 +105,14 @@ film beats prints the clock of music with a steady tempo: bpm, beat and firstBar
 film mix writes a Film's whole sound: its music and voice, as film music and film voice below make them, and the
   cue list's cues, each { t, file, over, meet }: a sound file relative to the cue list, heard from t seconds, or
   loudest there with meet: "peak", its peak over dB, 11 by default, above the music at that moment. The result is
-  mastered as film master does. It prints the gain each cue got and the Lines it sounds over.
+  mastered as film master does. It prints the gain each cue got, the Lines it sounds over, and lostOnPhone: the
+  cues that a phone's speaker, one channel without lows, leaves under the music and voice, and by how many dB.
 film voice lays a Film's Narration out as the cue list's voice says: { file, starts, gain, duck }, the file a
   Narration relative to the cue list, starts the second each Line starts at, by its id. Lines may not overlap.
 film music cuts and shapes a Film's music as the cue list's music says: { file, from, gain, parts }, the file
   relative to the cue list, each part { t, from, gain, silent, lowpass, over } holding from t seconds on; from
-  jumps to that second of the track. With a voice the music is duck dB, -8 by default, lower under each Line,
-  and lines tells how many LU each Line is over it.
+  jumps to that second of the track. With a voice the music steps duck dB, -8 by default, down under each Line,
+  most where words are heard and least in the bass, and lines tells how many LU each Line is over it there.
 film master brings a mix to -14 LUFS with peaks under -1 dBTP and fades its end, over 1.2 s unless --fade says.
 film review writes what to check a Film by into <directory>, review/ beside the video by default: sheets of a
   frame every half beat, strips across the seams, the cover, and prints its length, loudness, spans where the

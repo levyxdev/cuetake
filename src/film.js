@@ -24,9 +24,9 @@ const run = (command, args) => new Promise((done, fail) => {
 });
 const ffmpeg = (...args) => run('ffmpeg', ['-hide_banner', '-nostats', '-y', ...args]);
 const fixed = (n, digits = 3) => +n.toFixed(digits);
-/** The samples of a sound as numbers from -1 to 1, its channels side by side. */
-async function samplesOf(file, rate, channels) {
-  const { bytes } = await run('ffmpeg', ['-v', 'error', '-i', file, '-vn', '-ac', String(channels), '-ar', String(rate), '-f', 'f32le', '-']), frame = 4 * channels;
+/** The samples of a sound, heard through `filter`, as numbers from -1 to 1, its channels side by side. */
+async function samplesOf(file, rate, channels, filter) {
+  const { bytes } = await run('ffmpeg', ['-v', 'error', '-i', file, '-vn', ...(filter ? ['-af', filter] : []), '-ac', String(channels), '-ar', String(rate), '-f', 'f32le', '-']), frame = 4 * channels;
   return new Float32Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length - bytes.length % frame));
 }
 
@@ -136,23 +136,28 @@ async function readCues(file) {
 const STEREO = `aresample=${SAMPLE_RATE},aformat=sample_fmts=fltp:channel_layouts=stereo`;
 // Music steps down before a Line and comes back after it, slower; between Lines closer than both it stays down.
 const DUCK = { gain: -8, before: 0.15, after: 0.35 };
-/** How far `gain` dB takes the music down at each moment, as an FFmpeg expression of t: under each span of `lines`. */
-function ducked(lines, gain) {
+// The share of the step down each band of the music takes, split at these frequencies: words are told apart
+// between 1 and 5 kHz, so that band steps down most, and the bass, which covers no word, stays under them.
+const ROOM = { splits: [200, 1000, 5000], shares: [0.3, 1, 1.4, 0.8] };
+/** FFmpeg's filters that take music from `input` to `[out]` with room for a voice: `gain` dB, by band, under each span of `lines`. */
+function ducked(lines, gain, input) {
   const spans = [];
   for (const { start, end } of [...lines].sort((a, b) => a.start - b.start)) {
     const last = spans.at(-1);
     if (last && start - last.end < DUCK.before + DUCK.after) last.end = Math.max(last.end, end);
     else spans.push({ start, end });
   }
-  const depth = (1 - 10 ** (gain / 20)).toFixed(5);
-  return `1${spans.map(({ start, end }) => `-${depth}*clip((t-${fixed(start - DUCK.before)})/${DUCK.before},0,1)*clip((${fixed(end + DUCK.after)}-t)/${DUCK.after},0,1)`).join('')}`;
+  const curve = share => `1${spans.map(({ start, end }) => `-${(1 - 10 ** (gain * share / 20)).toFixed(5)}*clip((t-${fixed(start - DUCK.before)})/${DUCK.before},0,1)*clip((${fixed(end + DUCK.after)}-t)/${DUCK.after},0,1)`).join('')}`;
+  const bands = ROOM.shares.map((_, i) => `[r${i}]`).join('');
+  return [`${input}asetnsamples=256,acrossover=split='${ROOM.splits.join(' ')}':order=4th${bands}`, ...ROOM.shares.map((share, i) => `[r${i}]volume='${curve(share)}':eval=frame[d${i}]`),
+    `${bands.replaceAll('r', 'd')}amix=inputs=${ROOM.shares.length}:normalize=0[out]`];
 }
 
 /**
  * FFmpeg's filters that play music as `parts` say: each { t, from, gain, silent, lowpass, over } holds from `t`
  * on, reached in `over` seconds. The music plays on from second `from` of the track, and jumps to that of a part
  * that names one. Music that is muffled for a while is two copies, one through the filter, faded from one to the
- * other. Under each of `lines`, { start, end }, it is `duck` dB lower.
+ * other. Under each of `lines`, { start, end }, it steps `duck` dB down, most where words are heard (ROOM).
  */
 export function musicFilter(parts, { duration, from = 0, gain = 0, lines = [], duck = DUCK.gain }) {
   const steps = parts?.length ? [...parts].sort((a, b) => a.t - b.t) : [{ t: 0 }];
@@ -174,7 +179,7 @@ export function musicFilter(parts, { duration, from = 0, gain = 0, lines = [], d
   const labels = (name, list) => list.map((_, i) => `[${name}${i}]`).join('');
   return [`[0:a]${STEREO},asplit=${jumps.length}${labels('s', jumps)}`, ...stretches,
     `${labels('p', jumps)}concat=n=${jumps.length}:v=0:a=1,asetnsamples=256,asplit=${tones.length}${labels('c', tones)}`, ...chains,
-    `${labels('v', tones)}amix=inputs=${tones.length}:normalize=0${lines.length ? `,volume='${ducked(lines, duck)}':eval=frame` : ''}[out]`].join(';');
+    `${labels('v', tones)}amix=inputs=${tones.length}:normalize=0${lines.length ? '[full]' : '[out]'}`, ...(lines.length ? ducked(lines, duck, '[full]') : [])].join(';');
 }
 
 /** The seconds a sound or video lasts. */
@@ -206,26 +211,33 @@ export async function filmVoice(cuesFile, out) {
   return { out: resolve(out), duration: cues.duration, lines: lines.map(({ id, start, end }) => ({ id, start: fixed(start), end: fixed(end) })) };
 }
 
+/** Writes the music of a cue list as `musicFilter` shapes it, stepping down under `lines`. */
+const writeMusic = (cuesFile, { duration, music, voice }, out, lines = []) => ffmpeg('-i', resolve(dirname(cuesFile), music.file), '-filter_complex',
+  musicFilter(music.parts, { duration, from: music.from, gain: music.gain, lines, duck: voice?.duck }), '-map', '[out]', '-c:a', 'pcm_s24le', out);
+
 /**
  * Writes the Film's music, cut to its length and shaped by its parts, from the cue list's `music`. In a Film with
- * a `voice` it steps down under each Line; `lines` then tells how many LU each is over the music under it.
+ * a `voice` it steps down under each Line; `lines` then tells how many LU each is over the music under it,
+ * both heard through SPEECH, since bass that is louder than a voice does not cover it.
  */
 export async function filmMusic(cuesFile, out) {
   const cues = await readCues(cuesFile), { duration, music, voice } = cues;
   if (!music?.file) throw new Error(`${cuesFile} needs music: { file, from, gain, parts }`);
   const lines = voice ? await voiceLines(cuesFile, cues) : [];
-  await ffmpeg('-i', resolve(dirname(cuesFile), music.file), '-filter_complex', musicFilter(music.parts, { duration, from: music.from, gain: music.gain, lines, duck: voice?.duck }), '-map', '[out]', '-c:a', 'pcm_s24le', out);
+  await writeMusic(cuesFile, cues, out, lines);
   const over = await few(lines.map(line => async () => {
-    const [spoken, under] = [await loudnessOf(line.audio, ['-t', String(line.duration)]), await loudnessOf(out, ['-ss', String(line.start), '-t', String(line.duration)])];
+    const [spoken, under] = [await loudnessOf(line.audio, ['-t', String(line.duration)], SPEECH), await loudnessOf(out, ['-ss', String(line.start), '-t', String(line.duration)], SPEECH)];
     return { id: line.id, over: spoken && under ? fixed(spoken.loudness + (voice.gain ?? 0) - under.loudness, 1) : null };
   }));
   return { out: resolve(out), duration, ...(voice && { lines: over }) };
 }
 
-/** The loudness in LUFS and true peak in dBTP of a sound, or of the `part` of it FFmpeg's options name; null when it is silent. */
-async function loudnessOf(file, part = []) {
+// Where words are heard.
+const SPEECH = 'highpass=f=300,highpass=f=300,lowpass=f=5000';
+/** The loudness in LUFS and true peak in dBTP of a sound, or of the `part` of it FFmpeg's options name, heard through `filter`; null when it is silent. */
+async function loudnessOf(file, part = [], filter) {
   // Loudness is measured over 0.4 s at a time, so what may be shorter, a Line or a part, is repeated to fill it.
-  const { log } = await ffmpeg(...part, '-i', file, '-vn', '-af', `${part.length ? 'aloop=loop=8:size=2147483647,' : ''}ebur128=peak=true:framelog=quiet`, '-f', 'null', '-');
+  const { log } = await ffmpeg(...part, '-i', file, '-vn', '-af', `${filter ? `${filter},` : ''}${part.length ? 'aloop=loop=8:size=2147483647,' : ''}ebur128=peak=true:framelog=quiet`, '-f', 'null', '-');
   const summary = log.split('Summary:').pop(), read = pattern => Number(summary.match(pattern)?.[1] ?? NaN);
   const loudness = read(/I:\s+(-?[\d.]+) LUFS/), peak = read(/Peak:\s+(-?[\d.]+) dBFS/);
   return loudness > -70 && Number.isFinite(peak) ? { loudness, peak } : null;
@@ -234,12 +246,31 @@ async function loudnessOf(file, part = []) {
 // What an effect is placed by: its first sample this near its peak, and the seconds of music it is measured against.
 const ONSET = 0.05, UNDER = 0.4;
 const meanOf = (samples, from = 0, to = samples.length) => { let sum = 0; for (let i = from; i < to; i++) sum += (samples[i] ?? 0) ** 2; return Math.sqrt(sum / Math.max(1, to - from)); };
+// What a phone's speaker plays of a sound: both channels as one, in the bands it reaches, looked at LOOKED seconds
+// at a time. An effect is heard there by the one band where it stands out most, and lost when even that stays
+// under everything else by LOST dB. A rest that is silent counts as a tenth of its mean, the noise of a room.
+const PHONE = { rate: 16000, bands: [[280, 1000], [1000, 3000], [3000, 6400]] }, LOOKED = 0.02, LOST = -3;
+/** The level of a sound at each look, in each band of a phone's speaker. */
+const onPhone = file => Promise.all(PHONE.bands.map(async ([low, high]) => {
+  const samples = await samplesOf(file, PHONE.rate, 1, `aformat=channel_layouts=stereo,pan=mono|c0=0.5*c0+0.5*c1,highpass=f=${low},highpass=f=${low},lowpass=f=${high},lowpass=f=${high}`), step = LOOKED * PHONE.rate;
+  return Array.from({ length: Math.ceil(samples.length / step) }, (_, i) => meanOf(samples, i * step, (i + 1) * step));
+}));
+/** How many dB an effect of `gain` that starts at `from` seconds stands over `rest` on a phone, both as `onPhone` gives them. */
+function overOnPhone(effect, gain, from, rest) {
+  const first = Math.round(from / LOOKED), over = effect.flatMap((levels, band) => {
+    const room = meanOf(rest[band]) / 10;
+    return levels.map((level, i) => first + i < 0 || first + i >= rest[band].length ? 0 : level * gain / Math.max(room, rest[band][first + i]));
+  });
+  return 20 * Math.log10(Math.max(1e-6, ...over));
+}
 
 /**
  * Writes the Film's whole sound, mastered: its music, its voice, and the cue list's `cues`, each { t, file, over,
  * meet }. An effect is heard from `t`, or is loudest there when it is to `meet: 'peak'`, as a whoosh is. Its peak
  * is `over` dB above the mean of the music at that moment, or above half the music's own mean where that is
- * quieter, so that an effect in a silence is not lost. `cues` tells what each was given and the Lines it is over.
+ * quieter, so that an effect in a silence is not lost. Under a Line the music counts as `duck` dB lower in every
+ * band, so that the bass left there makes no effect louder. `cues` tells what each was given and the Lines it is
+ * over, and `lostOnPhone` the ones a phone's speaker does not let through.
  */
 export async function filmMix(cuesFile, out, { fade } = {}) {
   const film = await readCues(cuesFile), { duration, voice, cues = [] } = film;
@@ -250,27 +281,33 @@ export async function filmMix(cuesFile, out, { fade } = {}) {
   }
   const work = await fs.mkdtemp(join(tmpdir(), 'cuetake-mix-'));
   try {
-    const bedFile = join(work, 'bed.wav'), voiceFile = join(work, 'voice.wav'), sumFile = join(work, 'sum.f32');
-    const [{ lines }, spoken] = await Promise.all([filmMusic(cuesFile, bedFile), voice && filmVoice(cuesFile, voiceFile)]);
-    const bed = await samplesOf(bedFile, SAMPLE_RATE, 2), sum = Float32Array.from({ length: Math.round(duration * SAMPLE_RATE) * 2 }, (_, i) => bed[i] ?? 0);
+    const bedFile = join(work, 'bed.wav'), openFile = voice ? join(work, 'open.wav') : bedFile, voiceFile = join(work, 'voice.wav'), sumFile = join(work, 'sum.f32');
+    const [{ lines }, spoken] = await Promise.all([filmMusic(cuesFile, bedFile), voice && filmVoice(cuesFile, voiceFile), voice && writeMusic(cuesFile, film, openFile)]);
+    const [bed, open, ...rest] = await Promise.all([samplesOf(bedFile, SAMPLE_RATE, 2), samplesOf(openFile, SAMPLE_RATE, 2), ...[bedFile, ...(voice ? [voiceFile] : [])].map(onPhone)]);
+    const sum = Float32Array.from({ length: Math.round(duration * SAMPLE_RATE) * 2 }, (_, i) => bed[i] ?? 0);
     if (voice) (await samplesOf(voiceFile, SAMPLE_RATE, 2)).forEach((value, i) => { if (i < sum.length) sum[i] += value; });
     const paths = [...new Set(cues.map(cue => resolve(dirname(cuesFile), cue.file)))];
     const sounds = new Map(await few(paths.map(path => async () => {
       const samples = await samplesOf(path, SAMPLE_RATE, 2), peak = samples.reduce((top, value) => Math.max(top, Math.abs(value)), 0);
       if (!peak) throw new Error(`${path} is silent`);
-      return [path, { samples, peak, start: samples.findIndex(value => Math.abs(value) >= peak * ONSET) >> 1, loudest: samples.findIndex(value => Math.abs(value) === peak) >> 1 }];
+      return [path, { samples, small: await onPhone(path), peak, start: samples.findIndex(value => Math.abs(value) >= peak * ONSET) >> 1, loudest: samples.findIndex(value => Math.abs(value) === peak) >> 1 }];
     })));
-    const floor = meanOf(bed) / 2, laid = cues.map(({ t, file, over = 11, meet = 'start' }) => {
-      const { samples, peak, start, loudest } = sounds.get(resolve(dirname(cuesFile), file)), at = Math.round(t * SAMPLE_RATE);
-      const gain = Math.max(floor, meanOf(bed, at * 2, (at + UNDER * SAMPLE_RATE) * 2)) * 10 ** (over / 20) / peak, first = (at - (meet === 'peak' ? loudest : start)) * 2;
+    const floor = meanOf(open) / 2, lostOnPhone = [];
+    const others = rest[0].map((levels, band) => levels.map((level, i) => Math.hypot(level, rest[1]?.[band][i] ?? 0)));
+    const laid = cues.map(({ t, file, over = 11, meet = 'start' }) => {
+      const { samples, small, peak, start, loudest } = sounds.get(resolve(dirname(cuesFile), file)), at = Math.round(t * SAMPLE_RATE);
+      const lower = spoken?.lines.some(line => line.start < t + UNDER && line.end > t) ? 10 ** ((voice.duck ?? DUCK.gain) / 20) : 1;
+      const gain = Math.max(floor, meanOf(open, at * 2, (at + UNDER * SAMPLE_RATE) * 2)) * lower * 10 ** (over / 20) / peak, first = (at - (meet === 'peak' ? loudest : start)) * 2;
       for (let i = Math.max(0, -first); i < samples.length && first + i < sum.length; i++) sum[first + i] += samples[i] * gain;
       const from = Math.max(0, first / 2 / SAMPLE_RATE), to = from + samples.length / 2 / SAMPLE_RATE, under = spoken?.lines.filter(line => line.start < to && line.end > from).map(line => line.id) ?? [];
+      const heard = overOnPhone(small, gain, first / 2 / SAMPLE_RATE, others);
+      if (heard < LOST) lostOnPhone.push({ t, file, under: fixed(-heard, 1) });
       return { t, file, gain: fixed(20 * Math.log10(gain), 1), ...(under.length && { lines: under }) };
     });
     await fs.writeFile(sumFile, Buffer.from(sum.buffer));
     const mix = join(work, 'mix.wav');
     await ffmpeg('-f', 'f32le', '-ar', String(SAMPLE_RATE), '-ac', '2', '-i', sumFile, '-c:a', 'pcm_f32le', mix);
-    return { ...await filmMaster(mix, out, { fade }), duration, ...(lines && { lines }), cues: laid };
+    return { ...await filmMaster(mix, out, { fade }), duration, ...(lines && { lines }), cues: laid, ...(cues.length && { lostOnPhone }) };
   } finally { await fs.rm(work, { recursive: true, force: true }); }
 }
 

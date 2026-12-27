@@ -8,7 +8,7 @@ A Film lives in `<home>/films/<name>/`: `scenarios/`, `takes/`, the HyperFrames 
 
 ## 1. Set up
 
-HyperFrames needs Node 22.19 or later and FFmpeg. Check `node --version` and `ffmpeg -version`, and install what is missing only after the user agrees. Take the newest version once (`npm view hyperframes version`) and name it in every command, so the Film renders the same later:
+HyperFrames needs Node 22.19 or later, FFmpeg, and a Chrome of its own, which its first render downloads without asking (about 200 MB in `~/.cache/hyperframes`), even where the user has Chrome. Check `node --version`, `ffmpeg -version` and whether `~/.cache/hyperframes/chrome` is there, tell the user what is missing, and go on only after they agree. Take the newest version once (`npm view hyperframes version`) and name it in every command, so the Film renders the same later:
 
 ```sh
 export DO_NOT_TRACK=1
@@ -222,7 +222,7 @@ Music carries the Film and acts the story: held back or muffled in the tension, 
 "voice": { "file": "../voice/narration.json", "starts": { "ask": 0.05, "pick": 3.6 }, "duck": -10 }
 ```
 
-- Lines may not overlap. The music steps down `duck` dB under each and comes back between them. `lines` tells how many LU each Line is over the music: 8 to 14 is clear. Lower the music's `gain` or `duck` until it is.
+- Lines may not overlap. The music steps down `duck` dB under each, most where words are heard and least in the bass, so it keeps its body, and comes back between them. `lines` tells how many LU each Line is over the music where words are heard: 12 to 18 is clear. Lower the music's `gain` or `duck` until it is.
 - A shot starts on a beat, and its Line up to half a beat after. The picture answers on the word: take the word's time from `words` in the completed Narration, add the Line's start, and put the press, the number or the cut there.
 - A feed is often watched without sound, so the story must hold on the screen too: the product's own text shows what is said, or the two or three words that matter do. A subtitle of every Line would be one more thing to read over text that says the same.
 - Leave holes. A burst of quick shots, the silence before the payoff and the last bar of the music are better without a voice.
@@ -234,6 +234,7 @@ Music carries the Film and acts the story: held back or muffled in the tension, 
 - Fewer than you think: one for what the viewer should notice, none for what merely moves. A sound that comes back takes another of two or three files, or drops out after the first few times. Give the payoff the highest `over` of the Film, small clicks and pops the lowest, and leave the end card to the music.
 - `over` is how far an effect's peak is above the mean of the music under it: 9 to 15 dB, 11 when you leave it out. In a silence it is measured from the rest of the music. The effect starts to sound at `t`; with `meet: "peak"` it is loudest there, for a whoosh that carries a cut.
 - Take sounds from the product itself first, then from a sound skill the user has. `film mix` prints the `lines` each effect sounds over: move it off a word, or lower its `over`.
+- A phone's speaker has no bass and joins both channels, and most viewers of a feed listen on one. `lostOnPhone` in `film mix` lists the effects it leaves under the rest: for one that matters, take a sound with a click or a crack in it, or lay one over it; one that does not matter goes. Raising `over` only makes a deep sound boom on headphones.
 
 ## 7. Check, then show
 

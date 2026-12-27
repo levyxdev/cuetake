@@ -49,7 +49,7 @@ withFfmpeg('music jumps to another second of its track where a part says', async
 
 withFfmpeg('a voice is laid out by its Lines, and the music steps down under each', async () => {
   ffmpeg('-f', 'lavfi', '-i', 'sine=frequency=300:duration=1', '-af', 'volume=6dB', join(dir, 'line.wav'));
-  ffmpeg('-f', 'lavfi', '-i', 'sine=frequency=2000:duration=10', join(dir, 'music.wav'));
+  ffmpeg('-f', 'lavfi', '-i', 'sine=frequency=500:duration=10', join(dir, 'music.wav'));
   await write('narration.json', { language: 'en', lines: [{ id: 'one', text: 'One.', audio: 'line.wav' }, { id: 'two', text: 'Two.', audio: 'line.wav' }] });
   const list = starts => ({ duration: 6, music: { file: 'music.wav' }, voice: { file: 'narration.json', starts, duck: -10 } }), out = join(dir, 'voice.wav'), bed = join(dir, 'under.wav');
   const cues = await write('voice.json', list({ one: 1, two: 4 })), voice = await filmVoice(cues, out);
@@ -73,6 +73,43 @@ withFfmpeg('a voice is laid out by its Lines, and the music steps down under eac
   await write('narration.json', { language: 'en', lines: [{ id: 'one', text: 'One.', audio: 'word.wav' }, { id: 'two', text: 'Two.', audio: 'line.wav' }] });
   const [word, sentence] = (await filmMusic(cues, bed)).lines;
   expect(Math.abs(word.over - sentence.over)).toBeLessThan(2);
+});
+
+withFfmpeg('music makes room for a voice where words are heard, and keeps its bass', async () => {
+  ffmpeg('-f', 'lavfi', '-i', 'sine=frequency=700:duration=2', join(dir, 'speech.wav'));
+  await write('speech.json', { language: 'en', lines: [{ id: 'one', text: 'One.', audio: 'speech.wav' }] });
+  const stepDown = async frequency => {
+    ffmpeg('-f', 'lavfi', '-i', `sine=frequency=${frequency}:duration=6`, join(dir, 'band.wav'));
+    const out = join(dir, 'room.wav');
+    const { lines: [line] } = await filmMusic(await write('room.json', { duration: 6, music: { file: 'band.wav' }, voice: { file: 'speech.json', starts: { one: 3 }, duck: -10 } }), out);
+    return { by: level(out, 1) - level(out, 4), over: line.over };
+  };
+  const [bass, words] = [await stepDown(60), await stepDown(2500)];
+  expect(bass.by).toBeCloseTo(3, 0);
+  expect(words.by).toBeWithin(12.5, 14.5);
+  // Bass covers no word, so a Line stands far over it, though it is as loud.
+  expect(bass.over).toBeGreaterThan(words.over + 10);
+});
+
+withFfmpeg('a mix names the effects a phone does not play', async () => {
+  ffmpeg('-f', 'lavfi', '-i', 'anoisesrc=color=pink:duration=6:amplitude=0.2:seed=1', join(dir, 'noise.wav'));
+  ffmpeg('-f', 'lavfi', '-i', 'sine=frequency=50:duration=0.5', join(dir, 'boom.wav'));
+  ffmpeg('-f', 'lavfi', '-i', 'sine=frequency=2000:duration=0.05', join(dir, 'click.wav'));
+  // The same tone in both channels, one upside down: joined, they are silent.
+  ffmpeg('-i', join(dir, 'click.wav'), '-af', 'pan=stereo|c0=c0|c1=-1*c0', join(dir, 'inverted.wav'));
+  const cues = ['boom', 'click', 'inverted'].map((name, i) => ({ t: 1 + i, file: `${name}.wav` }));
+  const { lostOnPhone } = await filmMix(await write('phone.json', { duration: 6, music: { file: 'noise.wav' }, cues }), join(dir, 'phone.wav'));
+  expect(lostOnPhone.map(cue => cue.t)).toEqual([1, 3]);
+  expect(lostOnPhone[0].under).toBeGreaterThan(3);
+});
+
+withFfmpeg('an effect under a Line is as far down as the words of the music are', async () => {
+  ffmpeg('-f', 'lavfi', '-i', 'sine=frequency=60:duration=6', join(dir, 'bass.wav'));
+  ffmpeg('-f', 'lavfi', '-i', 'sine=frequency=2000:duration=0.05', join(dir, 'tick.wav'));
+  ffmpeg('-f', 'lavfi', '-i', 'sine=frequency=700:duration=1', join(dir, 'talk.wav'));
+  await write('talk.json', { language: 'en', lines: [{ id: 'one', text: 'One.', audio: 'talk.wav' }] });
+  const { cues: [open, under] } = await filmMix(await write('talked.json', { duration: 6, music: { file: 'bass.wav' }, voice: { file: 'talk.json', starts: { one: 4 }, duck: -5 }, cues: [{ t: 1, file: 'tick.wav' }, { t: 4.3, file: 'tick.wav' }] }), join(dir, 'talked.wav'));
+  expect(open.gain - under.gain).toBeCloseTo(5, 0);
 });
 
 withFfmpeg('the clock of music is its tempo and, in a loop, its bars; of a cut piece the bars are a guess', async () => {
