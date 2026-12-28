@@ -51,7 +51,10 @@ A Take whose Edit names a `loop` also gets a Loop (`loop.js`): once the Final is
 - `cards.js`: the Final's timing: the Start card before the Take, the End card after it, the time map opening with the Start card, and where each Line falls, on a card or in the Take; shared by Node and the render page. Render lays the Title and cards out in layers (render.js `rasterizeSheet`) and draws them with their shaders, the Start card's over the Take's held first frame and the End card's over its last (render-page.js `loadSheet`).
 - `styles.js` / `styles/`: built-in styling files, and the file refs an Edit or Look names (copying, serving).
 - `marks.js`: where a Take's Marks and actions show in its Final, in seconds, frames and pixels, for a Film built over it (ADR 0024).
-- `film.js`: the `film` commands (ADR 0025), which run FFmpeg: the beat and bars of a track, the music, voice and effects of a Cue list, mixed and mastered, and the sheets, strips and numbers a Film is checked by. No Take or Render uses it.
+- `film.js`: the `film` commands (ADR 0025) that work from a Film's Cue list, with FFmpeg: its music, voice and effects, mixed and mastered, and the sheets, strips and numbers it is checked by. No Take or Render uses it.
+- `music.js`: listening to music for a Film: the beat and bars of a track, checked against what macOS 27 hears through `cuetake-capture music`, how well a track suits the Film, and the excerpts the user chooses from.
+- `music-sources.js`: the search of public music libraries, and the download of a track with its license and credit.
+- `ffmpeg.js`: running FFmpeg, and what the three above measure of a sound with it.
 - `home.js`: the Home, where Scenarios, Takes, Films and Looks live: `CUETAKE_HOME`, which the skill's launcher sets for a skill installed in a project, else the user Home (ADR 0011).
 - `look.js`: saving, listing and adopting Looks, in the Home and then the user Home.
 - `environment.js`: `doctor`, `install-browser`, and removing the browser.

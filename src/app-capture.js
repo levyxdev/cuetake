@@ -35,6 +35,12 @@ function run(path, args) {
   });
 }
 
+/** What the helper answers to `args`, or null when this CueTake has none or it refuses. */
+export async function askHelper(args) {
+  const path = await helper(), answer = path && await run(path, args);
+  return answer && !answer.error ? answer : null;
+}
+
 /**
  * The doctor checks a Take of Apps needs, each `for: 'Apps'`: the helper, and the Screen Recording,
  * Accessibility and Input Monitoring grants of the app responsible for CueTake, read without prompting;

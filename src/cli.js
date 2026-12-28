@@ -7,7 +7,9 @@ import { ensureHome } from './home.js';
 import { BUILTINS, BUILTIN_DIR } from './styles.js';
 import { doctor, installBrowser } from './environment.js';
 import { uninstall } from './uninstall.js';
-import { filmAudition, filmBeats, filmMix, filmMusic, filmVoice, filmMaster, reviewFilm } from './film.js';
+import { filmMix, filmMusic, filmVoice, filmMaster, reviewFilm } from './film.js';
+import { filmAudition, filmBeats, filmFit } from './music.js';
+import { fetchMusic, findMusic } from './music-sources.js';
 import { login } from './auth.js';
 import { extractFrame, closeRenderBrowser } from './render.js';
 import { appTree } from './app-capture.js';
@@ -41,6 +43,9 @@ const help = `CueTake ${pkg.version} — browser demos directed by code
   cuetake look apply <name|file.json> <take-directory>
   cuetake look rm <name> [--global]
   cuetake styles
+  cuetake film find <word>... --out <directory> [--bpm <from>-<to>]
+  cuetake film fetch <id>... --out <directory>
+  cuetake film fit <music>... --length <seconds> --hit <seconds> [--voice]
   cuetake film audition <music>... --out <directory> [--seconds <seconds>]
   cuetake film beats <music>
   cuetake film mix <cues.json> --out <mix.wav> [--fade <seconds>]
@@ -100,18 +105,29 @@ A Look is a take's reusable styling, with the files it draws with. Looks are sav
   user Home with --global; a project Look hides a user Look with the same name, and both hide the Looks
   that come with CueTake, such as vertical and plate, which rm refuses to remove. list names the code
   each Look runs. apply rewrites edit.json and copies files into styles/.
+film find searches Mixkit and incompetech for music that one to five words describe, a mood, a genre or an
+  instrument each, and adds what it finds to tracks.json in <directory>, with the license of each. --bpm leaves
+  out other tempos where the library tells them. It downloads no music.
+film fetch downloads tracks film find found, by id, 12 at most, and prints their files, licenses and the credit
+  some need where the video is published.
+film fit tells how each piece of music suits a Film of --length seconds whose Reveal or payoff is at --hit, with
+  --voice when someone speaks in it, the best first: from, the second of the track to start at so that a bar meets
+  the turn, and its lift there, in dB; onsets, the notes and hits a second; onPhone, the LU a phone's speaker
+  loses; sung, the seconds someone sings, and sounds, what is heard, both as macOS tells them; and problems.
 film audition writes an excerpt of each piece of music, for the user to choose a Film's music by ear: a-<name>.m4a,
   b-<name>.m4a and so on, 15 seconds each unless --seconds says, all equally loud. Each starts on a bar, where the
   music is held back before it lifts, or at its start when it lifts nowhere. It prints the second of the track each
   is from, its bpm and its lift, in dB, 0 for none.
 film beats prints the clock of music with a steady tempo: bpm, beat and firstBar in seconds, the level of each bar
-  of four beats under the loudest, and changes, where the music changes most. sure is true for a loop, which
-  starts on the first beat of a bar; otherwise firstBar is a guess, from where the harmony changes.
+  of four beats under the loudest, changes, where the music changes most, and sections, where macOS 27 hears its
+  parts start. sure is true for a loop, which starts on the first beat of a bar, and where CueTake and macOS 27
+  hear the same bar; otherwise firstBar is a guess. steady, from 0 to 1, tells how evenly the beat is kept.
 film mix writes a Film's whole sound: its music and voice, as film music and film voice below make them, and the
   cue list's cues, each { t, file, over, meet }: a sound file relative to the cue list, heard from t seconds, or
   loudest there with meet: "peak", its peak over dB, 11 by default, above the music at that moment. The result is
   mastered as film master does. It prints the gain each cue got, the Lines it sounds over, and lostOnPhone: the
   cues that a phone's speaker, one channel without lows, leaves under the music and voice, and by how many dB.
+  For music film fetch downloaded, music tells its terms and the credit to publish with the video.
 film voice lays a Film's Narration out as the cue list's voice says: { file, starts, gain, duck }, the file a
   Narration relative to the cue list, starts the second each Line starts at, by its id. Lines may not overlap.
 film music cuts and shapes a Film's music as the cue list's music says: { file, from, gain, parts }, the file
@@ -130,9 +146,15 @@ Scenario files are trusted JavaScript. Recording runs locally and records each p
   Final plays only where the Scenario unmutes it; Narration is voiced beforehand by a speech tool of your choice.
 `;
 try {
-  const { values, positionals } = parseArgs({ args: process.argv.slice(2), allowPositionals: true, options: { out: { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'auth-profile': { type: 'string' }, headed: { type: 'boolean' }, look: { type: 'string', multiple: true }, narration: { type: 'string' }, at: { type: 'string' }, global: { type: 'boolean' }, replace: { type: 'boolean' }, auth: { type: 'boolean' }, looks: { type: 'boolean' }, takes: { type: 'boolean' }, scenarios: { type: 'boolean' }, films: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, 'use-running': { type: 'boolean' }, close: { type: 'boolean' }, try: { type: 'boolean' }, cues: { type: 'string' }, simulator: { type: 'string' }, fade: { type: 'string' }, seconds: { type: 'string' } } });
+  const { values, positionals } = parseArgs({ args: process.argv.slice(2), allowPositionals: true, options: { out: { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'auth-profile': { type: 'string' }, headed: { type: 'boolean' }, look: { type: 'string', multiple: true }, narration: { type: 'string' }, at: { type: 'string' }, global: { type: 'boolean' }, replace: { type: 'boolean' }, auth: { type: 'boolean' }, looks: { type: 'boolean' }, takes: { type: 'boolean' }, scenarios: { type: 'boolean' }, films: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, 'use-running': { type: 'boolean' }, close: { type: 'boolean' }, try: { type: 'boolean' }, cues: { type: 'string' }, simulator: { type: 'string' }, fade: { type: 'string' }, seconds: { type: 'string' }, bpm: { type: 'string' }, length: { type: 'string' }, hit: { type: 'string' }, voice: { type: 'boolean' } } });
   const [command, target] = positionals, looks = values.look ?? [];
   const print = data => console.log(JSON.stringify(data, null, 2));
+  const tempos = given => {
+    if (given === undefined) return undefined;
+    const range = given.split('-').map(Number);
+    if (range.length !== 2 || !(range[0] > 0 && range[1] >= range[0])) throw new Error('--bpm takes two tempos, such as 90-120');
+    return range;
+  };
   if (values.help || !command) console.log(help);
   else if (command === 'doctor') { const result = await doctor(); console.log(JSON.stringify(result, null, 2)); if (!result.ok) process.exitCode = 1; }
   else if (command === 'install-browser') console.log(JSON.stringify(await installBrowser(), null, 2));
@@ -163,6 +185,9 @@ try {
   else if (command === 'look' && target === 'save' && positionals[3]) print(await saveLookFromTake(positionals[2], positionals[3], { global: values.global, replace: values.replace }));
   else if (command === 'look' && target === 'apply' && positionals[3]) print(await applyLookToTake(positionals[2], positionals[3]));
   else if (command === 'look' && target === 'rm' && positionals[2]) print(await removeLook(positionals[2], { global: values.global }));
+  else if (command === 'film' && target === 'find' && positionals[2] && values.out) print(await findMusic(positionals.slice(2), values.out, { bpm: tempos(values.bpm) }));
+  else if (command === 'film' && target === 'fetch' && positionals[2] && values.out) print(await fetchMusic(positionals.slice(2), values.out));
+  else if (command === 'film' && target === 'fit' && positionals[2]) print(await filmFit(positionals.slice(2), { length: Number(values.length), hit: Number(values.hit), voice: values.voice }));
   else if (command === 'film' && target === 'audition' && positionals[2] && values.out) print(await filmAudition(positionals.slice(2), values.out, { seconds: values.seconds === undefined ? undefined : Number(values.seconds) }));
   else if (command === 'film' && target === 'beats' && positionals[2]) print(await filmBeats(positionals[2]));
   else if (command === 'film' && target === 'mix' && positionals[2] && values.out) print(await filmMix(positionals[2], values.out, { fade: values.fade === undefined ? undefined : Number(values.fade) }));

@@ -38,13 +38,13 @@ The payoff answers the hook in its own words: "He doesn't fit." returns as "He f
 
 **A voice or not.** Decide with the story, since the voice sets the length of the shots. A voice carries what the picture cannot: a dialogue, a joke with a punch line, a character of the product who speaks. When the words on screen already tell it, music alone is stronger. Ask the user when they have not said; section 6 says how to build one in. When they have not heard the voice yet, let them hear one Line before the Film is built on it: a voice they dislike costs the whole mix.
 
-**The music, by ear.** Shots, cuts and motion are timed to the music, so the user picks it before anything is, unless they gave a track or said to just make it. Find two or three that would each make a different Film of the story, as *Which music* in section 6 says, and write an excerpt of each:
+**The music, by ear.** Shots, cuts and motion are timed to the music, so the user picks it before anything is, unless they gave a track or said to just make it. Find them as *Which music* in section 6 says, keep two or three that would each make a different Film of the story, and write an excerpt of each:
 
 ```sh
 cuetake film audition a.mp3 b.mp3 c.mp3 --out music/audition
 ```
 
-It prints each track's `lift` in dB: with 0 the track stays level, and only its parts in the cue list can hold it back and open it. Give the user the files by their letters, with a few words on what each does to the story, its license, and your recommendation first. Wait for their pick before you time a shot; the words and the Plates do not depend on it. When they like none, ask what was wrong and look again. When they said to just make it, take your own first and name it in your reply. Sound effects are not part of this: you choose them, and they hear them in the Film.
+It prints each track's `lift` in dB: with 0 the track stays level, and only its parts in the cue list can hold it back and open it. Give the user the files by their letters, with a few words on what each does to the story, its terms and whether it needs a credit, and your recommendation first. Wait for their pick before you time a shot; the words and the Plates do not depend on it. When they like none, ask what was wrong and look again. When they said to just make it, take your own first and name it in your reply. Sound effects are not part of this: you choose them, and they hear them in the Film.
 
 **The words.** Before the shots, write every word of the Film in order, shown and spoken, in the language of its viewers. Someone who reads only that list should be able to retell the story.
 
@@ -135,7 +135,7 @@ Start each level or state in `prepare`, so a shot opens where it matters. A page
 
 ## 5. Build on one clock
 
-Everything is timed in beats of the music. `cuetake film beats <music>` gives the beat, the first bar, and how loud each bar is, so you can see where a part enters or leaves; derive every time from a beat's number. Where it says `sure: false`, the bars are a guess, from where the harmony changes: when most moments in `changes` lie off them, set beat 0 on one of those. End on a whole number of frames. `film.mjs` holds that clock, the shots and the cue list, and writes both `film/index.html` and `film/cues.json`, so moving a shot moves its sound. The cue list also tells CueTake where the beats and the seams are, and what the music does:
+Everything is timed in beats of the music. `cuetake film beats <music>` gives the beat, the first bar, and how loud each bar is, so you can see where a part enters or leaves; derive every time from a beat's number. Where it says `sure: false`, the bars are a guess: when most moments in `changes` and `sections` lie off them, set beat 0 on one of those. With `steady` under 0.9 the music keeps no even beat, so time the Film by its `sections` instead. End on a whole number of frames. `film.mjs` holds that clock, the shots and the cue list, and writes both `film/index.html` and `film/cues.json`, so moving a shot moves its sound. The cue list also tells CueTake where the beats and the seams are, and what the music does:
 
 ```json
 { "duration": 33.14, "beat": 0.5714, "offset": 0, "seams": [4.6, 10.29],
@@ -220,7 +220,20 @@ A rate of 0.7 to 2 still looks like a person's hand. Look at 60 fps around each 
 
 Music carries the Film and acts the story: held back or muffled in the tension, silent for the moment that ends it, open on the product's name or first action, and pulled down for the last beat before the payoff. Each effect has a cause on screen. Use the product's own sounds, and write down where each came from. `cuetake film mix film/cues.json --out film/assets/mix.wav` writes the whole sound from the cue list: the track cut and shaped, the voice, and the effects over them, at -14 LUFS with its peaks under -1 dBTP and its end faded. When you mix with another tool, `film music` and `film voice` give it the parts, and `film master` finishes what it made.
 
-**Which music.** The product's own or the user's first. Otherwise look, with a music skill the user has or in a library whose license allows the Film, for a feel and a tempo rather than the product's subject, and run `film beats` on several: keep the two or three that hold back and then lift, in their bars' levels, for the user to choose from (section 2), and lay the lift of the chosen one on the Reveal or the payoff. Check the license before you offer a track. When there is none to be had, ask the user for a track; never write music in code, which nobody has heard.
+**Which music.** The product's own or the user's first. Otherwise search, download and compare, then let the user choose (section 2). CueTake brings no music: these fetch it from Mixkit, which asks for no credit, and incompetech, which does.
+
+```bash
+cuetake film find minimal techno confident --bpm 100-128 --out music
+cuetake film fetch mixkit-160 mixkit-134 incompetech-USUAN2300006 --out music
+cuetake film fit music/*.mp3 --length 33 --hit 22 --voice
+```
+
+1. `find` takes one to five single words for the feel, the genre or an instrument, not for the product: `calm`, `playful`, `techno`, `piano`. Search twice, with words for two different Films of the story, and fetch six to eight tracks whose title and `about` fit; leave out the one your last Film used.
+2. `fit` measures each against this Film: `--length` in seconds, `--hit` the second of the Reveal or the payoff, `--voice` when someone speaks. The best comes first, with the second of the track to start `from` so that the first beat of a bar meets the turn, and its `lift` there in dB. A track with `problems` goes, unless you can say how the Film answers each.
+3. Judge the feel by what it prints: `onsets`, the notes and hits a second, are 1.5 to 3 in a calm track and 5 to 7 in a driving one, so a quiet or warm Film takes a low number; `sounds` are the instruments heard. With a low `lift`, the parts of the cue list must hold the music back before the turn.
+4. Nobody has heard the tracks yet: the numbers rule out, the user's ear chooses.
+
+With a music skill the user has, or a track from elsewhere, read its license yourself, then run `fit` on it too. When nothing suits, ask the user for a track; never write music in code, which nobody has heard.
 
 **Where the music goes.** A part with `from` jumps to another second of the track, so that a song longer than the Film still ends on its own last bars: find where they start in `changes`, and jump there on the first beat of a bar, from the same place in a bar, best out of a silence.
 
@@ -239,7 +252,9 @@ Music carries the Film and acts the story: held back or muffled in the tension, 
 **Effects.**
 
 - An effect lands on the frame of its picture, or one after.
-- Fewer than you think: one for what the viewer should notice, none for what merely moves. A sound that comes back takes another of two or three files, or drops out after the first few times. Give the payoff the highest `over` of the Film, small clicks and pops the lowest, and leave the end card to the music.
+- Fewer than you think: one a second at most, over the whole Film, for what the viewer should notice, and none for what merely moves. A sound that comes back takes another of two or three files, or drops out after the first few times. Give the payoff the highest `over` of the Film, small clicks and pops the lowest, and leave the end card to the music.
+- Short and dry: a click, a tick, a tap, paper, cloth, gone within 0.2 s, a whoosh within 0.4. Launch films of the best studios have no bells, chimes, dings or sparkles, which argue with the key of the music; those, risers and booms are for a game, a joke, or a product that makes them itself. Four to eight files make the palette of a Film.
+- The turn belongs to the music: a breath of silence, a third to half a second long, then the music back on the beat is the hit. An effect there is a soft tap under it, or none.
 - `over` is how far an effect's peak is above the mean of the music under it: 9 to 15 dB, 11 when you leave it out. In a silence it is measured from the rest of the music. The effect starts to sound at `t`; with `meet: "peak"` it is loudest there, for a whoosh that carries a cut.
 - Take sounds from the product itself first, then from a sound skill the user has. `film mix` prints the `lines` each effect sounds over: move it off a word, or lower its `over`.
 - A phone's speaker has no bass and joins both channels, and most viewers of a feed listen on one. `lostOnPhone` in `film mix` lists the effects it leaves under the rest: for one that matters, take a sound with a click or a crack in it, or lay one over it; one that does not matter goes. Raising `over` only makes a deep sound boom on headphones.
@@ -252,6 +267,6 @@ Music carries the Film and acts the story: held back or muffled in the tension, 
 4. **With a voice, transcribe the finished mix**, when the user's voice skill can, and compare it with the Lines. A word heard wrong there and right in the Line alone is covered, even where `lines` looks fine, since a short consonant needs more room than a Line's average tells. Transcribe the voice with the music alone and with the effects alone to see which covers it, then move the effect, or hold the music back with a part under that Line.
 5. On the strips, look at the frames just before, inside and after every seam: that is where a stray edge, a flash or a jump hides. Lay out the 60 fps frames around each cut of the full render as well: words left over from the moment before a clip starts show for three frames that a draft can skip. `still` and `silent` in the report are spans to answer for: a hold you meant, or a hole.
 6. Render at full quality: `render -q delivery -f 60 --video-frame-format png -o ../<name>.mp4`. Review it too; `ok` must be true.
-7. Give the user the video in each shape, `cover.png` and one to three sentences to post with it, and say for each shot what kind it is, so their notes can name one. Say which shot is the weakest, and what you measured but could not hear. For a product that is not theirs, say that the Film is unofficial.
+7. Give the user the video in each shape, `cover.png` and one to three sentences to post with it, followed by the `credit` that `film mix` prints under `music`, which its license requires, and the `terms` when they mean to show it elsewhere than on the web, and say for each shot what kind it is, so their notes can name one. Say which shot is the weakest, and what you measured but could not hear. For a product that is not theirs, say that the Film is unofficial.
 
 A note changes its shot alone: words, timing and motion in `film.mjs`, what the product does by recording that Plate again. Then render and look at the seams on both sides of it.

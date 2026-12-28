@@ -7,6 +7,7 @@
 //   cuetake-capture tree <app>  Prints the Accessibility tree of a running App, for writing a Scenario.
 //   cuetake-capture simulator   Reads a request line, then records a device of the iOS Simulator as `record` does Apps.
 //   cuetake-capture simulator-tree <device> <developer>  Prints the tree of the App in front on that device.
+//   cuetake-capture music <wav>  Prints the beats, bars, sections, singing and kind of sound heard in music.
 //
 // Coordinates: global points have a top-left origin on the primary display; the Desktop's own points
 // count from its top-left corner and play the role of CSS pixels; backing pixels are the Source's.
@@ -42,7 +43,10 @@ case "simulator":
   SimulatorRecorder.main()
 case "simulator-tree" where CommandLine.arguments.count == 4:
   MainActor.assumeIsolated { printSimulatorTree(CommandLine.arguments[2], CommandLine.arguments[3]) }
+case "music" where CommandLine.arguments.count == 3:
+  Task { await printMusic(CommandLine.arguments[2]) }
+  dispatchMain()
 default:
-  FileHandle.standardError.write("usage: cuetake-capture preflight | record | tree <app> | simulator | simulator-tree <device> <developer>\n".data(using: .utf8)!)
+  FileHandle.standardError.write("usage: cuetake-capture preflight | record | tree <app> | simulator | simulator-tree <device> <developer> | music <wav>\n".data(using: .utf8)!)
   exit(64)
 }

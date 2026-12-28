@@ -14,6 +14,12 @@ The music stepped down by the same amount in every band, bass included, which co
 
 The agent chose the music alone, though it cannot hear it, and the user first heard it in a finished Film, whose every cut was timed to it. `film audition` now writes an excerpt of each track worth considering, and the user picks before a shot is timed. The excerpts are equally loud, because the louder of two sounds better whatever it is, and each has the track's lift in it, where it has one, because that is what the Reveal or the payoff will lean on.
 
+An agent had no music to offer unless the user had a music skill, so `film find` searches two libraries whose licenses allow a promo video, `film fetch` downloads what was chosen, and `film fit` measures each track against the Film: whether it is long enough, where to start it so that a bar meets the turn, whether someone sings against the voice, what a phone loses of it. The measures rule tracks out and find the place to start; they do not tell which is good, which stays with the user's ear. cinetic's `sfx.mjs` gave the idea of placing the turn on a lift. CueTake ships no track and no list of tracks: a list goes stale, and the libraries' own data name the title, the length, the file and the license. `film mix` repeats the credit a track asks for, since that is due long after it was chosen.
+
+Mixkit's terms forbid mass downloads by script, so a search reads one page a word, five at most, and a fetch takes twelve tracks at most, each named. incompetech publishes its catalogue for programs to read.
+
+The bars of a track were a guess, right in 17 of 30 cuts of 15 loops whose first beat is known. macOS 27 has Music Understanding, which found it in 20; the helper of ADR 0009 asks it, so that no compiler is needed. In the 15 cuts where the two agreed they were right each time, so that is when `film beats` is `sure` of music that is no loop. Where they disagree macOS is believed, but not for sure; on other systems it stays a guess.
+
 ## Considered options
 
 - **Scripts in the skill's folder.** Rejected: the CLI is the only interface, and scripts there have no tests.
@@ -27,6 +33,11 @@ The agent chose the music alone, though it cannot hear it, and the user first he
 - **Doing it without FFmpeg**, as Render does. Rejected: HyperFrames already requires FFmpeg, so nobody who makes a Film lacks it.
 
 - **Naming the first beat of a bar in any music.** Rejected: of ten loops whose first beat is known, the beat was found in seven from the sound alone, and the bar in six, by where the harmony changes. Where the level changes, which was tried first, gave it in three: a part often enters on an upbeat. A loop, which lasts a whole number of bars, starts on one, so there the answer is `sure`; elsewhere it says that it guesses.
+
+- **A track is a loop when it lasts a whole number of bars.** Rejected: a minute cut from a song at 120 bpm does too, and was given a first bar 1.3 s off, for sure. It must also have a beat at its start.
+- **Openverse, FreePD and ccMixter as libraries.** Rejected: the first answers programs with a check for humans, the second has closed, and in the third the license of a remix rests on what was put into it.
+- **A model that judges whether music matches words**, as cinetic had its effects judged. Rejected: it needs Python and a large download, and the user hears the last two or three anyway.
+- **Generating music**, as HyperFrames and OpenMontage can. Rejected: nobody has heard it, and it needs an account or a model.
 
 ## Consequences
 
