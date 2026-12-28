@@ -107,7 +107,8 @@ A Look is a take's reusable styling, with the files it draws with. Looks are sav
   each Look runs. apply rewrites edit.json and copies files into styles/.
 film find searches Mixkit and incompetech for music that one to five words describe, a mood, a genre or an
   instrument each, and adds what it finds to tracks.json in <directory>, with the license of each. --bpm leaves
-  out other tempos where the library tells them. It downloads no music.
+  out other tempos where the library tells them. about is a track's genre, feel and instruments, note what its
+  composer says of it. It downloads no music.
 film fetch downloads tracks film find found, by id, 12 at most, and prints their files, licenses and the credit
   some need where the video is published.
 film fit tells how each piece of music suits a Film of --length seconds whose Reveal or payoff is at --hit, with

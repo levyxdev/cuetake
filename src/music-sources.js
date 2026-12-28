@@ -6,7 +6,8 @@ import { few, ffmpeg, lengthOf, run } from './ffmpeg.js';
  * Where a Film finds music it may use (ADR 0025): a search of public libraries, a few pages at a time, and the
  * download of the tracks chosen from it, each kept with its license and the credit it asks for. CueTake ships no
  * music and no list of it. A library is { name, hosts, search }: `search` takes the words asked for and gives
- * tracks { id, title, artist, about, bpm, length, page, url, license, terms, credit }, null for what it does not say.
+ * tracks { id, title, artist, about, note, bpm, length, page, url, license, terms, credit }, null for what it does not
+ * say; `about` is its genre, feel and instruments, `note` what its composer says it is for.
  */
 
 const AGENT = { 'User-Agent': 'cuetake' };
@@ -22,7 +23,7 @@ const secondsOf = parts => parts.reduce((sum, part) => sum * 60 + Number(part ??
 export function mixkitTracks(html, page) {
   const lists = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].flatMap(([, json]) => JSON.parse(json)['@graph'] ?? []);
   return lists.filter(item => item['@type'] === 'ItemList').flatMap(item => item.itemListElement).filter(item => item['@type'] === 'MusicRecording').map(track => ({
-    id: `mixkit-${track.url.match(/(\d+)\.mp3$/)?.[1]}`, title: track.name, artist: track.byArtist, about: track.genre, bpm: null,
+    id: `mixkit-${track.url.match(/(\d+)\.mp3$/)?.[1]}`, title: track.name, artist: track.byArtist, about: track.genre, note: null, bpm: null,
     length: secondsOf(track.duration.match(/PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/).slice(1)), page, url: track.url, license: track.license,
     terms: 'free in videos on the web and social media, ads included; not on TV or radio, in games or on discs', credit: null,
   }));
@@ -55,9 +56,9 @@ const incompetech = {
 export function incompetechTracks(pieces, genres, words) {
   const named = new Map(genres.map(({ id, genre }) => [String(id), genre]));
   return pieces.filter(piece => piece.url && /\/by\/4\.0/.test(piece.license)).sort((a, b) => b.uploaded.localeCompare(a.uploaded)).map(piece => {
-    const about = [named.get(String(piece.genre)), piece.feel, piece.instruments].filter(Boolean).join('; '), text = `${piece.title} ${about} ${piece.description}`.toLowerCase();
+    const about = [named.get(String(piece.genre)), piece.feel, piece.instruments].filter(Boolean).join('; '), text = `${piece.title} ${about} ${piece.description ?? ''}`.toLowerCase();
     return {
-      id: `incompetech-${piece.isrc}`, title: piece.title, artist: 'Kevin MacLeod', about, bpm: Number(piece.bpm) || null, length: secondsOf(piece.length.split(':')),
+      id: `incompetech-${piece.isrc}`, title: piece.title, artist: 'Kevin MacLeod', about, note: (piece.description ?? '').replace(/\s+/g, ' ').trim().slice(0, 300) || null, bpm: Number(piece.bpm) || null, length: secondsOf(piece.length.split(':')),
       page: 'https://incompetech.com/music/royalty-free/music.html', url: piece.url, license: piece.license, terms: 'free anywhere, with its credit where the video is published', credit: piece.credit,
       words: words.filter(word => new RegExp(`\\b${word.replace(/[^\p{L}\p{N}]/gu, '\\$&')}`, 'u').test(text)),
     };
@@ -95,10 +96,10 @@ export async function findMusic(words, out, { bpm, libraries = LIBRARIES } = {})
   const known = await readTracks(out);
   for (const { words: _, ...track } of tracks) known[track.id] = track;
   if (tracks.length) await writeTracks(out, known);
-  return { tracks: tracks.map(({ id, title, artist, about, bpm: tempo, length, words: carries, credit }) => ({ id, title, artist, about, bpm: tempo, length, words: carries, credit: Boolean(credit) })), ...(missing.length && { missing }) };
+  return { tracks: tracks.map(({ id, title, artist, about, note, bpm: tempo, length, words: carries, credit }) => ({ id, title, artist, about, note, bpm: tempo, length, words: carries, credit: Boolean(credit) })), ...(missing.length && { missing }) };
 }
 
-// The tag a downloaded track carries its terms and credit in, so that a copy under another name still tells them.
+// The tag a downloaded track carries its terms, credit and tempo in, so that a copy under another name still tells them.
 const NOTE = 'cuetake';
 /** Downloads one track to `file`, unless it is there. */
 async function download(track, file, libraries) {
@@ -106,12 +107,12 @@ async function download(track, file, libraries) {
   if (url.protocol !== 'https:' || !libraries.some(library => library.hosts.includes(url.host))) throw new Error(`${track.url} is not a file of a library film find knows`);
   if (await fs.stat(file).catch(() => null)) return;
   // Some of these servers send a few megabytes a minute.
-  const response = await ask(url, 240), part = `${file}.part`, tagged = `${file}.tagged`, { title, artist, terms, credit } = track;
+  const response = await ask(url, 240), part = `${file}.part`, tagged = `${file}.tagged`, { title, artist, terms, credit, bpm } = track;
   if (!response) throw new Error(`it is gone from ${url.host}`);
   try {
     await fs.writeFile(part, Buffer.from(await response.arrayBuffer()));
     if (!(await lengthOf(part).catch(() => 0) > 0)) throw new Error(`${url} is not a sound`);
-    await ffmpeg('-i', part, '-map', '0:a', '-c', 'copy', '-metadata', `${NOTE}=${JSON.stringify({ title, artist, terms, credit })}`, '-f', 'mp3', tagged);
+    await ffmpeg('-i', part, '-map', '0:a', '-c', 'copy', '-metadata', `${NOTE}=${JSON.stringify({ title, artist, terms, credit, bpm })}`, '-f', 'mp3', tagged);
     await fs.rename(tagged, file);
   } finally { await Promise.all([part, tagged].map(path => fs.rm(path, { force: true }))); }
 }
@@ -131,7 +132,7 @@ export async function fetchMusic(ids, out, { libraries = LIBRARIES } = {}) {
   return { tracks: fetched, ...(failed.length && { failed }) };
 }
 
-/** What `file`, music that fetchMusic brought, carries of its library: { title, artist, terms, credit }, wherever it was moved; null for other music. */
+/** What `file`, music that fetchMusic brought, carries of its library: { title, artist, terms, credit, bpm }, wherever it was moved; null for other music. */
 export async function trackOf(file) {
   const { format: { tags = {} } } = JSON.parse((await run('ffprobe', ['-v', 'error', '-show_entries', 'format_tags', '-of', 'json', file])).out);
   return tags[NOTE] ? JSON.parse(tags[NOTE]) : null;

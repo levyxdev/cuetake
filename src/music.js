@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, parse, resolve } from 'node:path';
 import { askHelper } from './app-capture.js';
+import { trackOf } from './music-sources.js';
 import { LOUDNESS, PEAK, STEREO, few, ffmpeg, fixed, loudnessOf, run, samplesOf } from './ffmpeg.js';
 
 /**
@@ -85,7 +86,7 @@ function barOf(bars, first, beat) {
  * a piece that lasts a whole number of bars and has a beat at its start, unless macOS hears a bar start elsewhere.
  */
 async function listen(file, listener = heardByMac) {
-  const [{ looks, levels, rises }, mac] = await Promise.all([heardIn(file), listener(file)]);
+  const [{ looks, levels, rises }, mac, track] = await Promise.all([heardIn(file), listener(file), trackOf(file)]);
   if (looks * LOOK < 8) throw new Error(`${file} is too short to hear a tempo in: give at least 8 s of music`);
   const rise = Float32Array.from({ length: looks }, (_, i) => Math.min(30, rises[0][i] + rises[1][i] + rises[2][i]));
   const mean = rise.reduce((a, b) => a + b, 0) / looks, onsets = rise.map(v => v - mean);
@@ -103,7 +104,8 @@ async function listen(file, listener = heardByMac) {
   };
   const best = (values, score) => values.reduce((top, value) => { const n = score(value); return n > top.n ? { value, n } : top; }, { n: -Infinity }).value;
   const spread = (from, to, count) => Array.from({ length: count + 1 }, (_, i) => from + (to - from) * i / count);
-  const rough = best(spread(66, 190, 496), bpm => repeats(60 / bpm));
+  // A shuffle repeats every three quarters of its beat too, so where its composer tells the tempo, it is looked for there.
+  const told = track?.bpm, rough = best(told ? spread(told * 0.98, told * 1.02, 40) : spread(66, 190, 496), bpm => repeats(60 / bpm));
   // The beat's rate and its double, heard over the whole piece, give it to a few hundredths of a beat a minute.
   const pulse = bpm => [1, 2].reduce((sum, times) => {
     const turn = 2 * Math.PI * bpm * times / 60 * LOOK;

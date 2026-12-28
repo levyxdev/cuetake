@@ -179,8 +179,8 @@ export async function filmMix(cuesFile, out, { fade } = {}) {
     await fs.writeFile(sumFile, Buffer.from(sum.buffer));
     const mix = join(work, 'mix.wav');
     await ffmpeg('-f', 'f32le', '-ar', String(SAMPLE_RATE), '-ac', '2', '-i', sumFile, '-c:a', 'pcm_f32le', mix);
-    const track = await trackOf(resolve(dirname(cuesFile), film.music.file));
-    return { ...await filmMaster(mix, out, { fade }), duration, music: track ?? { unknown: 'film fetch did not bring this music: find out whose it is, and what its license asks for' }, ...(lines && { lines }), cues: laid, ...(cues.length && { lostOnPhone }) };
+    const { bpm: _, ...track } = await trackOf(resolve(dirname(cuesFile), film.music.file)) ?? { unknown: 'film fetch did not bring this music: find out whose it is, and what its license asks for' };
+    return { ...await filmMaster(mix, out, { fade }), duration, music: track, ...(lines && { lines }), cues: laid, ...(cues.length && { lostOnPhone }) };
   } finally { await fs.rm(work, { recursive: true, force: true }); }
 }
 
