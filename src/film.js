@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { LOUDNESS, PEAK, SAMPLE_RATE, STEREO, few, ffmpeg, fixed, lengthOf, loudnessOf, meanOf, run, samplesOf } from './ffmpeg.js';
 import { trackOf } from './music-sources.js';
 import { lineProblems } from './narration.js';
@@ -142,7 +142,7 @@ function overOnPhone(effect, gain, from, rest) {
  * quieter, so that an effect in a silence is not lost. Under a Line the music counts as `duck` dB lower in every
  * band, so that the bass left there makes no effect louder. `cues` tells what each was given and the Lines it is
  * over, and `lostOnPhone` the ones a phone's speaker does not let through; `music` what the library the track was
- * fetched from asks for.
+ * fetched from asks for, or that nobody noted it.
  */
 export async function filmMix(cuesFile, out, { fade } = {}) {
   const film = await readCues(cuesFile), { duration, voice, cues = [] } = film;
@@ -179,8 +179,8 @@ export async function filmMix(cuesFile, out, { fade } = {}) {
     await fs.writeFile(sumFile, Buffer.from(sum.buffer));
     const mix = join(work, 'mix.wav');
     await ffmpeg('-f', 'f32le', '-ar', String(SAMPLE_RATE), '-ac', '2', '-i', sumFile, '-c:a', 'pcm_f32le', mix);
-    const track = resolve(dirname(cuesFile), film.music.file), { title, artist, terms, credit } = await trackOf(dirname(track), basename(track)) ?? {};
-    return { ...await filmMaster(mix, out, { fade }), duration, ...(title && { music: { title, artist, terms, credit } }), ...(lines && { lines }), cues: laid, ...(cues.length && { lostOnPhone }) };
+    const track = await trackOf(resolve(dirname(cuesFile), film.music.file));
+    return { ...await filmMaster(mix, out, { fade }), duration, music: track ?? { unknown: 'film fetch did not bring this music: find out whose it is, and what its license asks for' }, ...(lines && { lines }), cues: laid, ...(cues.length && { lostOnPhone }) };
   } finally { await fs.rm(work, { recursive: true, force: true }); }
 }
 

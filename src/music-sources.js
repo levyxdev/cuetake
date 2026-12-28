@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import { join } from 'node:path';
-import { few, lengthOf } from './ffmpeg.js';
+import { few, ffmpeg, lengthOf, run } from './ffmpeg.js';
 
 /**
  * Where a Film finds music it may use (ADR 0025): a search of public libraries, a few pages at a time, and the
@@ -93,24 +93,27 @@ export async function findMusic(words, out, { bpm, libraries = LIBRARIES } = {})
   const tracks = answers.flatMap(answer => answer.tracks), missing = answers.flatMap(answer => answer.missing ?? []);
   if (missing.length === libraries.length) throw new Error(`No library answered. ${missing.join('; ')}`);
   const known = await readTracks(out);
-  for (const { words: _, ...track } of tracks) known[track.id] = { ...track, ...(known[track.id]?.file && { file: known[track.id].file }) };
+  for (const { words: _, ...track } of tracks) known[track.id] = track;
   if (tracks.length) await writeTracks(out, known);
   return { tracks: tracks.map(({ id, title, artist, about, bpm: tempo, length, words: carries, credit }) => ({ id, title, artist, about, bpm: tempo, length, words: carries, credit: Boolean(credit) })), ...(missing.length && { missing }) };
 }
 
+// The tag a downloaded track carries its terms and credit in, so that a copy under another name still tells them.
+const NOTE = 'cuetake';
 /** Downloads one track to `file`, unless it is there. */
 async function download(track, file, libraries) {
   const url = new URL(track.url);
   if (url.protocol !== 'https:' || !libraries.some(library => library.hosts.includes(url.host))) throw new Error(`${track.url} is not a file of a library film find knows`);
   if (await fs.stat(file).catch(() => null)) return;
   // Some of these servers send a few megabytes a minute.
-  const response = await ask(url, 240), part = `${file}.part`;
+  const response = await ask(url, 240), part = `${file}.part`, tagged = `${file}.tagged`, { title, artist, terms, credit } = track;
   if (!response) throw new Error(`it is gone from ${url.host}`);
   try {
     await fs.writeFile(part, Buffer.from(await response.arrayBuffer()));
     if (!(await lengthOf(part).catch(() => 0) > 0)) throw new Error(`${url} is not a sound`);
-    await fs.rename(part, file);
-  } finally { await fs.rm(part, { force: true }); }
+    await ffmpeg('-i', part, '-map', '0:a', '-c', 'copy', '-metadata', `${NOTE}=${JSON.stringify({ title, artist, terms, credit })}`, '-f', 'mp3', tagged);
+    await fs.rename(tagged, file);
+  } finally { await Promise.all([part, tagged].map(path => fs.rm(path, { force: true }))); }
 }
 
 /** Downloads tracks that findMusic found into `out`, and tells each one's file, license and credit; `failed` names those that did not arrive. */
@@ -121,16 +124,15 @@ export async function fetchMusic(ids, out, { libraries = LIBRARIES } = {}) {
   const failed = [], fetched = (await few(ids.map(id => async () => {
     const track = tracks[id], name = `${track.title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '')}-${id.replace(/[^\w-]/g, '')}.mp3`;
     try { await download(track, join(out, name), libraries); } catch (error) { failed.push(`${id}: ${error.message}`); return null; }
-    track.file = name;
     const { title, artist, license, terms, credit } = track;
     return { file: join(out, name), title, artist, license, terms, credit };
   }))).filter(Boolean);
   if (!fetched.length) throw new Error(`No track arrived. ${failed.join('; ')}`);
-  await writeTracks(out, tracks);
   return { tracks: fetched, ...(failed.length && { failed }) };
 }
 
-/** What findMusic noted of the music at `file`, when it was fetched into its folder; null otherwise. */
-export async function trackOf(folder, name) {
-  return Object.values(await readTracks(folder)).find(track => track.file === name) ?? null;
+/** What `file`, music that fetchMusic brought, carries of its library: { title, artist, terms, credit }, wherever it was moved; null for other music. */
+export async function trackOf(file) {
+  const { format: { tags = {} } } = JSON.parse((await run('ffprobe', ['-v', 'error', '-show_entries', 'format_tags', '-of', 'json', file])).out);
+  return tags[NOTE] ? JSON.parse(tags[NOTE]) : null;
 }

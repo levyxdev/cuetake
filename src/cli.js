@@ -46,7 +46,7 @@ const help = `CueTake ${pkg.version} — browser demos directed by code
   cuetake film find <word>... --out <directory> [--bpm <from>-<to>]
   cuetake film fetch <id>... --out <directory>
   cuetake film fit <music>... --length <seconds> --hit <seconds> [--voice]
-  cuetake film audition <music>... --out <directory> [--seconds <seconds>]
+  cuetake film audition <music>... --length <seconds> --hit <seconds> --out <directory> [--voice] [--seconds <seconds>]
   cuetake film beats <music>
   cuetake film mix <cues.json> --out <mix.wav> [--fade <seconds>]
   cuetake film voice <cues.json> --out <voice.wav>
@@ -112,12 +112,13 @@ film fetch downloads tracks film find found, by id, 12 at most, and prints their
   some need where the video is published.
 film fit tells how each piece of music suits a Film of --length seconds whose Reveal or payoff is at --hit, with
   --voice when someone speaks in it, the best first: from, the second of the track to start at so that a bar meets
-  the turn, and its lift there, in dB; onsets, the notes and hits a second; onPhone, the LU a phone's speaker
-  loses; sung, the seconds someone sings, and sounds, what is heard, both as macOS tells them; and problems.
+  the turn; its lift there, in dB; held, how many dB the music before the turn is under what follows; onsets, the
+  notes and hits a second; onPhone, the LU a phone's speaker loses; sung, the seconds someone sings, and sounds,
+  what is heard, both as macOS tells them; problems; and unchecked, what it could not tell and someone must listen for.
 film audition writes an excerpt of each piece of music, for the user to choose a Film's music by ear: a-<name>.m4a,
-  b-<name>.m4a and so on, 15 seconds each unless --seconds says, all equally loud. Each starts on a bar, where the
-  music is held back before it lifts, or at its start when it lifts nowhere. It prints the second of the track each
-  is from, its bpm and its lift, in dB, 0 for none.
+  b-<name>.m4a and so on, 15 seconds each unless --seconds says, all equally loud. Each is what the Film would
+  play around its turn, placed as film fit does. It prints turn, the second of the excerpt the turn is at, the second
+  of the track the Film starts from, its lift there, in dB, and its bpm.
 film beats prints the clock of music with a steady tempo: bpm, beat and firstBar in seconds, the level of each bar
   of four beats under the loudest, changes, where the music changes most, and sections, where macOS 27 hears its
   parts start. sure is true for a loop, which starts on the first beat of a bar, and where CueTake and macOS 27
@@ -127,7 +128,8 @@ film mix writes a Film's whole sound: its music and voice, as film music and fil
   loudest there with meet: "peak", its peak over dB, 11 by default, above the music at that moment. The result is
   mastered as film master does. It prints the gain each cue got, the Lines it sounds over, and lostOnPhone: the
   cues that a phone's speaker, one channel without lows, leaves under the music and voice, and by how many dB.
-  For music film fetch downloaded, music tells its terms and the credit to publish with the video.
+  For music film fetch downloaded, under whatever name, music tells its terms and the credit to publish with the
+  video; for other music it says that they are unknown.
 film voice lays a Film's Narration out as the cue list's voice says: { file, starts, gain, duck }, the file a
   Narration relative to the cue list, starts the second each Line starts at, by its id. Lines may not overlap.
 film music cuts and shapes a Film's music as the cue list's music says: { file, from, gain, parts }, the file
@@ -188,7 +190,7 @@ try {
   else if (command === 'film' && target === 'find' && positionals[2] && values.out) print(await findMusic(positionals.slice(2), values.out, { bpm: tempos(values.bpm) }));
   else if (command === 'film' && target === 'fetch' && positionals[2] && values.out) print(await fetchMusic(positionals.slice(2), values.out));
   else if (command === 'film' && target === 'fit' && positionals[2]) print(await filmFit(positionals.slice(2), { length: Number(values.length), hit: Number(values.hit), voice: values.voice }));
-  else if (command === 'film' && target === 'audition' && positionals[2] && values.out) print(await filmAudition(positionals.slice(2), values.out, { seconds: values.seconds === undefined ? undefined : Number(values.seconds) }));
+  else if (command === 'film' && target === 'audition' && positionals[2] && values.out) print(await filmAudition(positionals.slice(2), values.out, { length: Number(values.length), hit: Number(values.hit), voice: values.voice, seconds: values.seconds === undefined ? undefined : Number(values.seconds) }));
   else if (command === 'film' && target === 'beats' && positionals[2]) print(await filmBeats(positionals[2]));
   else if (command === 'film' && target === 'mix' && positionals[2] && values.out) print(await filmMix(positionals[2], values.out, { fade: values.fade === undefined ? undefined : Number(values.fade) }));
   else if (command === 'film' && target === 'voice' && positionals[2] && values.out) print(await filmVoice(positionals[2], values.out));

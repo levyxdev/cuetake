@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { filmMaster, filmMix, filmMusic, filmVoice, musicFilter, reviewFilm, sheetGrid } from '../src/film.js';
 import { filmAudition, filmBeats, filmFit } from '../src/music.js';
-import { fetchMusic, findMusic, incompetechTracks, mixkitTracks } from '../src/music-sources.js';
+import { fetchMusic, findMusic, incompetechTracks, mixkitTracks, trackOf } from '../src/music-sources.js';
 
 // FFmpeg runs many times in one test, and slowly on a busy machine.
 setDefaultTimeout(60_000);
@@ -51,28 +51,27 @@ withFfmpeg('music jumps to another second of its track where a part says', async
   expect(level(out, 4.6)).toBeGreaterThan(-20);
 });
 
-withFfmpeg('tracks to choose from are heard equally loud, each around its lift', async () => {
-  // Kicks at 120 bpm under a tone. The first track rises at 20 s; the second is far quieter, and shorter than an excerpt.
+withFfmpeg('tracks to choose from are heard equally loud, each where the Film would play it', async () => {
+  // Kicks at 120 bpm under a tone. The first track rises at 20 s; the second is far quieter, and shorter than the Film.
   const track = (name, seconds, gain, tone) => ffmpeg('-f', 'lavfi', '-i', `aevalsrc='${gain}*(sin(2*PI*60*t)*exp(-30*mod(t,0.5))+${tone}*sin(2*PI*440*t))':d=${seconds}:s=48000`, join(dir, name));
   track('rises.wav', 40, 0.4, '(0.05+0.8*gte(t,20))');
   track('quiet.wav', 9, 0.02, '0.8');
-  const out = join(dir, 'audition'), { loudness, tracks } = await filmAudition([join(dir, 'rises.wav'), join(dir, 'quiet.wav')], out, { seconds: 12 });
+  const film = { length: 25, hit: 15, listener: deaf }, out = join(dir, 'audition'), { loudness, tracks } = await filmAudition([join(dir, 'rises.wav'), join(dir, 'quiet.wav')], out, { ...film, seconds: 12 });
   expect((await fs.readdir(out)).sort()).toEqual(['a-rises.m4a', 'b-quiet.m4a']);
   expect(tracks.map(({ letter, bpm }) => [letter, Math.round(bpm)])).toEqual([['A', 120], ['B', 120]]);
-  // It starts on the bar four seconds before the rise, which is then heard a third in.
-  expect(tracks[0].from).toBeCloseTo(16, 1);
+  // The Film starts five seconds into the track, so that its turn meets the rise, which the excerpt has a third in.
+  expect(tracks[0].from).toBeCloseTo(5, 1);
+  expect(tracks[0].turn).toBe(4);
+  expect((await filmFit([join(dir, 'rises.wav')], film)).tracks[0].from).toBe(tracks[0].from);
   expect(level(tracks[0].excerpt, 5)).toBeGreaterThan(level(tracks[0].excerpt, 2) + 10);
   expect(tracks[0].lift).toBeGreaterThan(10);
   expect(tracks[1]).toMatchObject({ from: 0, lift: 0 });
-  // A track as loud all through is heard from its start, not from wherever it is a little louder.
-  track('even.wav', 30, 0.4, '(0.5+0.03*gte(t,20))');
-  expect((await filmAudition([join(dir, 'even.wav')], join(dir, 'even'), { seconds: 12 })).tracks[0]).toMatchObject({ from: 0, lift: 0 });
   for (const { excerpt } of tracks) {
     const summary = ffmpeg('-i', excerpt, '-af', 'ebur128=peak=true:framelog=quiet', '-f', 'null', '-').split('Summary:').pop();
     expect(Math.abs(Number(summary.match(/I:\s+(-?[\d.]+) LUFS/)[1]) - loudness)).toBeLessThan(0.7);
     expect(Number(summary.match(/Peak:\s+(-?[\d.]+) dBFS/)[1])).toBeLessThan(-1);
   }
-  await expect(filmAudition([join(dir, 'quiet.wav')], out, { seconds: 2 })).rejects.toThrow('5 to 60 seconds');
+  await expect(filmAudition([join(dir, 'quiet.wav')], out, { ...film, seconds: 2 })).rejects.toThrow('5 to 60 seconds');
 });
 
 withFfmpeg('a voice is laid out by its Lines, and the music steps down under each', async () => {
@@ -183,18 +182,26 @@ withFfmpeg('the bars of a cut piece start where its harmony changes, not where a
 withFfmpeg('a track suits a Film when it is long enough, unsung under a voice, heard on a phone and lifts at the turn', async () => {
   // Kicks at 120 bpm under a chord, in whole bars; the first rises at 20 s, the second is bass alone, the third is shorter than the Film.
   const track = (name, seconds, sound) => { ffmpeg('-f', 'lavfi', '-i', `aevalsrc='0.4*sin(2*PI*60*t)*exp(-30*mod(t,0.5))+${sound}':d=${seconds}:s=48000`, join(dir, name)); return join(dir, name); };
-  const lifts = track('lifts.wav', 40, '0.3*sin(2*PI*440*t)*(0.1+0.9*gte(t,20))'), bass = track('low-bass.wav', 40, '0.3*sin(2*PI*50*t)'), short = track('short.wav', 12, '0.3*sin(2*PI*440*t)');
-  const { tracks } = await filmFit([short, bass, lifts], { length: 16, hit: 10, voice: true, listener: deaf });
+  const lifts = track('lifts.wav', 40, '0.3*sin(2*PI*440*t)*(0.35+0.65*gte(t,20))'), bass = track('low-bass.wav', 40, '0.3*sin(2*PI*50*t)'), short = track('short.wav', 12, '0.3*sin(2*PI*440*t)');
+  // Fainter before it rises than a voice leaves room for, wherever the Film starts.
+  const faint = join(dir, 'faint.wav');
+  ffmpeg('-i', lifts, '-t', '27', '-af', "volume='if(lt(t,20),0.1,1)':eval=frame", faint);
+  const { tracks } = await filmFit([short, bass, faint, lifts], { length: 16, hit: 10, voice: true, listener: deaf });
+  // What was not checked is said, not passed over: nobody listened for singing, nor heard the bars twice.
   expect(tracks[0]).toMatchObject({ track: lifts, from: expect.closeTo(10, 1), problems: [], sung: null });
-  expect(tracks[0].lift).toBeGreaterThan(6);
+  expect(tracks[0].unchecked.join()).toMatch(/sings/);
+  expect(tracks[0].lift).toBeGreaterThan(4);
   const problems = file => tracks.find(found => found.track === file).problems.join();
   expect(problems(bass)).toContain('on a phone');
   expect(problems(short)).toContain('less than the Film');
+  expect(problems(faint)).toContain('too quiet to stay with the voice');
 
-  const singer = { listener: async () => ({ sung: [[0, 14], [30, 40]], labels: [{ label: 'music' }, { label: 'choir' }] }) };
-  const suits = async voice => (await filmFit([lifts], { length: 16, hit: 10, voice, ...singer })).tracks[0];
-  expect(await suits(true)).toMatchObject({ sung: expect.closeTo(4, 1), sounds: ['choir'], problems: [expect.stringContaining('against the voice')] });
+  const singer = { listener: async () => ({ sung: [[0, 14], [30, 40]], labels: [{ label: 'music' }, { label: 'choir_singing' }] }) };
+  const suits = async (voice, heard = singer) => (await filmFit([lifts], { length: 16, hit: 10, voice, ...heard })).tracks[0];
+  expect(await suits(true)).toMatchObject({ sung: expect.closeTo(4, 1), sounds: ['choir_singing'], problems: [expect.stringContaining('against the voice')], unchecked: [] });
   expect((await suits(false)).problems).toEqual([]);
+  // A synthesizer that is a voice by one account and none by the other is for someone to listen to.
+  expect(await suits(true, { listener: async () => ({ sung: [[0, 40]], labels: [{ label: 'synthesizer' }] }) })).toMatchObject({ problems: [], unchecked: [expect.stringContaining('sings')] });
   await expect(filmFit([lifts], { length: 16, hit: 20, listener: deaf })).rejects.toThrow('--hit');
 });
 
@@ -220,12 +227,14 @@ withFfmpeg('music is found, downloaded with its license, and its credit comes ba
     expect(got.tracks).toEqual([{ file: join(out, 'song-one-one.mp3'), title: 'Song: one', artist: 'Ada', license: 'by', terms: 'free', credit: 'one by Ada' }]);
     expect(got.failed.sort()).toEqual([expect.stringContaining('away: '), expect.stringContaining('is not a sound')]);
     expect((await fs.readdir(out)).sort()).toEqual(['song-one-one.mp3', 'tracks.json']);
-    // Finding it again keeps what is known of the file.
-    await findMusic(['calm'], out, { libraries });
     await expect(fetchMusic(['three'], out, { libraries })).rejects.toThrow('film find first');
   } finally { globalThis.fetch = real; }
   const { music } = await filmMix(await write('credited.json', { duration: 3, music: { file: 'music/song-one-one.mp3' } }), join(dir, 'credited.wav'));
   expect(music).toEqual({ title: 'Song: one', artist: 'Ada', terms: 'free', credit: 'one by Ada' });
+  // The credit goes with the file, and music without one says so.
+  await fs.copyFile(join(out, 'song-one-one.mp3'), join(dir, 'renamed.mp3'));
+  expect(await trackOf(join(dir, 'renamed.mp3'))).toEqual(music);
+  expect((await filmMix(await write('unknown.json', { duration: 3, music: { file: 'served.mp3' } }), join(dir, 'unknown.wav'))).music).toEqual({ unknown: expect.stringContaining('license') });
 });
 
 withFfmpeg('a mix lays each effect on its moment, a margin over the music, and is mastered', async () => {

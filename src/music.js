@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, parse, resolve } from 'node:path';
 import { askHelper } from './app-capture.js';
-import { LOUDNESS, PEAK, STEREO, few, ffmpeg, fixed, lengthOf, loudnessOf, meanOf, run, samplesOf } from './ffmpeg.js';
+import { LOUDNESS, PEAK, STEREO, few, ffmpeg, fixed, loudnessOf, run, samplesOf } from './ffmpeg.js';
 
 /**
  * Listening to music for a Film (ADR 0025), since the agent that chooses it cannot hear it: the beat and the bars
@@ -169,85 +169,93 @@ export async function filmBeats(file, { listener } = {}) {
 
 // What a phone's speaker plays of music: both channels as one, without lows or the highest highs.
 const PHONE = 'aformat=channel_layouts=stereo,pan=stereo|c0=0.5*c0+0.5*c1|c1=0.5*c0+0.5*c1,highpass=f=280,highpass=f=280,lowpass=f=6400';
-// The least a track rises by, in dB, to be said to lift: every track is a little louder here than there.
-const LIFTS = 3;
 // What stops a track from suiting a Film: a beat steadier than this holds a cut, more loss than this, in LU, leaves a
 // phone little of it, and what is sung for longer than this, in seconds, is heard against the voice.
 const STEADY = 0.9, PHONE_LOSS = 9, SUNG = 1;
+// How many dB the music before the turn may be under the music after it. Further down it is not heard; under a voice,
+// which the music must keep near all along, less is too much already: raising it takes away the lift it was chosen for.
+const HELD = 22, HELD_UNDER_VOICE = 12;
+
+// What macOS calls a voice among the sounds it names.
+const VOICES = /^(speech|singing|choir_singing|rapping|humming|yodeling)$/;
+
+/**
+ * How `file` suits a Film of `length` seconds whose turn is at `hit`: what filmFit tells of it, with `rank`, which
+ * orders tracks with as many problems, and `seconds`, how long it lasts. The rank is after cinetic's `sfx.mjs fit`:
+ * a lift at the turn, music that is there under the whole Film, and an opening that is heard.
+ */
+async function suits(file, { length, hit, voice, listener }) {
+  const { bpm, beat, bars, sure, steady, onsets, length: seconds, mac } = await listen(file, listener), bar = 4 * beat, most = voice ? HELD_UNDER_VOICE : HELD;
+  // Of what is `floor` dB under the loudest bar, all counts as equally quiet, so that a rise out of silence is no lift.
+  const mean = (from, to, floor = -80) => { const part = bars.slice(Math.max(0, from), to); return part.length ? 10 * Math.log10(part.reduce((sum, { all }) => sum + 10 ** (Math.max(floor, all) / 10), 0) / part.length) : floor; };
+  const starts = bars.flatMap(({ t }, i) => {
+    const from = t - hit, first = i - Math.round(hit / bar), end = i + Math.max(1, Math.round((length - hit) / bar));
+    if (from < 0 || from + length > seconds) return [];
+    const lift = mean(i, i + 2) - mean(i - 2, i), held = mean(i, end) - mean(first, i);
+    // A part of the music that starts there is a turn of its own.
+    const section = mac?.sections?.some(([start]) => Math.abs(start - t) < beat) ? 2 : 0;
+    const rank = Math.min(mean(i, i + 2, -20) - mean(i - 2, i, -20), 12) + section + 1.5 * Math.min(0, mean(first, end) + 8) + 0.5 * Math.min(0, mean(first, first + 1) + HELD) + 1.5 * Math.min(0, most - held);
+    return [{ from: fixed(from), lift: fixed(lift, 1), held: fixed(held, 1), rank }];
+  });
+  const best = starts.reduce((top, start) => start.rank > top.rank ? start : top, { from: 0, lift: 0, held: 0, rank: -Infinity }), part = ['-ss', String(best.from), '-t', String(length)];
+  const open = await loudnessOf(file, part), small = await loudnessOf(file, part, PHONE), onPhone = open && small ? fixed(open.loudness - small.loudness, 1) : null;
+  const sung = mac?.sung ? fixed(mac.sung.reduce((sum, [start, end]) => sum + Math.max(0, Math.min(end, best.from + length) - Math.max(start, best.from)), 0), 1) : null;
+  // Where macOS hears singing comes and goes with a few milliseconds in some synthesizers, so its names for the sounds must tell of a voice too.
+  const voices = mac?.labels?.some(({ label }) => VOICES.test(label));
+  const problems = [
+    seconds < length && `lasts ${seconds} s, less than the Film`,
+    seconds >= length && !starts.length && 'is too short to have a bar at the turn: give the turn a part with from',
+    best.held > most && `plays ${best.held} dB lower before the turn than after it, too quiet to ${voice ? 'stay with the voice' : 'be heard'}`,
+    voice && sung > SUNG && voices && `someone sings for ${sung} s of it, against the voice`,
+    steady < STEADY && 'keeps no steady beat: time the Film by its sections, not by beats',
+    onPhone > PHONE_LOSS && `loses ${onPhone} LU on a phone, which plays none of its bass`,
+  ].filter(Boolean);
+  const unchecked = [
+    voice && sung === null && 'whether someone sings in it, which only macOS 27 tells',
+    voice && sung > SUNG && !voices && `whether someone sings for ${sung} s of it: macOS hears it one way and not another`,
+    !sure && starts.length && 'whether the turn meets the first beat of a bar: its bars are a guess',
+  ].filter(Boolean);
+  return { rank: best.rank, seconds, track: file, from: best.from, lift: best.lift, held: best.held, bpm, sure, onsets, onPhone, sung, ...(mac?.labels && { sounds: mac.labels.map(({ label }) => label).filter(label => label !== 'music').slice(0, 5) }), problems, unchecked };
+}
+function checkTurn({ length, hit }) {
+  if (!(length > 0 && hit > 0 && hit < length)) throw new Error('give --length, the seconds the Film lasts, and --hit, the second of its Reveal or payoff');
+}
 
 /**
  * How each of `files` suits a Film of `length` seconds whose turn, the Reveal or the payoff, is at `hit`, with a
  * `voice` or without: the ones with the fewest `problems` first, of those the ones that lift most there. `from` is the
- * second of the track to start at, so that its first beat of a bar, and the lift nearest to a real one, meets the turn.
+ * second of the track to start at, so that its first beat of a bar, and the lift nearest to a real one, meets the turn;
+ * `held` is how many dB the music before the turn is under the music after it, and `unchecked` what nobody has told.
  */
 export async function filmFit(files, { length, hit, voice = false, listener } = {}) {
-  if (!(length > 0 && hit > 0 && hit < length)) throw new Error('film fit needs --length, the seconds the Film lasts, and --hit, the second of its Reveal or payoff');
-  const tracks = await few(files.map(file => async () => {
-    const heard = await listen(file, listener), { bpm, beat, bars, sure, steady, onsets, mac } = heard, power = bar => 10 ** (Math.max(-20, bar.all) / 10);
-    const mean = (from, to) => { const part = bars.slice(Math.max(0, from), to); return part.length ? 10 * Math.log10(part.reduce((sum, bar) => sum + power(bar), 0) / part.length) : -20; };
-    const starts = bars.flatMap((bar, i) => {
-      const from = bar.t - hit;
-      if (from < 0 || from + length > heard.length) return [];
-      const lift = mean(i, i + 2) - mean(i - 2, i), body = mean(i - Math.round(hit / beat / 4), i + Math.round((length - hit) / beat / 4));
-      // A part that starts there is a turn of its own, and a stretch far under the rest of the track is thin for a whole Film.
-      const section = mac?.sections?.some(([start]) => Math.abs(start - bar.t) < beat) ? 2 : 0;
-      return [{ from: fixed(from), lift: fixed(lift, 1), rank: Math.min(lift, 12) + section + 1.5 * Math.min(0, body + 8) }];
-    });
-    const best = starts.reduce((top, start) => start.rank > top.rank ? start : top, { from: 0, lift: 0, rank: -Infinity }), part = ['-ss', String(best.from), '-t', String(length)];
-    const [open, small] = [await loudnessOf(file, part), await loudnessOf(file, part, PHONE)], onPhone = open && small ? fixed(open.loudness - small.loudness, 1) : null;
-    const sung = mac?.sung ? fixed(mac.sung.reduce((sum, [start, end]) => sum + Math.max(0, Math.min(end, best.from + length) - Math.max(start, best.from)), 0), 1) : null;
-    const problems = [
-      heard.length < length && `lasts ${heard.length} s, less than the Film`,
-      heard.length >= length && !starts.length && 'is too short to have a bar at the turn: give the turn a part with from',
-      voice && sung > SUNG && `someone sings for ${sung} s of it, against the voice`,
-      steady < STEADY && 'keeps no steady beat: time the Film by its sections, not by beats',
-      onPhone > PHONE_LOSS && `loses ${onPhone} LU on a phone, which plays none of its bass`,
-    ].filter(Boolean);
-    return { rank: best.rank, track: file, from: best.from, lift: best.lift, bpm, sure, onsets, onPhone, sung, ...(mac?.labels && { sounds: mac.labels.map(({ label }) => label).filter(label => label !== 'music').slice(0, 5) }), problems };
-  }));
-  return { tracks: tracks.sort((a, b) => a.problems.length - b.problems.length || b.rank - a.rank).map(({ rank: _, ...track }) => track) };
+  checkTurn({ length, hit });
+  const tracks = await few(files.map(file => () => suits(file, { length, hit, voice, listener })));
+  return { tracks: tracks.sort((a, b) => a.problems.length - b.problems.length || b.rank - a.rank).map(({ rank: _, seconds: __, ...track }) => track) };
 }
 
 /**
- * Where to hear `seconds` of a track from: the first beat of the bar whose first third is held back most against
- * the rest, `lift` dB under it. A track that lifts nowhere, or is no longer than that, is heard from its start.
+ * Writes `seconds` of each track to the folder `out`, for the user to choose the Film's music by ear: named by a
+ * letter, each where filmFit places it in the Film, the turn a third of the way in, so that what is heard is what the
+ * Film will play, and all equally loud, since the louder of two tracks sounds like the better.
  */
-async function liftIn(file, seconds) {
-  const { bpm, beat, firstBar, length } = await filmBeats(file), step = 0.1;
-  if (length <= seconds) return { bpm, from: 0, lift: 0 };
-  const samples = await samplesOf(file, HEARD_RATE, 1), size = Math.round(step * HEARD_RATE);
-  const powers = Array.from({ length: Math.floor(samples.length / size) }, (_, i) => meanOf(samples, i * size, (i + 1) * size) ** 2);
-  const mean = (from, to) => { const part = powers.slice(Math.round(from / step), Math.round(to / step)); return part.reduce((a, b) => a + b, 0) / Math.max(1, part.length); };
-  // Anything 20 dB under the track counts as equally quiet, so that a silence before its first note is no better than a held back part.
-  const floor = mean(0, length) / 100, third = seconds / 3;
-  let best = { from: firstBar, lift: LIFTS };
-  for (let from = firstBar; from + seconds <= length; from += 4 * beat) {
-    const lift = 10 * Math.log10(mean(from + third, from + seconds) / Math.max(floor, mean(from, from + third)));
-    if (lift > best.lift) best = { from, lift };
-  }
-  return { bpm, from: fixed(best.from), lift: best.lift > LIFTS ? fixed(best.lift, 1) : 0 };
-}
-
-/**
- * Writes `seconds` of each track to the folder `out`, for the user to choose the Film's music by ear: named by
- * a letter, each around its lift where it has one, and all equally loud, since the louder of two tracks sounds like the better.
- */
-export async function filmAudition(tracks, out, { seconds = 15 } = {}) {
+export async function filmAudition(files, out, { length, hit, voice = false, seconds = 15, listener } = {}) {
+  checkTurn({ length, hit });
   if (!(seconds >= 5 && seconds <= 60)) throw new Error('film audition plays 5 to 60 seconds of each track');
-  if (tracks.length > 26) throw new Error('film audition names tracks by a letter, so it takes 26 at most');
-  const heard = await few(tracks.map(file => async () => {
-    const { bpm, from, lift } = await liftIn(file, seconds), part = ['-ss', String(from), '-t', String(seconds)], level = await loudnessOf(file, part);
+  if (files.length > 26) throw new Error('film audition names tracks by a letter, so it takes 26 at most');
+  const heard = await few(files.map(file => async () => {
+    const { from, lift, bpm, seconds: lasts } = await suits(file, { length, hit, voice, listener });
+    const start = fixed(Math.max(0, Math.min(from + Math.max(0, Math.min(hit - seconds / 3, length - seconds)), lasts - seconds))), part = ['-ss', String(start), '-t', String(seconds)], level = await loudnessOf(file, part);
     if (!level) throw new Error(`${file} is silent`);
-    return { file, bpm, from, lift, part, ...level };
+    return { file, bpm, from, lift, start, plays: Math.min(seconds, lasts - start), part, ...level };
   }));
   // The loudness they all reach with a gain alone, their peaks under PEAK.
   const loudness = Math.min(LOUDNESS, ...heard.map(track => track.loudness - track.peak + PEAK));
   await fs.mkdir(out, { recursive: true });
   return {
-    loudness: fixed(loudness, 1), tracks: await few(heard.map(({ file, bpm, from, lift, part, loudness: own }, i) => async () => {
-      const letter = String.fromCharCode(97 + i), excerpt = join(resolve(out), `${letter}-${parse(file).name}.m4a`), length = Math.min(seconds, await lengthOf(file) - from);
-      await ffmpeg(...part, '-i', file, '-vn', '-af', `${STEREO},volume=${(loudness - own).toFixed(2)}dB,afade=t=in:d=0.02,afade=t=out:st=${fixed(length - 0.6)}:d=0.6`, '-c:a', 'aac', '-b:a', '192k', excerpt);
-      return { letter: letter.toUpperCase(), track: file, excerpt, from, lift, bpm };
+    loudness: fixed(loudness, 1), tracks: await few(heard.map(({ file, bpm, from, lift, start, plays, part, loudness: own }, i) => async () => {
+      const letter = String.fromCharCode(97 + i), excerpt = join(resolve(out), `${letter}-${parse(file).name}.m4a`);
+      await ffmpeg(...part, '-i', file, '-vn', '-af', `${STEREO},volume=${(loudness - own).toFixed(2)}dB,afade=t=in:d=0.02,afade=t=out:st=${fixed(plays - 0.6)}:d=0.6`, '-c:a', 'aac', '-b:a', '192k', excerpt);
+      return { letter: letter.toUpperCase(), track: file, excerpt, turn: fixed(from + hit - start, 2), from, lift, bpm };
     })),
   };
 }
