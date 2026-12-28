@@ -10,7 +10,7 @@ You direct the story; CueTake captures a browser page, a desktop App on macOS or
 
 | Read | When |
 | --- | --- |
-| [film.md](film.md) | making a Film, or animating or cutting footage |
+| [film.md](film.md) | making a Film, or animating or cutting footage; it says when to read [film-picture.md](film-picture.md), [film-footage.md](film-footage.md) and [film-sound.md](film-sound.md) |
 | [scenarios.md](scenarios.md) and [directing.md](directing.md) | writing a Scenario |
 | [rehearsing.md](rehearsing.md) | writing or repairing a Scenario of a web page, or a Take failed |
 | [apps.md](apps.md) | the Scenario records a desktop App, or an iOS App in the Simulator |
