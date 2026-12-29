@@ -71,10 +71,12 @@ Read [film-footage.md](film-footage.md). Record only what has to move as the rea
 
 `cuetake film review draft.mp4 --cues film/cues.json` lays out a frame every half beat, a strip across each seam and the cover, and measures length, loudness and still spans. Look at every sheet, twice, for two different things:
 
-1. **Is it good?** Give the sheets, and the voice's words with their seconds, to an agent that has seen nothing of the Film, and ask where it would swipe away, what repeats, and what it would tell a friend. Add your own weakest shot. For each stretch named, first play the Film without it: when the story still holds, it stays out. Otherwise stage it again with another picture, a new framing or another event; new colors, sizes and timing leave a weak shot weak. A Film that gets shorter here gets better.
+1. **Is it good?** Give the sheets, and the voice's words with their seconds, to an agent that has seen nothing of the Film, and ask where it would swipe away, what repeats, and what it would tell a friend. Stills make a tense move look like a hold, so add a strip of ten frames a second for each fast or suspenseful moment. Add your own weakest shot. For each stretch named, first play the Film without it: when the story still holds, it stays out. Otherwise stage it again with another picture, a new framing or another event; new colors, sizes and timing leave a weak shot weak. A Film that gets shorter here gets better.
 2. **Is it right?** What is covered, cut off, soft, unreadable at the size of a phone, or shown for less time than it takes to read; a stray edge or a flash inside a seam; a word the music hides.
 
-**Done when** every stretch named is out or staged anew, a new stranger names no stretch you know of, and nothing on the second list is left.
+A stranger always names something. Show the new cut to two others: what both name is still weak; what only one names is taste.
+
+**Done when** no stretch is named by both, or the only one left is there because the user asked for it, and nothing on the second list is left.
 
 ## 8. Hand it over
 
