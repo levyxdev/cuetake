@@ -49,6 +49,7 @@ Everything is timed in beats of the music. `cuetake film beats <music>` gives th
 - **Before, during, after.** The target is in the frame 0.3 to 0.5 s before the press, with the Cursor on it; it changes on the press; the result holds long enough to be seen as a result.
 - **Neighboring shots differ** in size, in place or in ground, and share one thing the eye can hold on to.
 - **Text to read is at least 40 px** in a frame 1080 px wide and 30 px in one 1920 px wide, measured after every zoom. A shot of a whole App shows its shape: what must be read there stands large beside it, or as the panel enlarged.
+- **The end card** stays for its reading time and a second more, and something of the Film still moves on it: viewers leave a still one.
 - **The product's own words** (a button's label, a result) say what they can; yours are for what they leave out.
 
 **One stage, one camera.** Put the Plates, the words and the cut-outs in one layer the size of the page, in the page's CSS pixels, so a Mark's box divided by the Plate's scale is a place on it, and move the camera by moving that layer. Shots on the same page then need no cut, and words lie beside what they name:
