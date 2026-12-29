@@ -8,6 +8,14 @@
 
 The product shows its own pixels in all three: it is moved and cut, never redrawn.
 
+**A panel alone, on nothing**, to move over a picture of your own: in a Scenario's `prepare`, hide what is not the panel, clear the grounds behind it, and take it at `capture.resolutionScale`, once for each state the shot shows.
+
+```js
+const style = await page.addStyleTag({ content: 'html, body { background: none !important } .stage { visibility: hidden }' });
+await page.screenshot({ path: '/absolute/path/panel.png', omitBackground: true, clip: { x: 960, y: 60, width: 320, height: 660 } });
+await style.evaluate(e => e.remove());
+```
+
 ## A Plate
 
 One short Scenario per shot, so one shot can be recorded again alone; actions that build on each other on one page stay together. Rehearse and record each as [SKILL.md](SKILL.md) says, with a plate Look, which draws the page and the Cursor alone, filling the Final, with the camera still:

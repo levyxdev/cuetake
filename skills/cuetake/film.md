@@ -41,7 +41,7 @@ A row that fails goes, or is drawn again. If all three fail, go back to the prod
 
 **The words**, every one in order, shown and spoken, in the viewer's language and as they would say it to a friend. Someone with something to lose tells it better than a narrator who explains. The screen holds the facts; a voice, if there is one, holds the reaction to them. The word that turns a line comes last, so the picture can turn on it. Cut a line that a competitor could use unchanged, and one that says what the picture shows. A voice reads about 5 Chinese characters or 2.5 English words a second, and rests a third of the time.
 
-**The board** is the whole Film as a sheet, one still per shot in order, made as the stills of step 2 were, with each shot's words on or under it. Note beside each what the viewer has after it that they had not before. A shot with nothing beside it goes, or gives its fact to a neighbor.
+**The board** is the whole Film as a sheet, one still per shot in order, made as the stills of step 2 were, with each shot's words on or under it. Look at it at the width the viewer will have, a phone's for a feed: a change that cannot be seen there cannot carry a shot. Note beside each what the viewer has after it that they had not before. A shot with nothing beside it goes, or gives its fact to a neighbor.
 
 Then give the sheet and the words, with no explanation, to an agent that knows nothing of the product. Ask what the product is, what happens, where it would have swiped away, and what it would tell a friend about it tomorrow. Its answers are about the story, and here the story still costs nothing to change: change it, and ask another stranger.
 
@@ -65,7 +65,7 @@ Read [film-footage.md](film-footage.md). Record only what has to move as the rea
 
 [film-picture.md](film-picture.md) and [film-sound.md](film-sound.md). Everything visible comes from the product, its colors, faces, shapes and art, and everything timed comes from one clock.
 
-**Done when** `npx -y hyperframes@<version> check --json` has no errors and a draft plays from start to end: `render -q draft -f 30 --no-best-effort`, which fails where a clip is missing instead of leaving it out.
+**Done when** `npx -y hyperframes@<version> check --json` has no errors, every line it calls unread has the time or is there for its shape alone, and a draft plays from start to end: `render -q draft -f 30 --no-best-effort`, which fails where a clip is missing instead of leaving it out.
 
 ## 7. Watch it, and make the weakest part again
 
