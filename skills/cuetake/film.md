@@ -31,7 +31,7 @@ Think of three routes that differ in what the viewer *watches*, since three capt
 - With the words covered, does something happen, and can you tell what?
 - With a competitor's name on it, does it fall apart?
 - What does the middle do that the opening has not done already?
-- At the size of a thumbnail, would the first frame stop you?
+- Would the first two seconds stop you, small and without a word of set-up? They stop people when something is already going wrong, or is about to.
 
 A row that fails goes, or is drawn again. If all three fail, go back to the product. Give the user the sheet with your pick first when they are there to choose; when they said to just make it, take your pick.
 
@@ -71,10 +71,10 @@ Read [film-footage.md](film-footage.md). Record only what has to move as the rea
 
 `cuetake film review draft.mp4 --cues film/cues.json` lays out a frame every half beat, a strip across each seam and the cover, and measures length, loudness and still spans. Look at every sheet, twice, for two different things:
 
-1. **Is it good?** Hold it against the bar, shot by shot, and against the board. Name the weakest shot and stage it again with another picture: a new framing, another event, or gone. New colors, sizes and timing leave a weak shot weak.
+1. **Is it good?** Give the sheets, and the voice's words with their seconds, to an agent that has seen nothing of the Film, and ask where it would swipe away, what repeats, and what it would tell a friend. Add your own weakest shot. For each stretch named, first play the Film without it: when the story still holds, it stays out. Otherwise stage it again with another picture, a new framing or another event; new colors, sizes and timing leave a weak shot weak. A Film that gets shorter here gets better.
 2. **Is it right?** What is covered, cut off, soft, unreadable at the size of a phone, or shown for less time than it takes to read; a stray edge or a flash inside a seam; a word the music hides.
 
-**Done when** the weakest shot was made again and you would keep each of the others, and nothing on the second list is left.
+**Done when** every stretch named is out or staged anew, a new stranger names no stretch you know of, and nothing on the second list is left.
 
 ## 8. Hand it over
 
