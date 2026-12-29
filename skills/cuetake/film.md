@@ -2,7 +2,7 @@
 
 A Film makes someone want a product, in 15 to 60 seconds: the real product on screen, with animation, type, music, sound effects and, where it helps, a voice. A demo shows how something is done. CueTake records the footage and makes the sound; [HyperFrames](https://hyperframes.heygen.com) (HTML and GSAP, rendered to MP4) draws the picture.
 
-You are the director. The steps put the decisions that make a Film good before the work that makes it expensive: once footage is recorded, only the surface still changes, and a weak idea with every flaw fixed is a weak Film. Take each step to its **Done when** before you open the next; steps 4 and 5 have guides of their own, read when you get there.
+You are the director. The steps put the decisions that make a Film good before the work that makes it expensive: once footage is recorded, only the surface still changes, and a weak idea with every flaw fixed is a weak Film. Take each step to its **Done when** before you open the next; steps 4 to 6 have guides of their own, read when you get there.
 
 When only a part is asked for (one shot, a recut, new music), go straight to its step.
 
@@ -41,25 +41,33 @@ A row that fails goes, or is drawn again. If all three fail, go back to the prod
 
 **The words**, every one in order, shown and spoken, in the viewer's language and as they would say it to a friend. Someone with something to lose tells it better than a narrator who explains. The screen holds the facts; a voice, if there is one, holds the reaction to them. The word that turns a line comes last, so the picture can turn on it. Cut a line that a competitor could use unchanged, and one that says what the picture shows. A voice reads about 5 Chinese characters or 2.5 English words a second, and rests a third of the time.
 
-**The board** is the whole Film before any footage: the real page of step 5, on its clock, with screenshots standing in where footage will go. Read [film-picture.md](film-picture.md) to build it and [film-sound.md](film-sound.md) for the voice and the music, which set its times, so choose them now; the user hears them before you go on, unless they said to just make it. Lay the board out as a sheet with one still per shot, in order, and note beside each what the viewer has after it that they had not before. Render the two seconds everything depends on, in motion.
+**The board** is the whole Film as a sheet, one still per shot in order, made as the stills of step 2 were, with each shot's words on or under it. Note beside each what the viewer has after it that they had not before. A shot with nothing beside it goes, or gives its fact to a neighbor.
 
-Then give the sheet and the words, with no explanation, to an agent that knows nothing of the product. Ask what the product is, what happens, where it would have swiped away, and what it would tell a friend about it tomorrow. Its answers are about the story, and here the story can still change.
+Then give the sheet and the words, with no explanation, to an agent that knows nothing of the product. Ask what the product is, what happens, where it would have swiped away, and what it would tell a friend about it tomorrow. Its answers are about the story, and here the story still costs nothing to change: change it, and ask another stranger.
 
-**Done when** its retelling has your idea in it, every shot has something noted beside it, and those two seconds are worth watching twice.
+**Done when** a stranger's retelling has your idea in it, and every shot has something noted beside it.
 
-## 4. Record the footage
+## 4. Give it a voice, music and time
+
+Read [film-sound.md](film-sound.md): voice the words that passed, choose the music, and let the two set the seconds of each shot. The user hears both before you go on, unless they said to just make it.
+
+Then prove the two or three seconds everything depends on, in motion, with [film-picture.md](film-picture.md). Where they are the product's own movement, record that shot first, roughly. When they fall flat, no other shot will save the Film: stage them another way.
+
+**Done when** each shot has its seconds, and those moments are worth watching twice.
+
+## 5. Record the footage
 
 Read [film-footage.md](film-footage.md). Record only what has to move as the real product moves; a panel or a page that holds still is a sharp screenshot, moved in the picture. Record each shot against its still on the board: the same framing, the same numbers.
 
 **Done when** every stand-in that has to move is replaced, and what one shot leaves at 40 the next picks up at 40.
 
-## 5. Build the picture and the sound
+## 6. Build the picture and the sound
 
 [film-picture.md](film-picture.md) and [film-sound.md](film-sound.md). Everything visible comes from the product, its colors, faces, shapes and art, and everything timed comes from one clock.
 
 **Done when** `npx -y hyperframes@<version> check --json` has no errors and a draft plays from start to end: `render -q draft -f 30 --no-best-effort`, which fails where a clip is missing instead of leaving it out.
 
-## 6. Watch it, and make the weakest part again
+## 7. Watch it, and make the weakest part again
 
 `cuetake film review draft.mp4 --cues film/cues.json` lays out a frame every half beat, a strip across each seam and the cover, and measures length, loudness and still spans. Look at every sheet, twice, for two different things:
 
@@ -68,9 +76,9 @@ Read [film-footage.md](film-footage.md). Record only what has to move as the rea
 
 **Done when** the weakest shot was made again and you would keep each of the others, and nothing on the second list is left.
 
-## 7. Hand it over
+## 8. Hand it over
 
-Render with `-q delivery -f 60 --video-frame-format png --no-best-effort` and review that file too; `ok` must be true. Give the user the video, `cover.png` and one to three sentences to post with it, with the `credit` that `film mix` prints. Say which shot is the weakest, what you could not check (you have not heard it), whether the voice is synthetic, which some platforms ask to declare, and, for a product that is not theirs, that the Film is unofficial.
+Render with `caffeinate -i npx -y hyperframes@<version> render -q delivery -f 60 --video-frame-format png --no-best-effort`; `caffeinate` keeps a Mac awake, since sleep fails a render with an error about memory. Review that file too and look at its cover and sheets again: `ok` tells of its length, sound and seams, and is true of a broken picture as well. Give the user the video, `cover.png` and one to three sentences to post with it, with the `credit` that `film mix` prints. Say which shot is the weakest, what you could not check (you have not heard it), whether the voice is synthetic, which some platforms ask to declare, and, for a product that is not theirs, that the Film is unofficial.
 
 A note from the user changes its own shot. When it says the Film is dull or unclear, go back to step 2 or 3 with it.
 

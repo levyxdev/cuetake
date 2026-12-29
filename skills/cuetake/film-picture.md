@@ -7,7 +7,7 @@ export DO_NOT_TRACK=1
 npx -y hyperframes@<version> init film --example blank --resolution portrait --non-interactive --skip-skills
 ```
 
-`npx -y hyperframes@<version> docs data-attributes`, `docs compositions`, `docs audio` and `docs motion-blur` hold the format; this guide replaces the workflow and the installs that the project's own `AGENTS.md` asks for. `snapshot --at 1.5,4.3 --no-end -o <folder>` draws single moments in seconds and lays them out on a contact sheet: it makes the stills of steps 2 and 3, and shows a change as you work.
+`npx -y hyperframes@<version> docs data-attributes`, `docs compositions`, `docs audio` and `docs motion-blur` hold the format; this guide replaces the workflow and the installs that the project's own `AGENTS.md` asks for. `snapshot --at 1.5,4.3 --no-end -o <folder>` draws single moments in seconds and lays them out on a contact sheet: it makes the stills of the ideas and the board, and shows a change as you work.
 
 ## One clock
 
@@ -40,7 +40,7 @@ Everything is timed in beats of the music. `cuetake film beats <music>` gives th
 - One paused timeline, registered under the composition's id. Motion comes from it alone: no timers, `Date.now()` or `Math.random()`, and no `play()` or `seek()` on media.
 - A wrapper that holds a video has no `data-start` of its own, which would shift the video in the render alone: show and hide it from the timeline, with `opacity`: the engine sets `visibility` on a video itself, so one inside a hidden parent shows.
 - Use `fromTo`, so a frame drawn out of order is right. `z-index` decides what lies above. Give the root an opaque color.
-- Fonts and images are files in the project. Use the product's own typeface, colors and art.
+- Fonts and images are files in the project, a system font too: the render has only its own fonts, and draws one it lacks in another face without a word. Use the product's own typeface, colors and art.
 
 ## Staging
 
@@ -82,7 +82,7 @@ const knots = [[20, 2.05], [21, 2.84], [22.5, 3.92], null, [22.5, 4.45], [24, 5.
 const clips = knots.slice(1).flatMap((to, i) => { const from = knots[i]; return from && to ? [{ start: B(from[0]), duration: B(to[0]) - B(from[0]), mediaStart: from[1], rate: (to[1] - from[1]) / (B(to[0]) - B(from[0])) }] : []; });
 ```
 
-A rate of 0.7 to 2 still looks like a person's hand. Look at 60 fps around each jump: a page may flash an old state for a few frames as a dialog closes. To carry a cut-out from a Mark, give it the Mark's box as its place at that beat, under the Plate's own zoom, and let it leave from there. A sound of the product that holds several hits, such as a riser, a slam and applause made for one animation, no longer fits where its Plate is slowed: place it by the hit that matters, `t` = the beat of that hit minus the seconds from the sound's start to it, where the Plate runs at its own rate from there on, and read the finished mix around the beat.
+A rate of 0.7 to 2 still looks like a person's hand. Slower than that, or frozen, take the frames from the product itself, on a slowed clock ([film-footage.md](film-footage.md#a-game-or-a-canvas)); to hold or reverse what is recorded, make the clip once with FFmpeg (`tpad`, `reverse`). Look at 60 fps around each jump: a page may flash an old state for a few frames as a dialog closes. To carry a cut-out from a Mark, give it the Mark's box as its place at that beat, under the Plate's own zoom, and let it leave from there. A sound of the product that holds several hits, such as a riser, a slam and applause made for one animation, no longer fits where its Plate is slowed: place it by the hit that matters, `t` = the beat of that hit minus the seconds from the sound's start to it, where the Plate runs at its own rate from there on, and read the finished mix around the beat.
 
 ## Motion
 

@@ -36,7 +36,15 @@ For another `viewport`, set `output` to twice its size, so the page is not scale
 - **A native `<select>`** opens a list that belongs to the system and is not in the recording: show the choice by what it changes, or in the picture.
 - **A wait** of the product (an upload, an encoder) is waited for by its result, and cut out in the picture.
 
-**Canvases and games** have no elements. Read positions from the game's own state with `d.page.evaluate`, click a point with `d.click({ x, y })`, and stop a drag on its way with `via`, where a Mark can be made:
+**A second person** in a product people share is real too: in `prepare`, open the invite link in `page.context().browser().newContext()`, and in `run` act there with that page's own `mouse` and `keyboard`, while the viewer watches it arrive on `d.page`.
+
+**Pixels for the pieces.** A piece stays sharp up to about 1.5 times the Final's own pixels: `k` in [film-picture.md](film-picture.md) is at most 1.5 times `output` over `viewport`. Raise both `output` and `capture.resolutionScale` for a closer one, then look at a frame at full size. For one word or digit that fills the frame, record that moment alone in a `viewport` twice as wide, with the `output` and nothing else to match: a phone layout sized by its width comes out twice as large. The product may be what is soft: a canvas can cap its own resolution, and a game's sprites are packed for a phone. In a copy of the product, lift the cap and pack the sprites from the original art, larger; what happens on screen stays the same.
+
+**Record the product as it is today.** Ask what changed since you last looked, and build it anew before the recordings that go in the Film: one changed screen dates it.
+
+## A game or a canvas
+
+It has no elements. Read positions from the game's own state with `d.page.evaluate`, click a point with `d.click({ x, y })`, and stop a drag on its way with `via`, where a Mark can be made:
 
 ```js
 await d.drag(grip, home, { via: [{ ...wrongSpot, hold: async () => {
@@ -48,8 +56,10 @@ await d.drag(grip, home, { via: [{ ...wrongSpot, hold: async () => {
 
 Start each level or state in `prepare`, so a shot opens where it matters. A page may save its old state as it is left, over what you stored: store it, reload, and check that it shows.
 
-**A second person** in a product people share is real too: in `prepare`, open the invite link in `page.context().browser().newContext()`, and in `run` act there with that page's own `mouse` and `keyboard`, while the viewer watches it arrive on `d.page`.
+**Slow motion, a camera, an exact result.** A game's best second is often a third of a second long. Record it from a copy of the product that you may steer, and every frame is drawn anew, sharp and smooth, where slowing or enlarging the video repeats frames and pixels:
 
-**Pixels for the pieces.** A piece stays sharp up to about 1.5 times the Final's own pixels: `k` in [film-picture.md](film-picture.md) is at most 1.5 times `output` over `viewport`. Raise both `output` and `capture.resolutionScale` for a closer one, then look at a frame at full size. For one word or digit that fills the frame, record that moment alone in a `viewport` twice as wide, with the `output` and nothing else to match: a phone layout sized by its width comes out twice as large. The product may be what is soft: a canvas can cap its own resolution, and a game's sprites are packed for a phone. In a copy of the product, lift the cap and pack the sprites from the original art, larger; what happens on screen stays the same.
+- **Its clock.** In the copy's code, let its loop read a clock of your own, whose rate `run` can set, where it reads `Date.now`, `performance.now` or the time `requestAnimationFrame` hands over. The page's own three stay as they are, since CueTake times the recording by them. A rate of 0.05 as the ball meets the rim, 3 to get past a wait.
+- **Its camera and layout.** Move the camera where the product draws, by its own scale and offset, instead of enlarging the Plate. In a tall frame, move the controls and counters into the safe area too, and let its ground go on beneath.
+- **Its outcome.** Set the aim or the state just before the press, and let the product compute the rest. Say so in SPEC.md: what happens is what the product does, though no hand did it on the first try.
 
-**Record the product as it is today.** Ask what changed since you last looked, and build it anew before the recordings that go in the Film: one changed screen dates it.
+Drive all three from the list of shots in `film.mjs`, in the Film's own seconds, so the voice, the picture and the recording share one clock.
