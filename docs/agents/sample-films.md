@@ -5,6 +5,7 @@ A video made from here is a test of CueTake: it is there to show where the guide
 1. **Find the product.** The `about-me` skill lists the user's projects and their folders. A product may be one folder inside a project, such as one game of a collection: search there for its name.
 2. **Read its page** in `films/products/` of the Home (`bun src/cli.js home`), one file a product: what the user has said of its videos, the footage and copies at hand, and its earlier Films. Where there is none, look through `films/*/SPEC.md` for the product and write the page.
 3. **Read what its project tells agents**: its `AGENTS.md`, then what that names for this video's texts, audience and platform, and the product's own record. Skills of another project are not in this session's list: read `<project>/.agents/skills/<name>/SKILL.md` as a file, and from there only the branch for a video.
+   - Where that names another project as the home of the account or the brand, list the skills there too: how its videos are written and which voice reads them may be kept only there.
    - Its rules on facts, wording, private data and publishing hold here too. Its production steps and approval gates are for its own videos; here the user's request says where to stop.
 4. **Make it** as `skills/cuetake/film.md` of this checkout says (a demo: `SKILL.md`), with `bun src/cli.js` for `cuetake`.
 
