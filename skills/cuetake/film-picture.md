@@ -48,6 +48,7 @@ Time everything in beats of the music. `cuetake film beats <music>` gives the be
 - A wrapper that holds a video has no `data-start` of its own, which would shift the video in the render alone: show and hide it from the timeline, with `opacity`: the engine sets `visibility` on a video itself, so one inside a hidden parent shows.
 - Use `fromTo`, so a frame drawn out of order is right. `z-index` decides what lies above. Give the root an opaque color.
 - Fonts and images are files in the project: the render draws a font it lacks in another face without a word. A system font that has no file to copy, such as macOS's PingFang, loads with `@font-face { font-family: "PF"; src: local("PingFangSC-Semibold") }`, and then renders right on this machine alone. Use the product's own typeface, colors and art.
+- Outlined type in two colors (`-webkit-text-stroke` with `paint-order: stroke fill`): the outline of the second part covers the edge of the glyph before it. Lay the words twice, a layer that is only outline beneath one that is only fill, and open the `letter-spacing` a little.
 
 **`check`** (`npx -y hyperframes@<version> check film --json`) finds text that overlaps, is too small, has little contrast or leaves before it is read. A product page in the composition brings its own small print and floods the report: `data-layout-ignore` on the page, and on anything that flies by in a crowd, leaves it out of most of it, and `--components '#title,#claim'` keeps the findings on what you wrote. Its transitions are listed too, and matter only for a property you animate.
 
