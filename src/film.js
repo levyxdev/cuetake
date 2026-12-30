@@ -210,11 +210,17 @@ export function sheetGrid(aspect, { width = 2300, height = 1560, cells = 30 } = 
   return { columns, rows: Math.max(1, Math.floor(height / (cell / aspect))), cell };
 }
 
+/** How the frames of a strip of motion lie: a row holds whole seconds at `fps`, two where the frame is upright, each cell `cell` wide. */
+export function motionGrid(aspect, { width = 2300, height = 1560, fps = 8 } = {}) {
+  const seconds = aspect < 0.8 ? 2 : 1, columns = fps * seconds, cell = 2 * Math.floor((width / columns - 4) / 2);
+  return { columns, rows: Math.max(1, Math.floor(height / (cell / aspect + 4))), cell, seconds, fps };
+}
+
 const SEAM = { before: 0.1, step: 0.05, frames: 9 };
 
 /**
- * The pictures and numbers to check a Film by, written to `out`: sheets with a frame every half beat, a strip
- * of frames across each seam and the first frame as the cover, beside the Film's length, loudness, and the
+ * The pictures and numbers to check a Film by, written to `out`: sheets with a frame every half beat, to
+ * read, sheets of small frames eight a second, to see it move, a strip of frames across each seam and the first frame as the cover, beside the Film's length, loudness, and the
  * spans where the picture or the sound stands still. The cue list's `safe` area is drawn on the sheets.
  * `problems` names what is wrong whatever the Film.
  */
@@ -224,17 +230,18 @@ export async function reviewFilm(video, { cues: cuesFile, out = join(dirname(vid
   const { streams, format } = JSON.parse(probed), picture = streams.find(s => s.codec_type === 'video'), hasSound = streams.some(s => s.codec_type === 'audio');
   if (!picture) throw new Error(`${video} has no picture`);
   const [num, den] = picture.r_frame_rate.split('/').map(Number), fps = num / den, frames = Number(picture.nb_read_packets), duration = Number(picture.duration ?? format.duration);
-  const { width, height } = picture, step = beat ? beat / 2 : 0.3, grid = sheetGrid(width / height), perSheet = grid.columns * grid.rows;
+  const { width, height } = picture, step = beat ? beat / 2 : 0.3, grid = sheetGrid(width / height), perSheet = grid.columns * grid.rows, motion = motionGrid(width / height);
   await fs.mkdir(out, { recursive: true });
   // What an earlier review of a longer Film left would be read as this one's.
-  await Promise.all((await fs.readdir(out)).filter(name => /^(sheet-\d+|seams-\d+|seam-\d+)\.jpg$/.test(name)).map(name => fs.rm(join(out, name))));
+  await Promise.all((await fs.readdir(out)).filter(name => /^(sheet-\d+|motion-\d+|seams-\d+|seam-\d+)\.jpg$/.test(name)).map(name => fs.rm(join(out, name))));
   // The first frame at or after each step, and before them the Film's own first, in the step the Film opens in: `opening`.
   const opening = Math.floor(-offset / step + 0.001), stepAt = cell => cell ? offset + (opening + cell) * step : 0;
   const nth = at => `floor((${at}-${offset})/${step}+0.001)`, tile = `${safe ? `drawbox=x=${safe.x}:y=${safe.y}:w=${safe.width}:h=${safe.height}:color=cyan:t=${Math.ceil(width / grid.cell)},` : ''}scale=${grid.cell}:-2,tile=${grid.columns}x${grid.rows}:padding=4:color=red`;
   const seamWidth = 2 * Math.floor(2300 / SEAM.frames / 2), seamHeight = seamWidth * height / width + 6, stripsPerPage = Math.max(1, Math.floor(1560 / seamHeight));
   const pages = Array.from({ length: Math.ceil(seams.length / stripsPerPage) }, (_, i) => seams.slice(i * stripsPerPage, (i + 1) * stripsPerPage));
-  const [, loud, still, quiet] = await few([
+  const [, , loud, still, quiet] = await few([
     () => ffmpeg('-i', video, '-an', '-vf', `select='isnan(prev_selected_t)+gt(${nth('t')},${nth('prev_selected_t')})',${tile}`, '-fps_mode', 'passthrough', '-q:v', '3', join(out, 'sheet-%d.jpg')),
+    () => ffmpeg('-i', video, '-an', '-vf', `fps=${motion.fps}:round=up,scale=${motion.cell}:-2,tile=${motion.columns}x${motion.rows}:padding=4:color=red`, '-q:v', '3', join(out, 'motion-%d.jpg')),
     () => hasSound ? loudnessOf(video) : null,
     () => ffmpeg('-i', video, '-an', '-vf', 'scale=320:-2,freezedetect=n=-60dB:d=1.5,blackdetect=d=0.05:pix_th=0.06', '-f', 'null', '-'),
     () => hasSound ? ffmpeg('-i', video, '-vn', '-af', 'silencedetect=n=-50dB:d=0.4', '-f', 'null', '-') : null,
@@ -265,6 +272,7 @@ export async function reviewFilm(video, { cues: cuesFile, out = join(dirname(vid
     still: spans(still.log, 'freeze'), silent: quiet ? spans(quiet.log, 'silence') : [],
     cover: join(out, 'cover.png'),
     sheets: Array.from({ length: Math.ceil(count / perSheet) }, (_, i) => ({ file: join(out, `sheet-${i + 1}.jpg`), columns: grid.columns, everySeconds: fixed(step), rowsStartAt: Array.from({ length: Math.min(grid.rows, Math.ceil((count - i * perSheet) / grid.columns)) }, (_, row) => at(stepAt(i * perSheet + row * grid.columns))) })),
+    motion: Array.from({ length: Math.ceil(duration / (motion.seconds * motion.rows) - 0.001) }, (_, i) => ({ file: join(out, `motion-${i + 1}.jpg`), columns: motion.columns, everySeconds: 1 / motion.fps, startsAt: `${i * motion.seconds * motion.rows} s`, secondsPerRow: motion.seconds })),
     seams: pages.map((strips, i) => ({ file: join(out, `seams-${i + 1}.jpg`), everySeconds: SEAM.step, secondsBefore: SEAM.before, rows: strips.map(at) })),
   };
 }

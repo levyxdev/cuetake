@@ -7,16 +7,17 @@ Five ways to bring the product in; [film.md](film.md#what-you-can-make-it-of) te
 The product's own markup and styles in your composition, where every heading, button, icon and card is an element GSAP can move. Three places to take it from:
 
 - **The project's source**, when you have it: import or render its components, compile its stylesheet, copy its SVG. Best, because its states are there to be set.
-- **A live page**, as it stands after your clicks. A Scenario's `prepare` can save it, and `rehearse` runs `prepare` without recording:
+- **A live page**, as it stands after your clicks. `rehearse` holds the page open, and `step --try '<code>'` runs any Playwright code on it as `d.page` without adding to the Scenario, so a page can be brought to a state and saved, state after state, or its elements photographed; where the clicks are to be a Plate too, write them in the Scenario and save from its `prepare`:
 
   ```js
   const html = await page.evaluate(() => {
+    document.querySelectorAll('input').forEach(i => i.setAttribute('value', i.value));
     const css = [...document.styleSheets].flatMap(s => { try { return [...s.cssRules].map(r => r.cssText); } catch { return [`/* not readable: ${s.href} */`]; } }).join('\n');
     const body = document.body.cloneNode(true);
-    body.querySelectorAll('script').forEach(s => s.remove());
+    body.querySelectorAll('script, noscript, .menu-never-opened').forEach(e => e.remove());   // and what no shot shows
     return `<base href="${location.href}"><style>${css}</style>${body.innerHTML}`;
   });
-  await writeFile('/absolute/path/page.html', html);
+  await (await import('node:fs/promises')).writeFile('/absolute/path/page.html', html);
   ```
 
 - **`npx -y hyperframes@<version> capture <url> --skip-vision -o <folder>`** saves a public page's markup, fonts, icons, colors and screenshots in one go. It refuses `localhost` and some sites; `--local-file <page.html>` reads a file.
@@ -24,7 +25,8 @@ The product's own markup and styles in your composition, where every heading, bu
 What to know when it goes in the composition:
 
 - Give the frame its own size after the page's styles, since theirs set `html` and `body` too, and put the images and fonts it names in `film/assets/`, so the Film renders the same later.
-- What a script draws does not come along: a `<canvas>` arrives empty, a value typed into a field is gone, a menu is closed. Set the state by hand, save the page once per state, or lay a screenshot or a Plate there.
+- Cut it down there, in the DOM: closed menus, long lists and embedded data are often most of a page, and cutting them out of the saved text later breaks its nesting.
+- What a script draws does not come along: a `<canvas>` arrives empty, a menu is closed. Set the state by hand, save the page once per state, or lay a screenshot or a Plate there.
 - The page's own CSS transitions run against GSAP on the same property: turn them off with `transition: none`. Its `@keyframes` play along when they repeat a finite number of times.
 - Text and numbers in it are now yours to type, so take them from a real run.
 
@@ -60,6 +62,7 @@ For another `viewport`, set `output` to twice its size, so the page is not scale
 ```
 
 - Mark while the thing holds still, and hold it half a second after: the picture reaches the Source a few frames after the page draws it.
+- Where the page moves things that no Mark holds, return their boxes from `run`: what it returns is `evidence` in the Take's `project.json`.
 - Mark what animation will leave from or land on, and the moment a result shows, which goes on a beat.
 - To see that a cut-out lines up, lay it half transparent over `frame <take> <t>`.
 
@@ -67,6 +70,8 @@ For another `viewport`, set `output` to twice its size, so the page is not scale
 
 - **A native `<select>`** opens a list that belongs to the system and is not in the recording: show the choice by what it changes, or draw the list in the picture.
 - **A wait** of the product (an upload, an encoder) is waited for by its result, and cut out in the picture.
+
+**What a recording has too much of.** The product's own tooltips, autocomplete lists, banners and callouts open over what the shot is about, and stay in the Plate. Walk the shot in a Rehearsal and look for them; close them by the page's own buttons and settings, or hide them with a style in `prepare`.
 
 **A second person** in a product people share is real too: in `prepare`, open the invite link in `page.context().browser().newContext()`, and in `run` act there with that page's own `mouse` and `keyboard`, while the viewer watches it arrive on `d.page`.
 

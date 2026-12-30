@@ -761,9 +761,9 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed: pac
       await wait(100);
     }
   }
-  /** Clicks an element, or a point { x, y } of the page in front. `button: 'right'` opens the page's context menu instead. */
+  /** Clicks an element, or a point { x, y } of the page in front. `button: 'right'` opens the page's context menu instead, and `double: true` presses twice, as a double-click. */
   function click(locator, opts) {
-    const { duration, button = 'left', ...rest } = options(opts, 'duration');
+    const { duration, button = 'left', double = false, ...rest } = options(opts, 'duration');
     return act(rest, async () => {
       const { target, page = target.page(), aim, setOff, reached, position, share } = isPoint(locator) ? await approachPoint(locator, duration) : await approach(locator, duration, 'Click');
       // A person's pause on the target, during which the Director checks what the press will hit, as
@@ -773,11 +773,14 @@ export function createDirector(tabs, { startedAt, fps, voiced = null, speed: pac
       // page it loads, as Playwright's click would: a d.fastForward after it covers the load, and the next
       // action the camera follows waits for the load anyway (cameraFree). A person holds the button for a
       // moment, so the Cursor's press shows. A popup may close itself on the click.
-      const press = time();
-      await page.mouse.down({ button });
-      await wait(pauseMs('press', speed, rand));
-      await page.mouse.up({ button }).catch(error => { if (!page.isClosed()) throw error; });
-      aims.push({ ...aim, t: press, end: time(), setOff, reached });
+      for (let clickCount = 1; clickCount <= (double ? 2 : 1); clickCount++) {
+        if (clickCount > 1) await wait(pauseMs('betweenPresses', speed, rand));
+        const press = time();
+        await page.mouse.down({ button, clickCount });
+        await wait(pauseMs('press', speed, rand));
+        await page.mouse.up({ button, clickCount }).catch(error => { if (!page.isClosed()) throw error; });
+        aims.push({ ...aim, t: press, end: time(), setOff, reached });
+      }
       await seenWhole();
     }, { ahead: 0 });
   }

@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { filmMaster, filmMix, filmMusic, filmVoice, musicFilter, reviewFilm, sheetGrid } from '../src/film.js';
+import { filmMaster, filmMix, filmMusic, filmVoice, motionGrid, musicFilter, reviewFilm, sheetGrid } from '../src/film.js';
 import { filmAudition, filmBeats, filmFit } from '../src/music.js';
 import { fetchMusic, findMusic, incompetechTracks, mixkitTracks, trackOf } from '../src/music-sources.js';
 
@@ -22,6 +22,15 @@ const withFfmpeg = test.skipIf(!Bun.which('ffmpeg'));
 test('a sheet holds about thirty frames whatever the shape of the Film', () => {
   expect(sheetGrid(16 / 9)).toEqual({ columns: 5, rows: 6, cell: 460 });
   for (const aspect of [16 / 9, 1, 9 / 16]) expect(sheetGrid(aspect).columns * sheetGrid(aspect).rows).toBeWithin(20, 36);
+});
+
+test('a row of motion holds whole seconds, and a sheet of it stays within one picture', () => {
+  for (const aspect of [16 / 9, 1, 9 / 16]) {
+    const { columns, rows, cell, seconds, fps } = motionGrid(aspect);
+    expect(columns).toBe(seconds * fps);
+    expect(columns * (cell + 4)).toBeLessThanOrEqual(2300);
+    expect(rows * (cell / aspect + 4)).toBeLessThanOrEqual(1560);
+  }
 });
 
 test('music whose parts name no time is refused', () => {
@@ -295,8 +304,9 @@ withFfmpeg('a review draws sheets, seams and the cover, and names what is wrong'
   expect(good.still).toEqual(['2 to 4 s']);
   expect(good.sheets).toHaveLength(1);
   expect(good.sheets[0].rowsStartAt).toEqual(['0 s, beat 0', '1.25 s, beat 2.5', '2.5 s, beat 5', '3.75 s, beat 7.5']);
+  expect(good.motion).toEqual([{ file: join(out, 'motion-1.jpg'), columns: 8, everySeconds: 0.125, startsAt: '0 s', secondsPerRow: 1 }]);
   expect(good.seams[0].rows).toEqual(['2 s, beat 4']);
-  expect((await fs.readdir(out)).sort()).toEqual(['cover.png', 'seams-1.jpg', 'sheet-1.jpg']);
+  expect((await fs.readdir(out)).sort()).toEqual(['cover.png', 'motion-1.jpg', 'seams-1.jpg', 'sheet-1.jpg']);
   expect(good.problems).toEqual([expect.stringContaining('LUFS'), expect.stringContaining('dBTP')].slice(0, good.problems.length));
   expect(good.problems.length).toBeGreaterThan(0);
 

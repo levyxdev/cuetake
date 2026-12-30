@@ -38,9 +38,18 @@ Everything is timed in beats of the music. `cuetake film beats <music>` gives th
 ```
 
 - One paused timeline, registered under the composition's id. Motion comes from it alone: no timers, `Date.now()` or `Math.random()`, and no `play()` or `seek()` on media.
+- **Or one function draws the picture**, `draw(t)`, for what tweens cannot hold: text that turns into an image, particles, a canvas, many parts that follow one number. It sets every part from `t` alone, so any frame can be drawn first, and the timeline drives it:
+
+  ```js
+  const clock = { s: 0, get t() { return this.s; }, set t(s) { this.s = s; draw(s); } };
+  tl.fromTo(clock, { t: 0 }, { t: 27.1, duration: 27.1, ease: 'none' }, 0);
+  draw(0);
+  ```
 - A wrapper that holds a video has no `data-start` of its own, which would shift the video in the render alone: show and hide it from the timeline, with `opacity`: the engine sets `visibility` on a video itself, so one inside a hidden parent shows.
 - Use `fromTo`, so a frame drawn out of order is right. `z-index` decides what lies above. Give the root an opaque color.
 - Fonts and images are files in the project, a system font too: the render has only its own fonts, and draws one it lacks in another face without a word. Use the product's own typeface, colors and art.
+
+**`check`** (`npx -y hyperframes@<version> check film --json`) finds text that overlaps, is too small, has little contrast or leaves before it is read. A product page in the composition brings its own small print and floods the report: `data-layout-ignore` on the page, and on anything that flies by in a crowd, leaves it out of most of it, and `--components '#title,#claim'` keeps the findings on what you wrote. Its transitions are listed too, and matter only for a property you animate.
 
 ## Ready-made motion
 
@@ -62,7 +71,8 @@ npx -y hyperframes@<version> add <name> --no-clipboard --json                   
 - **A camera that is calm while a person acts, and travels while the product answers,** keeps the action readable. The space around answers too: an amount leaves its row and lands where it counts.
 - **Before, during, after.** The target is in the frame 0.3 to 0.5 s before the press, with the Cursor on it; it changes on the press; the result holds long enough to be seen as a result.
 - **Neighboring shots differ** in size, in place or in ground, and share one thing the eye can hold on to.
-- **Text to read** wants about 40 px in a frame 1080 px wide and 30 px in one 1920 px wide, measured after every zoom. A shot of a whole App shows its shape: what must be read there stands large beside it, or as the panel enlarged.
+- **The first frame is the thumbnail** in most feeds, so something to see stands on it, bright enough to tell from black: `film review` fails one that is nearly all dark.
+- **Text to read** wants 40 px or more, in a frame 1080 px wide or 1920, measured after every zoom: a landscape Film on an upright phone is shown small, and readers of one still called 33 px small. A shot of a whole App shows its shape: what must be read there stands large beside it, or as the panel enlarged.
 - **The end card** needs its reading time and about a second more. Viewers leave a still one, so let something of the Film go on moving there.
 - **The product's own words** (a button's label, a result) say what they can; yours are for what they leave out.
 

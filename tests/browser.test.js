@@ -702,6 +702,22 @@ test('the Director lands inside bordered, nested and scaled cross-origin iframes
   } finally { await browser.close(); server.close(); }
 }, 30_000);
 
+test('a double-click selects a word and reaches the page as one, with both presses on the Timeline', async () => {
+  const browser = testBrowser();
+  try {
+    const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
+    await page.setContent('<p style="position:absolute;left:200px;top:200px">Doubleclick</p><script>heard = []; for (const type of ["click", "dblclick"]) addEventListener(type, () => heard.push(type));</script>');
+    const startedAtMs = Date.now();
+    await installProbe(page);
+    const d = createDirector(followTabs(page), { startedAt: startedAtMs, fps: 60, speed: 4 }, { focus: [], wide: [], said: [], forwarded: [], pointer: [] });
+    await d.click(page.getByText('Doubleclick'), { double: true });
+    expect(await page.evaluate(() => [heard, String(getSelection()).trim()])).toEqual([['click', 'click', 'dblclick'], 'Doubleclick']);
+    const [first, second] = (await collectTimeline(page, startedAtMs)).events.filter(event => event.type === 'click');
+    expect([second.x, second.y]).toEqual([first.x, first.y]);
+    expect(second.t).toBeGreaterThan(first.end);
+  } finally { await browser.close(); }
+}, 30_000);
+
 /** A VP9 WebM of a black 640×480 stage with a red square, recorded like a real Source; the square turns green `greenAt` seconds in. */
 async function syntheticSource(browser, seconds, greenAt = Infinity) {
   const page = await browser.newPage();

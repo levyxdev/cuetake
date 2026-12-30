@@ -139,7 +139,8 @@ film music cuts and shapes a Film's music as the cue list's music says: { file, 
   most where words are heard and least in the bass, and lines tells how many LU each Line is over it there.
 film master brings a mix to -14 LUFS with peaks under -1 dBTP and fades its end, over 1.2 s unless --fade says.
 film review writes what to check a Film by into <directory>, review/ beside the video by default: sheets of a
-  frame every half beat, strips across the seams, the cover, and prints its length, loudness, spans where the
+  frame every half beat, to read it by, sheets of small frames eight a second, a row for each second, or two where
+  the video is upright, to see how it moves, strips across the seams, the cover, and prints its length, loudness, spans where the
   picture stands still or the sound is silent, and its problems. The cue list gives its duration, beat, the
   offset of the first beat and seams, in seconds, and safe, the area { x, y, width, height } of the frame that
   the feed leaves clear, which the sheets then show as a box. The film commands need FFmpeg.

@@ -248,7 +248,8 @@ export function createAppDirector({ startedAt, fps = 60, voiced = null, speed = 
   }
   /** `button: 'right'` opens the App's context menu instead. */
   function click(target, opts) {
-    const { duration, button = 'left', ...rest } = options(opts, 'duration');
+    const { duration, button = 'left', double, ...rest } = options(opts, 'duration');
+    if (double) return Promise.reject(new Error('d.click presses once in an App; a double-click works on a page'));
     if (touch && button !== 'left') return Promise.reject(new Error("d.click has one button in the Simulator: a finger's tap"));
     return act(rest, async () => {
       const { box, text, at, ...glided } = await approach(target, duration, 'click');

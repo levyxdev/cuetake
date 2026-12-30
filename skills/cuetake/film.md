@@ -36,7 +36,7 @@ Ways of working that made Films better or saved a lost hour. Each says what it i
 - **Use the product first**, until you find the moment you would show a friend. Ideas come from what it does, and so do the words and numbers.
 - **Compare ideas as stills.** Once footage is recorded, only the surface still changes, so a weak idea stays weak. Two or three routes that differ in what the viewer *watches*, each as a first frame, a turn and a last frame, side by side on one sheet, cost minutes. Cover the words: does something happen? Put a competitor's name on it: does it fall apart?
 - **Board the whole Film** as one sheet, a still per shot with its words, at the width the viewer will have. A change you cannot see there cannot carry a shot.
-- **Show it to an agent that knows nothing of the product**, the board first and the draft later: what is it, what happens, where would you swipe away, what would you tell a friend? You stop seeing your own Film quickly. What two strangers both name is weak; what one names is taste. They see stills, so give them ten frames a second of a fast or tense moment, or they will call it a hold.
+- **Show it to an agent that knows nothing of the product**, the board first and the draft later: what is it, what happens, where would you swipe away, what would you tell a friend? You stop seeing your own Film quickly. What two strangers both name is weak; what one names is taste. They see pictures, not video: of a draft, give them the review's `sheet-*.jpg` to read and `motion-*.jpg` to see it move.
 - **Prove the two or three seconds everything depends on**, in motion, before building the rest.
 - **Let the sound set the time.** Music, and a voice if there is one, before the shots are timed: moving every cut to a new track later is most of the work again.
 - **Cut before you polish.** Play the Film without its weakest stretch: when the story still holds, leave it out. New colors, sizes and timing leave a weak shot weak.
@@ -46,7 +46,7 @@ Ways of working that made Films better or saved a lost hour. Each says what it i
 
 - someone who has never seen the product can retell your idea from it, and no stretch is one that strangers keep naming;
 - nothing is covered, cut off, soft, unreadable at the viewer's size, or gone before it is read;
-- `cuetake film review <video> --cues film/cues.json` reports no problem you cannot explain, and its cover and sheets look right to you: its `ok` tells of length, sound and seams, and is true of a broken picture as well.
+- `cuetake film review <video> --cues film/cues.json` reports no problem you cannot explain, and its cover and sheets look right to you, the `motion` ones, eight frames a second, for where it hurries, jumps or stands still: its `ok` tells of length, sound and seams, and is true of a broken picture as well.
 
 Hand over the video, `cover.png`, one to three sentences to post with it and the `credit` that `film mix` prints. Say what you could not check (you have not heard it), whether the voice is synthetic, which some platforms ask to declare, and that the Film is unofficial when the product is someone else's.
 
