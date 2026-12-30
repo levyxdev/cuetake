@@ -225,7 +225,9 @@ withFfmpeg('a track suits a Film when it is long enough, unsung under a voice, h
 
 test('a library page and a catalogue tell their tracks, with the credit each asks for', () => {
   const page = { '@graph': [{ '@type': 'WebSite' }, { '@type': 'ItemList', itemListElement: [{ '@type': 'MusicRecording', name: 'Cat Walk', genre: 'House', byArtist: 'Arulo', duration: 'PT2M4S', url: 'https://assets.mixkit.co/music/371/371.mp3', license: 'https://mixkit.co/license/#musicFree' }] }] };
-  expect(mixkitTracks(`<p><script type="application/ld+json">${JSON.stringify(page)}</script>`, 'https://mixkit.co/x/')).toEqual([expect.objectContaining({ id: 'mixkit-371', title: 'Cat Walk', length: 124, credit: null })]);
+  const link = (path, tag) => `<a href="/free-stock-music/${path}/">${tag}</a>`;
+  const card = `<div data-audio-player-item-id-value="4">${link('mood/sad', 'Sad')}</div><div data-audio-player-item-id-value="371">${link('house', 'House')}${link('mood/humorous', 'Humorous')}<i class="item-grid-music-preview__meta-time"></i></div>${link('jazz', 'Jazz')}`;
+  expect(mixkitTracks(`${card}<script type="application/ld+json">${JSON.stringify(page)}</script>`, 'https://mixkit.co/x/')).toEqual([expect.objectContaining({ id: 'mixkit-371', title: 'Cat Walk', about: 'House, Humorous', length: 124, credit: null })]);
   const piece = (title, more) => ({ title, isrc: title, genre: '7', feel: 'Calming', instruments: 'Synths', description: null, bpm: '100', length: '00:03:02', uploaded: '2020-01-01', url: 'https://incompetech.com/a.mp3', license: 'https://creativecommons.org/licenses/by/4.0/', credit: `${title} by Kevin`, ...more });
   const found = incompetechTracks([piece('Old'), piece('New', { uploaded: '2026-01-01', bpm: '', description: 'For  amusing\nscenes.' }), piece('Loud', { feel: 'Aggressive', genre: '8' }), piece('Other', { license: 'https://example.com' })], [{ id: 7, genre: 'Electronica' }, { id: 8, genre: 'Funk' }], ['calm', 'electronic']);
   expect(found.map(track => track.note)).toEqual(['For amusing scenes.', null]);
@@ -242,6 +244,7 @@ withFfmpeg('music is found, downloaded with its license, and its credit comes ba
     const { tracks, missing } = await findMusic(['Calm piano'], out, { bpm: [90, 120], libraries });
     expect(tracks.map(({ id, credit }) => [id, credit])).toEqual([['two', true], ['one', true], ['away', true]]);
     expect(missing).toEqual(['Down: answered 500']);
+    expect((await findMusic(['calm', 'competent'], out, { libraries: [{ name: 'Library', hosts: [], search: async () => [track('one')] }] })).unmatched).toEqual(['competent']);
     const got = await fetchMusic(['one', 'two', 'away'], out, { libraries });
     expect(got.tracks).toEqual([{ file: join(out, 'song-one-one.mp3'), title: 'Song: one', artist: 'Ada', license: 'by', terms: 'free', credit: 'one by Ada' }]);
     expect(got.failed.sort()).toEqual([expect.stringContaining('away: '), expect.stringContaining('is not a sound')]);
@@ -252,7 +255,7 @@ withFfmpeg('music is found, downloaded with its license, and its credit comes ba
   expect(music).toEqual({ title: 'Song: one', artist: 'Ada', terms: 'free', credit: 'one by Ada' });
   // The credit goes with the file, and music without one says so.
   await fs.copyFile(join(out, 'song-one-one.mp3'), join(dir, 'renamed.mp3'));
-  expect(await trackOf(join(dir, 'renamed.mp3'))).toEqual({ ...music, bpm: 100 });
+  expect(await trackOf(join(dir, 'renamed.mp3'))).toEqual({ ...music, about: 'Calm', bpm: 100 });
   expect((await filmMix(await write('unknown.json', { duration: 3, music: { file: 'served.mp3' } }), join(dir, 'unknown.wav'))).music).toEqual({ unknown: expect.stringContaining('license') });
 });
 

@@ -76,7 +76,7 @@ function barOf(bars, first, beat) {
 
 /**
  * The clock of a piece of music, and what else is heard in it: `steady` tells, from 0 to 1, how well it keeps to
- * its beat, `onsets` how many notes and hits start a second, `mac` what macOS hears, where it does. The rest is
+ * its beat, `onsets` how many notes and hits start a second, `mac` what macOS hears, where it does, `track` what its library tells. The rest is
  * as filmBeats tells it.
  *
  * A tempo shows as the rate at which the levels rise again and again. The beat is where they rise most, which an
@@ -152,7 +152,7 @@ async function listen(file, listener = heardByMac) {
     bpm, beat: fixed(beat, 5), firstBar: fixed(first + start * beat), sure: loop ? !byMac : sameBeat && byMac === byHarmony, length: fixed(looks * LOOK, 2),
     changes: strong.map(bar => fixed(bar.t, 2)).sort((a, b) => a - b),
     bars: bars.map(bar => ({ t: bar.t, all: all(bar) - top, lows: bar.levels[0] - lows, highs: bar.levels[2] - highs })),
-    steady: fixed(steady, 2), onsets: fixed(starts / (looks * LOOK), 1), mac,
+    steady: fixed(steady, 2), onsets: fixed(starts / (looks * LOOK), 1), mac, track,
   };
 }
 
@@ -171,7 +171,7 @@ export async function filmBeats(file, { listener } = {}) {
 
 // What a phone's speaker plays of music: both channels as one, without lows or the highest highs.
 const PHONE = 'aformat=channel_layouts=stereo,pan=stereo|c0=0.5*c0+0.5*c1|c1=0.5*c0+0.5*c1,highpass=f=280,highpass=f=280,lowpass=f=6400';
-// What stops a track from suiting a Film: a beat steadier than this holds a cut, more loss than this, in LU, leaves a
+// A beat steadier than this holds a cut. What stops a track from suiting a Film: more loss than this, in LU, leaves a
 // phone little of it, and what is sung for longer than this, in seconds, is heard against the voice.
 const STEADY = 0.9, PHONE_LOSS = 9, SUNG = 1;
 // How many dB the music before the turn may be under the music after it. Further down it is not heard; under a voice,
@@ -187,7 +187,7 @@ const VOICES = /^(speech|singing|choir_singing|rapping|humming|yodeling)$/;
  * a lift at the turn, music that is there under the whole Film, and an opening that is heard.
  */
 async function suits(file, { length, hit, voice, listener }) {
-  const { bpm, beat, bars, sure, steady, onsets, length: seconds, mac } = await listen(file, listener), bar = 4 * beat, most = voice ? HELD_UNDER_VOICE : HELD;
+  const { bpm, beat, bars, sure, steady, onsets, length: seconds, mac, track } = await listen(file, listener), bar = 4 * beat, most = voice ? HELD_UNDER_VOICE : HELD;
   // Of what is `floor` dB under the loudest bar, all counts as equally quiet, so that a rise out of silence is no lift.
   const mean = (from, to, floor = -80) => { const part = bars.slice(Math.max(0, from), to); return part.length ? 10 * Math.log10(part.reduce((sum, { all }) => sum + 10 ** (Math.max(floor, all) / 10), 0) / part.length) : floor; };
   const starts = bars.flatMap(({ t }, i) => {
@@ -209,15 +209,17 @@ async function suits(file, { length, hit, voice, listener }) {
     seconds >= length && !starts.length && 'is too short to have a bar at the turn: give the turn a part with from',
     best.held > most && `plays ${best.held} dB lower before the turn than after it, too quiet to ${voice ? 'stay with the voice' : 'be heard'}`,
     voice && sung > SUNG && voices && `someone sings for ${sung} s of it, against the voice`,
-    steady < STEADY && 'keeps no steady beat: time the Film by its sections, not by beats',
     onPhone > PHONE_LOSS && `loses ${onPhone} LU on a phone, which plays none of its bass`,
   ].filter(Boolean);
   const unchecked = [
     voice && sung === null && 'whether someone sings in it, which only macOS 27 tells',
     voice && sung > SUNG && !voices && `whether someone sings for ${sung} s of it: macOS hears it one way and not another`,
-    !sure && starts.length && 'whether the turn meets the first beat of a bar: its bars are a guess',
+    steady < STEADY ? 'where its beats are: it is played freely, as slow piano and strings often are, so time the Film by its sections' : !sure && starts.length && 'whether the turn meets the first beat of a bar: its bars are a guess',
   ].filter(Boolean);
-  return { rank: best.rank, seconds, track: file, from: best.from, lift: best.lift, held: best.held, bpm, sure, onsets, onPhone, sung, ...(mac?.labels && { sounds: mac.labels.map(({ label }) => label).filter(label => label !== 'music').slice(0, 5) }), problems, unchecked };
+  // The level of each tenth of what the Film would play: where it swells, dips and ends is not told by one number.
+  const tenths = Array.from({ length: 10 }, (_, i) => { const at = n => best.from + length * n / 10, heard = bars.map((_, k) => k).filter(k => bars[k].t < at(i + 1) && bars[k].t + bar > at(i)); return heard.length ? mean(heard[0], heard.at(-1) + 1) : null; }), top = Math.max(...tenths.filter(level => level !== null));
+  const { title, about, note } = track ?? {};
+  return { rank: best.rank, seconds, track: file, ...(track && { title, about, note }), from: best.from, lift: best.lift, held: best.held, levels: tenths.map(level => level === null ? null : Math.round(level - top)), bpm, sure, steady, onsets, onPhone, sung, ...(mac?.labels && { sounds: mac.labels.map(({ label }) => label).filter(label => label !== 'music').slice(0, 5) }), problems, unchecked };
 }
 function checkTurn({ length, hit }) {
   if (!(length > 0 && hit > 0 && hit < length)) throw new Error('give --length, the seconds the Film lasts, and --hit, the second of its Reveal or payoff');
@@ -227,7 +229,7 @@ function checkTurn({ length, hit }) {
  * How each of `files` suits a Film of `length` seconds whose turn, the Reveal or the payoff, is at `hit`, with a
  * `voice` or without: the ones with the fewest `problems` first, of those the ones that lift most there. `from` is the
  * second of the track to start at, so that its first beat of a bar, and the lift nearest to a real one, meets the turn;
- * `held` is how many dB the music before the turn is under the music after it, and `unchecked` what nobody has told.
+ * `held` is how many dB the music before the turn is under the music after it, `levels` how loud each tenth of the Film's music is, and `unchecked` what nobody has told.
  */
 export async function filmFit(files, { length, hit, voice = false, listener } = {}) {
   checkTurn({ length, hit });

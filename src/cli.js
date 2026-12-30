@@ -108,14 +108,16 @@ A Look is a take's reusable styling, with the files it draws with. Looks are sav
 film find searches Mixkit and incompetech for music that one to five words describe, a mood, a genre or an
   instrument each, and adds what it finds to tracks.json in <directory>, with the license of each. --bpm leaves
   out other tempos where the library tells them. about is a track's genre, feel and instruments, note what its
-  composer says of it. It downloads no music.
+  composer says of it; unmatched are the words no track carries. It downloads no music.
 film fetch downloads tracks film find found, by id, 12 at most, and prints their files, licenses and the credit
   some need where the video is published.
-film fit tells how each piece of music suits a Film of --length seconds whose Reveal or payoff is at --hit, with
-  --voice when someone speaks in it, the best first: from, the second of the track to start at so that a bar meets
-  the turn; its lift there, in dB; held, how many dB the music before the turn is under what follows; onsets, the
-  notes and hits a second; onPhone, the LU a phone's speaker loses; sung, the seconds someone sings, and sounds,
-  what is heard, both as macOS tells them; problems; and unchecked, what it could not tell and someone must listen for.
+film fit tells how each piece of music suits a Film of --length seconds whose turn is at --hit, with --voice when
+  someone speaks in it, the best measured first: from, the second of the track to start at so that a bar meets the
+  turn; its lift there, in dB, two bars against two; held, how many dB all the music before the turn is under all
+  that follows; levels, each tenth of it in dB under the loudest; sure, whether its bars are known or guessed;
+  steady, how evenly it keeps its beat, to 1; onsets, the notes and hits a second; onPhone, the LU a phone's speaker
+  loses; sung, the seconds someone sings, and sounds, what is heard, both as macOS tells them; problems; and
+  unchecked, what it could not tell and someone must listen for.
 film audition writes an excerpt of each piece of music, to choose a Film's music by ear: a-<name>.m4a,
   b-<name>.m4a and so on, 15 seconds each unless --seconds says, all equally loud. Each is what the Film would
   play around its turn, placed as film fit does. It prints turn, the second of the excerpt the turn is at, the second
@@ -153,6 +155,8 @@ try {
   const { values, positionals } = parseArgs({ args: process.argv.slice(2), allowPositionals: true, options: { out: { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'auth-profile': { type: 'string' }, headed: { type: 'boolean' }, look: { type: 'string', multiple: true }, narration: { type: 'string' }, at: { type: 'string' }, global: { type: 'boolean' }, replace: { type: 'boolean' }, auth: { type: 'boolean' }, looks: { type: 'boolean' }, takes: { type: 'boolean' }, scenarios: { type: 'boolean' }, films: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, 'use-running': { type: 'boolean' }, close: { type: 'boolean' }, try: { type: 'boolean' }, cues: { type: 'string' }, simulator: { type: 'string' }, fade: { type: 'string' }, seconds: { type: 'string' }, bpm: { type: 'string' }, length: { type: 'string' }, hit: { type: 'string' }, voice: { type: 'boolean' } } });
   const [command, target] = positionals, looks = values.look ?? [];
   const print = data => console.log(JSON.stringify(data, null, 2));
+  /** Prints found music a track to a line, so that many can be compared at a glance. */
+  const printTracks = ({ tracks, ...rest }) => console.log(`{"tracks": [\n${tracks.map(track => `  ${JSON.stringify(track)}`).join(',\n')}\n]${Object.entries(rest).map(([key, value]) => `, ${JSON.stringify(key)}: ${JSON.stringify(value)}`).join('')}}`);
   const tempos = given => {
     if (given === undefined) return undefined;
     const range = given.split('-').map(Number);
@@ -189,9 +193,9 @@ try {
   else if (command === 'look' && target === 'save' && positionals[3]) print(await saveLookFromTake(positionals[2], positionals[3], { global: values.global, replace: values.replace }));
   else if (command === 'look' && target === 'apply' && positionals[3]) print(await applyLookToTake(positionals[2], positionals[3]));
   else if (command === 'look' && target === 'rm' && positionals[2]) print(await removeLook(positionals[2], { global: values.global }));
-  else if (command === 'film' && target === 'find' && positionals[2] && values.out) print(await findMusic(positionals.slice(2), values.out, { bpm: tempos(values.bpm) }));
+  else if (command === 'film' && target === 'find' && positionals[2] && values.out) printTracks(await findMusic(positionals.slice(2), values.out, { bpm: tempos(values.bpm) }));
   else if (command === 'film' && target === 'fetch' && positionals[2] && values.out) print(await fetchMusic(positionals.slice(2), values.out));
-  else if (command === 'film' && target === 'fit' && positionals[2]) print(await filmFit(positionals.slice(2), { length: Number(values.length), hit: Number(values.hit), voice: values.voice }));
+  else if (command === 'film' && target === 'fit' && positionals[2]) printTracks(await filmFit(positionals.slice(2), { length: Number(values.length), hit: Number(values.hit), voice: values.voice }));
   else if (command === 'film' && target === 'audition' && positionals[2] && values.out) print(await filmAudition(positionals.slice(2), values.out, { length: Number(values.length), hit: Number(values.hit), voice: values.voice, seconds: values.seconds === undefined ? undefined : Number(values.seconds) }));
   else if (command === 'film' && target === 'beats' && positionals[2]) print(await filmBeats(positionals[2]));
   else if (command === 'film' && target === 'mix' && positionals[2] && values.out) print(await filmMix(positionals[2], values.out, { fade: values.fade === undefined ? undefined : Number(values.fade) }));
