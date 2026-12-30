@@ -14,7 +14,7 @@ export const config = {
   // Styling: seeds the Take's first Edit (styling.md). File paths are relative to this file.
   output: { width: 3840, height: 2160 },
   frame: { padding: 0.03, chrome: { draw: 'browser' } },
-  camera: { maxZoom: 3 },                       // directing.md, Camera settings
+  camera: { maxZoom: 3 },                       // takes.md, Camera settings
 };
 
 export async function prepare(page) {
@@ -160,7 +160,7 @@ export async function run(d) {
 - `text` (a string or RegExp) masks only that passage inside each element, across inline elements such as `<b>144</b> FPS`, one box per line it covers.
 - A blur or cover made before the first wait or action covers the Take from its first frame. Any other Mask starts when it is made, so make it before the step that shows the private data, such as a paste or the click that opens it.
 - A spotlight lights elements that sit close as one region, such as a tooltip and its button: `d.mask(button.or(tooltip), { effect: 'spotlight' })`.
-- Keep a spotlight or highlight showing at least 1.25 s; `verify` warns of a shorter one ([directing.md](directing.md), Waiting and emphasis).
+- When to use a spotlight or a highlight, and for how long, is in [directing.md](directing.md#waiting-and-emphasis).
 - An element that changes while it moves, such as a field typed into as it scrolls, cannot be followed, and Render refuses a blur or cover on it. Type before or after the scroll and record again.
 - A Mask is a last guard. Where a real secret must never show, sign in to an account with demo data.
 

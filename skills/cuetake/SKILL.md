@@ -13,7 +13,7 @@ Run every command as `scripts/cuetake <command>` from this skill's folder; `scri
 | Ability | Guide |
 | --- | --- |
 | A demo: one continuous recording, with an automatic camera | below, then [scenarios.md](scenarios.md) for the calls and [directing.md](directing.md) for story, pacing and camera |
-| A Film: a promo, trailer or launch video, with animation, music or cuts | [film.md](film.md), which leads to [film-footage.md](film-footage.md), [film-picture.md](film-picture.md) and [film-sound.md](film-sound.md) |
+| A Film: a promo, trailer or launch video, with animation, music or cuts | [film.md](film.md), which names the guide of each material it can be made of |
 | Try a Scenario step by step on a live page, or repair one that failed | [rehearsing.md](rehearsing.md) |
 | Record a macOS App, or an iOS App in the Simulator | [apps.md](apps.md) |
 | Start signed in | [authentication.md](authentication.md) |

@@ -47,9 +47,7 @@ export async function run(d) {
 }
 ```
 
-Record with `record <scenario> --narration narration.json`. How to pace Lines against the picture is in [directing.md](directing.md), Narration.
-
-To change the picture as the voice names something, wait for that word of the Line:
+Record with `record <scenario> --narration narration.json`. To change the picture as the voice names something, wait for that word of the Line:
 
 ```js
 const build = d.say('build');           // "First to-spec, then TDD."
@@ -67,6 +65,44 @@ await build;
 Without `--narration`, `d.say(id, text)` only marks where a Line starts: it does not wait, and `word` resolves at once. Use it for a first draft, then import audio for the same ids.
 
 `record` reports the Lines that were never said and have no `start`, `startCard` or `endCard`. Render leaves them out.
+
+### Pacing the picture by the voice
+
+The Lines set the pace. `d.say(id)` holds until its Line ends, so a Line about a reveal is its hold. Write one Line per beat. Start it as the beat starts, without awaiting it, so voice and action run together, and await it before the reveal:
+
+```js
+const line = d.say('send');
+await d.type(email, 'ada@example.com');
+await d.click(send);
+await line;
+```
+
+A beat that starts by loading a page is the exception: the voice would talk over a loading page. Let the previous Line end, load, frame what the Line names, and only then start the Line:
+
+```js
+await intro;                                                       // the last Line ends before the page changes
+await d.click(d.page.getByRole('link', { name: 'Courses' }), { focus: false });
+const list = d.page.getByRole('list', { name: 'Courses' });
+await d.fastForward(() => list.waitFor());
+await d.focus(list);                                               // in place before the voice starts
+const courses = d.say('courses');
+```
+
+With a Narration the camera follows the voice: frame what each Line names, and have the picture in place before the voice talks about it. Inside a Line, move the picture on the words the voice names with `line.word(text)`, not timed waits, which drift from the voice.
+
+- **Every move lands and rests.** The words a Line moves the camera on are at least about 1.5 s apart: the camera needs up to 0.9 s to get there, and the viewer about 1.2 s to settle and take it in. Where the voice names things faster, frame them in one shot and highlight each as it is named. `verify` warns of each shot the camera rested on for less than 1.17 s.
+- **Keep an even beat.** Spread the moves over the Line, on the words that name what to look at. A burst of quick moves reads as jitter.
+- **A far move takes longer.** A shot more than a view away is reached through the wide shot, about 1.5 s. Give it that much more time, or frame what the viewer compares in one shot, at a lower `zoom` if needed.
+- **Give each page change its time.** Every page change steps back wide and comes in again. Say everything a page shows while it is on screen, rather than leaving and coming back for each point.
+
+A Take for a short-video feed opens on its hook: the first Line starts at 0, over the wide page, and the camera heads in on the first thing it names. Anywhere else the opening waits about a second before the first Line. The ending keeps its 2 s after the last Line.
+
+```js
+const hook = d.say('hook');                                        // at 0, without d.at
+await hook.word('invite');
+await d.focus(d.page.getByRole('button', { name: 'Invite' }));
+await hook;
+```
 
 ## 3. Change Lines after recording
 

@@ -56,7 +56,7 @@ const shows = (view, box) => [['x', 'w', 'width'], ['y', 'h', 'height']].every((
 /** What verify warns of in a camera report (cameraReport): each shot the camera rested on too briefly, and each highlight or spotlight a View cut. */
 export function cameraWarnings({ briefShots = [], cutMasks = [] }) {
   return [
-    ...briefShots.map(shot => `The camera rested on the shot at ${shot.t.toFixed(2)} s (Final) for only ${shot.seconds.toFixed(2)} s, less than the ${BRIEF_SHOT.toFixed(2)} s a viewer needs to find it and read anything there. Hold it longer, or frame what it shows with the shot beside it, so the camera does not flash from one shot to the next (directing.md, Narration).`),
+    ...briefShots.map(shot => `The camera rested on the shot at ${shot.t.toFixed(2)} s (Final) for only ${shot.seconds.toFixed(2)} s, less than the ${BRIEF_SHOT.toFixed(2)} s a viewer needs to find it and read anything there. Hold it longer, or frame what it shows with the shot beside it, so the camera does not flash from one shot to the next (narration.md, Pacing the picture by the voice).`),
     ...cutMasks.map(mask => `The ${mask.effect} from ${mask.t.toFixed(2)} s (Final) was cut at the edge of the camera's View for ${mask.seconds.toFixed(2)} s. End it once the Line moves on, before the camera frames something else, or focus a box that holds it.`),
   ];
 }

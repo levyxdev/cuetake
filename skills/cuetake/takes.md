@@ -33,7 +33,7 @@ Capture copies what the Scenario did into the Edit. Retime, remove or add any en
 | `camera.targets` | Clicks, typing, drags | `{ "t", "box", "until", "tab" }`. Set `zoom` to fix one's zoom. A `d.focus` shot has `still: true`, its `zoom`, and `until` when it ends: without `until` it stays until something else takes the camera. |
 | `camera.scrolls` | `d.scroll` | `{ "start", "end" }`: the camera stays wide. Remove one to keep a zoom through that scroll. |
 | `camera.dialogs` | Dialogs | `{ "start", "end", "box", "tab" }`. Change a box, or remove one to keep the camera on the actions. |
-| `camera.*` | Scenario config | The settings in [directing.md](directing.md), Camera settings. |
+| `camera.*` | Scenario config | The settings [below](#camera-settings). |
 | `fastForward` | `d.fastForward` | `{ "start": 3.2, "end": 9.8, "rate": 4 }`, and `"badge"` to force the badge on or off. Spans never overlap. |
 | `cursorHidden` | `d.hideCursor` | `{ "start": 12.3, "end": 15 }` |
 | `shortcuts` | Each Shortcut | `{ "t": 2.4, "keys": ["Meta", "K"], "name": "Search" }`. `"show": false` hides one; `"show": true` shows one even when `keycaps.singleKeys` is off. |
@@ -46,6 +46,27 @@ Capture copies what the Scenario did into the Edit. Retime, remove or add any en
 | `output.fps` | `capture.fps` | The Final's frame rate. |
 | `loop` | Scenario `loop` | See below. |
 | Everything else | Scenario config, Look | Styling ([styling.md](styling.md)). |
+
+### Camera settings
+
+Under `camera` in `edit.json`, a Look or the Scenario config.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `textSize` | 40 | How large text reads when zoomed, in 1080p pixels. |
+| `appTextSize` | 13 | Points of text assumed for an App element that gives no font size. |
+| `maxZoom`, `minZoom` | 3, 1.2 | The deepest zoom (5 in the `vertical` Looks); below `minZoom` the camera stays wide. |
+| `padding` | 36 | CSS px kept around what the camera frames (16 in the `vertical` Looks). |
+| `margin` | 48 | CSS px from the view's edge within which an action still reads. |
+| `farPan` | 1 | Views away beyond which an action is far, reached through the wide shot. |
+| `lead` | 0.6 | Seconds the camera heads in before typing, a key or a shot. |
+| `response` | 0.6 | Seconds it stays on an action after it ends; its largest move settles in about 1.5 times this. |
+| `rest`, `dialogRest` | 0.3, 0.8 | Seconds it rests wide after a page change, and on a Dialog. |
+| `zoomedShare` | 2/3 | The share of the Take it may spend zoomed, where waits allow going wide. |
+| `endWide` | 1.5 | Seconds before the end at which it heads back wide. |
+| `inWindow` | false | Zoom inside the window's box, so the Background, Title and Subtitles stay as at zoom 1. The `vertical` Looks set it. |
+
+### Masks and highlights by hand
 
 To mask or highlight what the Scenario did not, add a fixed box:
 

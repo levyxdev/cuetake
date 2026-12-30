@@ -26,6 +26,10 @@ CueTake records product demos of web pages and desktop Apps for AI agents, and t
 
 Before improving how Films or demos are made, or when stuck on it, read `docs/references.md`: the open-source projects cloned in `references/`, what each is worth reading for, and the open questions to bring to them.
 
+### Videos of the user's own products
+
+When the user asks here for a Film, demo or sample of one of their products, read `docs/agents/sample-films.md` first: it finds the product, its project's rules and skills, and what was said of it before.
+
 ### Issue tracker
 
 Issues and specs live in GitHub Issues for `levyxdev/cuetake`, managed with the `gh` CLI. See `docs/agents/issue-tracker.md`.

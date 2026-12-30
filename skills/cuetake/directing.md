@@ -1,6 +1,6 @@
 # Directing a Scenario
 
-A Take is one continuous recording that proves something to a viewer. What they see, and for how long, comes from the order of the Scenario's actions, the waits between them and the automatic camera. The calls themselves are in [scenarios.md](scenarios.md).
+A Take is one continuous recording that proves something to a viewer. What they see, and for how long, comes from the order of the Scenario's actions, the waits between them and the automatic camera. The calls themselves are in [scenarios.md](scenarios.md). With a voice, the Lines set the pace: [narration.md](narration.md#pacing-the-picture-by-the-voice).
 
 The camera's behavior and what `verify` warns of are how CueTake works. The story and the times are what has read well so far: starting points, for you to change when this demo asks for something else.
 
@@ -93,25 +93,6 @@ Under a `vertical` Look the camera zooms up to 5, inside the window's box, so a 
 - A result beside its button is often read after the click, in a view of its own.
 - A paragraph as wide as the page cannot be both whole and readable on a phone. Focus a line or two of it, or say it in the Narration.
 
-### Camera settings
-
-Set these under `camera` in the Scenario config or a Look, or change them in `edit.json` and `render` ([takes.md](takes.md)).
-
-| Setting | Default | Meaning |
-| --- | --- | --- |
-| `textSize` | 40 | How large text reads when zoomed, in 1080p pixels. |
-| `appTextSize` | 13 | Points of text assumed for an App element that gives no font size. |
-| `maxZoom`, `minZoom` | 3, 1.2 | The deepest zoom (5 in the `vertical` Looks); below `minZoom` the camera stays wide. |
-| `padding` | 36 | CSS px kept around what the camera frames (16 in the `vertical` Looks). |
-| `margin` | 48 | CSS px from the view's edge within which an action still reads. |
-| `farPan` | 1 | Views away beyond which an action is far, reached through the wide shot. |
-| `lead` | 0.6 | Seconds the camera heads in before typing, a key or a shot. |
-| `response` | 0.6 | Seconds it stays on an action after it ends; its largest move settles in about 1.5 times this. |
-| `rest`, `dialogRest` | 0.3, 0.8 | Seconds it rests wide after a page change, and on a Dialog. |
-| `zoomedShare` | 2/3 | The share of the Take it may spend zoomed, where waits allow going wide. |
-| `endWide` | 1.5 | Seconds before the end at which it heads back wide. |
-| `inWindow` | false | Zoom inside the window's box, so the Background, Title and Subtitles stay as at zoom 1. The `vertical` Looks set it. |
-
 ## Cursor
 
 - A Take opens with the Cursor visible; `await d.hideCursor()` before the first wait or action opens it without.
@@ -133,44 +114,6 @@ Set these under `camera` in the Scenario config or a Look, or change them in `ed
   - A highlight leaves the page and the Cursor as they are, so it can mark several phrases in a row. Keep the spotlight for the one or two figures the demo turns on.
   - Hold it at least 1.25 s, then `end()` it once the Line moves on, before the camera frames something else: `verify` warns of one left on and cut at the edge of the next view.
   - On a dark page use `blend: 'screen'`.
-
-## Narration
-
-With a voiced Narration ([narration.md](narration.md)) the Lines set the pace. `d.say(id)` holds until its Line ends, so a Line about a reveal is its hold. Write one Line per beat. Start it as the beat starts, without awaiting it, so voice and action run together, and await it before the reveal:
-
-```js
-const line = d.say('send');
-await d.type(email, 'ada@example.com');
-await d.click(send);
-await line;
-```
-
-A beat that starts by loading a page is the exception: the voice would talk over a loading page. Let the previous Line end, load, frame what the Line names, and only then start the Line:
-
-```js
-await intro;                                                       // the last Line ends before the page changes
-await d.click(d.page.getByRole('link', { name: 'Courses' }), { focus: false });
-const list = d.page.getByRole('list', { name: 'Courses' });
-await d.fastForward(() => list.waitFor());
-await d.focus(list);                                               // in place before the voice starts
-const courses = d.say('courses');
-```
-
-With a Narration the camera follows the voice: frame what each Line names, and have the picture in place before the voice talks about it. Inside a Line, move the picture on the words the voice names with `line.word(text)`, not timed waits, which drift from the voice.
-
-- **Every move lands and rests.** The words a Line moves the camera on are at least about 1.5 s apart: the camera needs up to 0.9 s to get there, and the viewer about 1.2 s to settle and take it in. Where the voice names things faster, frame them in one shot and highlight each as it is named. `verify` warns of each shot the camera rested on for less than 1.17 s.
-- **Keep an even beat.** Spread the moves over the Line, on the words that name what to look at. A burst of quick moves reads as jitter.
-- **A far move takes longer.** A shot more than a view away is reached through the wide shot, about 1.5 s. Give it that much more time, or frame what the viewer compares in one shot, at a lower `zoom` if needed.
-- **Give each page change its time.** Every page change steps back wide and comes in again. Say everything a page shows while it is on screen, rather than leaving and coming back for each point.
-
-A Take for a short-video feed opens on its hook: the first Line starts at 0, over the wide page, and the camera heads in on the first thing it names. Anywhere else the opening waits about a second before the first Line. The ending keeps its 2 s after the last Line.
-
-```js
-const hook = d.say('hook');                                        // at 0, without d.at
-await hook.word('invite');
-await d.focus(d.page.getByRole('button', { name: 'Invite' }));
-await hook;
-```
 
 ## Example
 
