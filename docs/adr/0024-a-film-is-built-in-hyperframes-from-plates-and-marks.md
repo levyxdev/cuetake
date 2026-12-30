@@ -11,7 +11,7 @@ The flow was tried on a real game first: a 27-second vertical Film from five Pla
 - **An editor and animation engine of CueTake's own.** Rejected: timelines of many clips, seekable animation, audio mixing and checks are HyperFrames' whole work, under Apache-2.0. Render stays what composes one Take (ADR 0002).
 - **HyperFrames as a dependency.** Rejected: it needs a newer Node and FFmpeg, which a demo does not. The agent runs it with `npx`, at a version the Film names, and installs what is missing only after the user agrees.
 - **A command that assembles a Film.** Rejected: each Film is its own code. A command would fix one shape for all of them, and the agent writes the composition anyway.
-- **Redrawing the product's interface as animation**, as many promo tools do. Rejected: the viewer should see the real product, and a redrawn one goes stale and can show what the product does not do.
+- **Redrawing the product's interface as animation**, as many promo tools do. Rejected: the viewer should see the real product, and a redrawn one goes stale and can show what the product does not do. ADR 0027 leaves this to the agent.
 
 ## Consequences
 

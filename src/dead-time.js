@@ -1,6 +1,6 @@
 /**
  * Dead time (GLOSSARY.md): the spans of the Final where nothing happens that the Scenario chose, the
- * Take waiting on the page or App, found so the agent can suggest them to the user as Fast-forwards.
+ * Take waiting on the page or App, found so the agent can turn them into Fast-forwards.
  * CueTake never applies them. Read from the Timeline and the Edit only, never from pixels.
  */
 import { pointerMoves } from './cursor.js';

@@ -1,53 +1,42 @@
 ---
 name: cuetake
-description: "Record product demo videos of web pages, macOS Apps and iOS Apps in the Simulator with the CueTake CLI, and make promo Films from real footage, animation, music and cuts: writing and directing Scenarios, login, voice-over Narration and Subtitles, previewing and saving styling (Looks), and writing backgrounds, window chrome, cursors and click effects as shaders or drawing code."
+description: "Record product demo videos of web pages, macOS Apps and iOS Apps in the Simulator with the CueTake CLI, and make promo Films from real footage, the product's own page, animation, music and cuts: writing and directing Scenarios, login, voice-over Narration and Subtitles, previewing and saving styling (Looks), and writing backgrounds, window chrome, cursors and click effects as shaders or drawing code."
 disable-model-invocation: true
 ---
 
-# CueTake agent operating manual
+# CueTake
 
-You direct the story; CueTake captures a browser page, a desktop App on macOS or an iOS App in Xcode's Simulator, and renders the finished Take. When the user wants a promo, trailer, launch video, or anything with animation, music or cuts, make a Film: follow [film.md](film.md), which comes back here to record its footage. Run every command as `scripts/cuetake <command>` from this skill's folder; `scripts/cuetake --help` lists the commands and their flags.
+CueTake gives you abilities: it plays a Scenario on a web page, a macOS App or an iOS App like a person, records it to the pixel, renders it with a camera, a Cursor and styling, and shapes sound for a Film. What to show, what to combine and how it should look are yours to decide from what the user asked for. These guides tell what each ability does, where it stops, and what has worked before and why; take what serves this video.
 
-| Read | When |
+Run every command as `scripts/cuetake <command>` from this skill's folder; `scripts/cuetake --help` lists them with their flags.
+
+| Ability | Guide |
 | --- | --- |
-| [film.md](film.md) | making a Film, or animating or cutting footage; it says when to read [film-picture.md](film-picture.md), [film-footage.md](film-footage.md) and [film-sound.md](film-sound.md) |
-| [scenarios.md](scenarios.md) and [directing.md](directing.md) | writing a Scenario |
-| [rehearsing.md](rehearsing.md) | writing or repairing a Scenario of a web page, or a Take failed |
-| [apps.md](apps.md) | the Scenario records a desktop App, or an iOS App in the Simulator |
-| [briefing.md](briefing.md) | interviewing the user for a Brief |
-| [authentication.md](authentication.md) | the page needs login |
-| [narration.md](narration.md) | the demo needs a voice or Subtitles |
-| [takes.md](takes.md) | finding a file in a Take, or changing a Take without recording again |
-| [styling.md](styling.md) | changing how a Final looks, or the user asks what styles they have |
-| [setup.md](setup.md) | Node or `npx` is missing, `doctor` reports a failed check, or the user asks how to install or remove CueTake or where its files live |
+| A demo: one continuous recording, with an automatic camera | below, then [scenarios.md](scenarios.md) for the calls and [directing.md](directing.md) for story, pacing and camera |
+| A Film: a promo, trailer or launch video, with animation, music or cuts | [film.md](film.md), which leads to [film-footage.md](film-footage.md), [film-picture.md](film-picture.md) and [film-sound.md](film-sound.md) |
+| Try a Scenario step by step on a live page, or repair one that failed | [rehearsing.md](rehearsing.md) |
+| Record a macOS App, or an iOS App in the Simulator | [apps.md](apps.md) |
+| Start signed in | [authentication.md](authentication.md) |
+| A voice, and Subtitles | [narration.md](narration.md) |
+| Change a Take without recording again; make a Loop for a README | [takes.md](takes.md) |
+| Style the window, background, Cursor, titles and cards, and save it as a Look | [styling.md](styling.md), and [styling-code.md](styling-code.md) to write your own |
+| Install, repair or remove CueTake | [setup.md](setup.md) |
 
-## Workflow
+## From a request to a demo
 
-1. **Brief.** Agree who the demo is for, where it will be shown, and the Outcomes it proves, in order. Interview the user ([briefing.md](briefing.md)) when the Outcome is unclear, the story proves several Outcomes, the demo is voiced, the user names where it will be shown, or the user asks to be asked first. Otherwise state the Brief in one sentence (Outcomes, audience, length) and go on unless the user corrects it.
-2. **Inspect.** Look at the real page with your browser tool, or at the App with `tree <app>` or `tree --simulator <device>`, to know what the story can show.
-3. **Set up.** Run `doctor`; on a failed check follow [setup.md](setup.md), where nothing installs without the user's agreement. Run `home` once: it prints the Home, which holds Scenarios, Takes, Looks and Films. Starting the application's dev server is your job, not `doctor`'s.
-4. **Rehearse the Scenario into being** ([rehearsing.md](rehearsing.md)), as a `.mjs` file in the Home's `scenarios/` folder, unless the user names another place: `rehearse` holds its page open, and `step` runs one action at a time there and writes each that works into the file. Done when `rehearse` plays the whole file to its end. Write a Scenario of an App from its `tree`. Credentials and copied browser state stay out of it ([authentication.md](authentication.md)). When the page shows a real account's data (emails, names, amounts, keys), mask it with `d.mask` before the first wait or action.
-5. **Record** the rehearsed file with `record <scenario.mjs>`. It captures, renders and verifies in the foreground, prints the verification report, and exits non-zero on failure; rehearse again before the next try. It lasts as long as the Scenario plus the Render, so run it in the background when your shell would time out. The Take goes in the Home's `takes/` folder; pass `--out` only when the user names a place.
-6. **Read the report.**
-   - Each entry in `warnings` names its fix: follow it and record again, or tell the user when it says nothing more can be done.
-   - `deadTime` lists spans the Final could fast-forward. Suggest them to the user, as listed ([directing.md](directing.md), Waiting and emphasis).
-   - When the Take shows a real account, view a frame with `frame <take> <seconds>` at each moment its data is on screen and confirm the Masks cover it. Close a gap with a fixed Mask in `edit.json` and `render` ([takes.md](takes.md)).
-   - Deliver the Final's absolute path, each Loop file's path and size, and any limitations. Verification is technical: it is neither editorial approval nor permission to publish.
-7. **Stop: the user watches the Final.** Changes come from their notes. A Take changed before the user saw it may lose what they liked, so what you would change yourself goes to them as suggestions, each with its time in the Final.
-   - When the user reports a problem, view the frames around it with `frame` before changing anything.
-   - For each note, say which kind of change it is. Camera, fast-forwards, Masks, Sound spans and all styling live in `edit.json` and need only `render` ([takes.md](takes.md)). What happens on the page or App, when it happens, and how the Cursor moves need `record` again.
-   - Before recording again, list each change against the note that asked for it.
+1. **Know the page.** Look at it with your browser tool, or at an App with `tree <app>` or `tree --simulator <device>`, and settle what the viewer should come away with.
+2. **`doctor`** tells whether this machine can record; [setup.md](setup.md) has the fix for a failed check. `home` prints the Home, which holds Scenarios, Takes, Looks and Films. The application's dev server is yours to start.
+3. **Write the Scenario** in the Home's `scenarios/`. For a page, `rehearse` holds it open and `step` tries one action at a time and writes down each that works, in the same browser that will record: a path found in another browser may meet another login, language or layout.
+4. **`record <scenario.mjs>`** captures, renders and verifies, and prints the report. It takes as long as the Scenario plus the Render, so run it in the background when your shell would time out.
+5. **Look at what you made.** `frame <take> <seconds>` shows any moment. In the report, each of `warnings` names its fix, and `deadTime` lists the waits a fast-forward could shorten. Camera, fast-forwards, Masks, Sound and styling live in `edit.json` and need only `render`; what happens on the page, and how the Cursor moves, needs `record` again.
 
-Without other instructions a Take records a 1440×900 page at 2× and 60 fps, and renders a 3840×2160 Final: the page in a light browser window over a background lit in the page's brand color, with an automatic camera that zooms in on each action and ends wide. For a vertical social feed, name `look: 'vertical'` in the Scenario config ([styling.md](styling.md), Looks).
+Without other instructions a Take records a 1440×900 page at 2× and 60 fps, and renders a 3840×2160 Final: the page in a light browser window over a background lit in the page's brand color, with an automatic camera that zooms in on each action and ends wide. `look: 'vertical'` in the config makes one for a phone's feed.
 
-## Human check
+Hand over the Final's absolute path and what it does not show or could not be checked.
 
-A page behind a Cloudflare check ("Just a moment...", "Verify you are human") is still recorded. Capture stops at the check and opens the page in a window for the user to pass; then it records the Take again from the start in that window, so the check never reaches the Final.
+## What a recording can give away or set off
 
-- Run `record` in the background. When it prints that a host holds the page behind a human check, tell the user to pass it in the window that opened and to leave the window alone afterwards.
-- The user passes the check, never you.
-- If the user closes the window, or the host asks again, `record` fails and names the host: ask the user how to go on.
-
-## Looks from someone else
-
-A Look runs its code during Preview and Render. Before using one you did not write in this conversation, read each file `look list` names for it and tell the user in a sentence what it draws. Ask first if the code sends page pixels anywhere or loads anything remote.
+- **Actions are real**, in a Rehearsal and in a Take: a message is sent, a payment is made. Where one would leave a mark on the world that was not asked for, use a test account or answer the request in `prepare`.
+- **A real account's data shows** (emails, names, amounts, keys) until `d.mask` covers it, from before the first wait or action. `frame` shows whether it does. Credentials and copied browser state stay out of a Scenario ([authentication.md](authentication.md)).
+- **A Look from someone else runs its code** in Preview and Render. `look list` names its files: read them first, for anything that sends page pixels away or loads something remote.
+- **A Cloudflare check** ("Just a moment...", "Verify you are human") is for a person to pass. Capture stops at it, opens the page in a window and prints which host holds it: tell the user, and once they have passed it the Take starts again from the beginning in that window, without the check. When they close the window, or the host asks again, `record` fails and names the host.

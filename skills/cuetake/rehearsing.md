@@ -20,7 +20,7 @@ A Rehearsal is the Scenario played on a page held open for you, in the browser, 
    - A step sees the file's imports and helpers, and `d.page` is the Tab in front. A `const` lasts for its own step.
    - `return` reads the page and adds nothing: `return await d.page.getByRole('status').textContent()`. `--try` runs an action without adding it, which is how to look around a product before its path is known.
    - `tree <scenario.mjs>` lists the elements again; the command also names a screenshot of the page.
-4. Add to `run` what the viewer needs: pacing, shots, Lines, Masks, the checks of each reveal and the evidence it returns ([directing.md](directing.md)).
+4. Add to `run` what the viewer needs, as far as this demo does: pacing, shots, Lines, Masks, the checks of each reveal and the evidence it returns ([directing.md](directing.md)).
 5. `rehearse` again. It plays the whole Scenario from the start page, which finds the step that worked only because of what you tried before it.
 
 **Done when `rehearse` prints "The Scenario ran to its end"** for the file exactly as you will record it.
@@ -35,4 +35,4 @@ A failed `record` leaves the same in its Take, `failure.png` and `failure.txt`. 
 
 ## Real actions
 
-A Rehearsal acts for real each time it plays, and so does the Take after it. For an action that sends, pays, publishes, deletes or spends a quota, agree with the user how it may run, such as on a test account or with the request answered in `prepare`, before the first step that does it. When the data a run leaves would change the next one, `prepare` puts it back.
+A Rehearsal acts for real each time it plays, and so does the Take after it. An action that sends, pays, publishes, deletes or spends a quota can run on a test account, or have its request answered in `prepare`; one that would do it for real needs the user's word before the first step that does it. When the data a run leaves would change the next one, `prepare` puts it back.

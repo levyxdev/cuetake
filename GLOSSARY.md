@@ -7,7 +7,7 @@ CueTake records product demos of web pages and desktop Apps for AI agents: an ag
 ### Recording
 
 **Brief**:
-What the user agreed a demo will show, before any Scenario is written: who it is for, where it will be shown, and the Outcomes it proves, in order.
+What a demo is to show, as the agent settled it from the request: who it is for, where it will be shown, and the Outcomes it proves, in order.
 _Avoid_: requirements, spec, plan
 
 **Outcome**:
@@ -97,7 +97,7 @@ A span of a Take the viewer need not sit through, that the Final plays faster at
 _Avoid_: speed-up, timelapse, idle skip
 
 **Dead time**:
-A span of the Final where nothing happens that the Scenario chose: no Line is said, no Sound is heard, the Cursor and the camera are still, no scroll the Scenario made turns the wheel, nothing the Scenario pointed the camera, a spotlight or a highlight at shows, and it is no Hold. It is the Take waiting on the page or App, such as for a load; CueTake finds it so it can be suggested to the user as a Fast-forward.
+A span of the Final where nothing happens that the Scenario chose: no Line is said, no Sound is heard, the Cursor and the camera are still, no scroll the Scenario made turns the wheel, nothing the Scenario pointed the camera, a spotlight or a highlight at shows, and it is no Hold. It is the Take waiting on the page or App, such as for a load; CueTake finds it so the agent can make it a Fast-forward.
 _Avoid_: idle span, gap, pause
 
 **Mask**:
@@ -151,7 +151,7 @@ _Avoid_: GIF, clip, teaser
 ### Films
 
 **Film**:
-A promo video of a product built outside CueTake, in HyperFrames, from Plates, animation, music and sound effects, following a story.
+A promo video of a product, built outside CueTake in HyperFrames from whatever serves it: the product's own page as code, Plates, screenshots, drawing, animation, music and sound effects.
 _Avoid_: promo, trailer, edit, montage
 
 **Plate**:

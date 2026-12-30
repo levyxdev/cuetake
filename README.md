@@ -14,10 +14,10 @@ https://github.com/user-attachments/assets/a4a56ac4-2ef4-476c-b9d7-de8142f98984
 - A Rehearsal before every Take: the agent walks the flow step by step in the browser that will record it, and each step that works becomes the script.
 - A Cursor drawn at Render time in the shape the page asks for, pressing on each click, so a Take can be restyled without recording again.
 - Keyboard shortcuts shown as keycaps, so a demo of a command palette or an editor teaches the keys it presses.
-- Styling chosen in conversation: the agent shows Previews of candidate Looks side by side in about a second, and the Look you pick is saved for later Takes.
+- Styling chosen in conversation: a Preview draws candidate Looks side by side in about a second, and a Look can be saved for later Takes.
 - Rendering in Chromium with WebGL and WebCodecs: no FFmpeg, 4K60 by default. Only a Film needs FFmpeg and HyperFrames.
 - A separate folder for every Take: Source, Timeline, Edit, Final MP4, and verification.
-- Films that promote a product, not only demos: the agent records real footage as Plates, with `d.mark` telling where an element is to the pixel and the frame, then animates over it, and cuts it on the beat in [HyperFrames](https://hyperframes.heygen.com). `cuetake film` finds music whose license allows it, measures how it suits the story, finds the beat, shapes the music to the story, mixes it with the voice and the effects at the loudness of social media, and lays the Film out in sheets and strips, so an agent that cannot watch it can still check it.
+- Films that promote a product, not only demos: the agent mixes the product's own page as code with real footage recorded as Plates, where `d.mark` tells where an element is to the pixel and the frame, animates them, and cuts on the beat in [HyperFrames](https://hyperframes.heygen.com). `cuetake film` finds music whose license allows it, measures how it suits the story, finds the beat, shapes the music to the story, mixes it with the voice and the effects at the loudness of social media, and lays the Film out in sheets and strips, so an agent that cannot watch it can still check it.
 - A Loop beside the Final when asked: a short, muted GIF for a README or MP4 for a page, whose end meets its start.
 
 ## For AI agents

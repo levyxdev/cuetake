@@ -1873,7 +1873,7 @@ test('Dead time is each span of at least 0.8 s of the Final where no Line is sai
   expect(deadIn(stillTake(), { sound: { heard: [{ start: 8 }] } })).toEqual([[0, 8]]);
 });
 
-test('Dead time includes the opening and the ending of the Final, for the user to decide on like any span', () => {
+test('Dead time includes the opening and the ending of the Final, like any span', () => {
   expect(deadIn(stillTake(), {}, [{ id: 'one', start: 4, duration: 2 }])).toEqual([[0, 4], [6, 12]]);
 });
 

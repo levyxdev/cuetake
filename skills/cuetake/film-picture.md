@@ -1,6 +1,6 @@
 # The picture of a Film
 
-An HTML page on one clock, drawn by HyperFrames. Its footage is Plates, recordings made for a Film, and screenshots ([film-footage.md](film-footage.md)). Take the newest version once (`npm view hyperframes version`) and name it in every command, so the Film renders the same later:
+An HTML page on one clock, drawn by HyperFrames. Anything HTML can show can be in it: the product's own page, Plates and screenshots ([film-footage.md](film-footage.md)), SVG, canvas, WebGL and Three.js. The rules under One clock are the engine's; the rest is craft that has worked, with its reasons. Take the newest version once (`npm view hyperframes version`) and name it in every command, so the Film renders the same later:
 
 ```sh
 export DO_NOT_TRACK=1
@@ -42,14 +42,28 @@ Everything is timed in beats of the music. `cuetake film beats <music>` gives th
 - Use `fromTo`, so a frame drawn out of order is right. `z-index` decides what lies above. Give the root an opaque color.
 - Fonts and images are files in the project, a system font too: the render has only its own fonts, and draws one it lacks in another face without a word. Use the product's own typeface, colors and art.
 
+## Ready-made motion
+
+HyperFrames has a catalog of about 450 blocks and components: transitions, titles, kinetic type, cursors, device frames, UI states, charts, maps, particles, shaders, 3D. Each installs as source in the project, needs no HyperFrames skill, and is yours to cut down and restyle. Look there before writing a named effect by hand:
+
+```sh
+npx -y hyperframes@<version> catalog --query "cards fly apart into a grid" --json    # English words; --type block|component
+npx -y hyperframes@<version> add <name> --no-clipboard --json                        # prints the files and the snippet
+```
+
+- A **block** is a scene with a timeline of its own, `compositions/<name>.html`, mounted by the snippet with `data-composition-src`, `data-start` and `data-duration`. A **component** is a part or a move in `compositions/components/`: its header tells what to copy into your scene and your timeline.
+- `add` needs the network, and `catalog` searches by words alone: try the thing, the motion and the feeling.
+- Put the product's colors, typeface and real content in it. An effect left as it came is the part of a Film that looks like every other.
+- `compare` renders variants on one sheet, and `docs` lists the rest of what the engine does.
+
 ## Staging
 
 - **The whole first, then the part.** A viewer who has seen the page once knows where a close-up is. A part usually keeps at least one neighbor that tells what it belongs to, and what the action changes: the control beside the picture it controls, the button beside the count.
-- **The camera is calm while a person acts and travels while the product answers.** The space around answers too: an amount leaves its row and lands where it counts.
+- **A camera that is calm while a person acts, and travels while the product answers,** keeps the action readable. The space around answers too: an amount leaves its row and lands where it counts.
 - **Before, during, after.** The target is in the frame 0.3 to 0.5 s before the press, with the Cursor on it; it changes on the press; the result holds long enough to be seen as a result.
 - **Neighboring shots differ** in size, in place or in ground, and share one thing the eye can hold on to.
-- **Text to read is at least 40 px** in a frame 1080 px wide and 30 px in one 1920 px wide, measured after every zoom. A shot of a whole App shows its shape: what must be read there stands large beside it, or as the panel enlarged.
-- **The end card** stays for its reading time and a second more, and something of the Film still moves on it: viewers leave a still one.
+- **Text to read** wants about 40 px in a frame 1080 px wide and 30 px in one 1920 px wide, measured after every zoom. A shot of a whole App shows its shape: what must be read there stands large beside it, or as the panel enlarged.
+- **The end card** needs its reading time and about a second more. Viewers leave a still one, so let something of the Film go on moving there.
 - **The product's own words** (a button's label, a result) say what they can; yours are for what they leave out.
 
 **One stage, one camera.** Put the Plates, the words and the cut-outs in one layer the size of the page, in the page's CSS pixels, so a Mark's box divided by the Plate's scale is a place on it, and move the camera by moving that layer. Shots on the same page then need no cut, and words lie beside what they name:
@@ -87,15 +101,16 @@ A rate of 0.7 to 2 still looks like a person's hand. Slower than that, or frozen
 
 ## Motion
 
+- **Alive between the events.** A Film that stops whenever its words are read feels slow. While one thing is read, let another go on: a slow push, a value counting, light or a part of the product's own art moving behind. The words themselves hold still.
 - Fast moves take 0.3 to 0.6 s. Arrivals ease out hard, camera moves ease in and out, exits are half as long as arrivals.
-- Words come in 60 to 120 ms apart, then stand dead still for half a second plus 0.3 s a word. Nothing wobbles to look alive.
+- Words come in 60 to 120 ms apart, and are read in half a second plus 0.3 s a word.
 - Let the way words come in follow what they say: typed where someone types, dropped in on a hit, wiped on by what crosses them, cut in whole for a blunt line. The same arrival more than twice looks like a template.
-- Leave motion blur off, as HyperFrames does. Turn it on, with `data-motion-blur="on"` on the root, only when the user asks for blur or a filmic look, or when a fast move stutters in the draft; it makes the render slower. Then look at a few frames of each fast move, since a mover with a `clip-path` or a mask of its own gets hard edges; `data-motion-blur="off"` leaves one out.
-- Something new shows every 2 to 4 s. Cut on a beat, and change the world on the first beat of a bar.
+- Motion blur, `data-motion-blur="on"` on the root, smooths a fast move that stutters and gives a filmic look; it makes the render slower. Look at a few frames of each fast move, since a mover with a `clip-path` or a mask of its own gets hard edges; `data-motion-blur="off"` leaves one out.
+- Something new every 2 to 4 s keeps a viewer, a cut lands on a beat, and a change of world on the first beat of a bar.
 
 ## Seams
 
-One thing stays on screen through each seam, in place or moving to its new place, while the rest leaves: a word, a card, a character, the cursor. The next shot grows from it. And each seam has a cause in the picture: a zoom into the thing that becomes the next world, a color flooding out of what was pressed, a whip in the direction of the drag, the same gesture matched across two Plates. Use three to five kinds, and let what leaves and what arrives move the same way at the same speed. Never crossfade two worlds. Going from a Plate to its cut-outs, show them all on one frame, then fade the page behind them. Hide a world once the next one covers it.
+One thing stays on screen through each seam, in place or moving to its new place, while the rest leaves: a word, a card, a character, the cursor. The next shot grows from it. And each seam has a cause in the picture: a zoom into the thing that becomes the next world, a color flooding out of what was pressed, a whip in the direction of the drag, the same gesture matched across two Plates. Vary the kinds, and let what leaves and what arrives move the same way at the same speed. A crossfade of two busy pictures shows both and neither. Going from a Plate to its cut-outs, show them all on one frame, then fade the page behind them. Hide a world once the next one covers it.
 
 ## Shapes
 

@@ -2,17 +2,14 @@
 
 All styling lives in the Take's Edit, `edit.json`, so restyling needs only `render`, never a new recording. A Look is saved styling. To write your own shader, drawing code or stylesheet, read [styling-code.md](styling-code.md).
 
-## Styling with the user
+## Trying styles
 
-The user never edits files or runs commands: they say what they want and you translate it.
+A Preview draws candidates side by side in seconds, for you to judge or to show the user when the taste is theirs.
 
-1. Turn their words ("calmer", "match our brand", "a bolder title") into two to four candidate Looks. Write each as a small JSON file outside the Take, holding a `name` label and only the fields it changes, such as `{ "name": "dark", "frame": { "chrome": { "draw": "browser-dark" }, "padding": 0.05 } }`. A saved Look's name works too.
-2. Run `preview <take> --look <file-or-name>...` and show the user `preview.png`. In seconds it draws the current Edit, labeled `current`, beside each candidate, exactly as the Final would. It shows the last wide moment; `--at <seconds>` (of the Final) shows a real moment with camera, Cursor and click effect.
-3. Ask them to pick or comment, adjust, and preview again. Render only once they are happy.
-4. Run `look apply <file-or-name> <take>`, or edit `edit.json`, then `render`.
-5. Ask once whether to save the styling as a Look, and under what name. Run `look save <name> <take>`; add `--global` only when they want it in every project, and ask before `--replace` when the name exists. Tell them they can now ask for a recording "with <name>", which you name as the Scenario config's `look`.
-
-When the user asks what styles they have, run `look list`.
+1. Turn what is wanted ("calmer", "match our brand", "a bolder title") into candidate Looks. Write each as a small JSON file outside the Take, holding a `name` label and only the fields it changes, such as `{ "name": "dark", "frame": { "chrome": { "draw": "browser-dark" }, "padding": 0.05 } }`. A saved Look's name works too.
+2. Run `preview <take> --look <file-or-name>...` and look at `preview.png`. It draws the current Edit, labeled `current`, beside each candidate, exactly as the Final would. It shows the last wide moment; `--at <seconds>` (of the Final) shows a real moment with camera, Cursor and click effect.
+3. Run `look apply <file-or-name> <take>`, or edit `edit.json`, then `render`, which takes far longer than a Preview.
+4. `look save <name> <take>` keeps styling worth using again, `--global` for every project; a Scenario names it as `look`. `--replace` overwrites a saved Look of that name, which may be the user's work. `look list` shows what is saved.
 
 ## The Edit's styling
 
@@ -68,14 +65,14 @@ A Look is a partial Edit: any styling and camera settings, the files they name, 
 
 ### Vertical Looks
 
-Two Looks come with CueTake for a vertical feed (Douyin, TikTok, Reels, Shorts). Open such a Take at once ([directing.md](directing.md), Pacing).
+Two Looks come with CueTake for a vertical feed (Douyin, TikTok, Reels, Shorts). A feed decides in two seconds, so such a Take opens at once ([directing.md](directing.md), Pacing).
 
 | Look | Final | Use |
 | --- | --- | --- |
 | `vertical` | 1800×3900 (9:19.5) | The default for a feed: the shape of a current phone's screen, shown full screen. A 9:16 Final would lose its edges there. |
-| `vertical-3x4` | 2160×2880 (3:4) | Shown whole, with the feed's bands above and below. Use it when the user asks for 3:4, or for none of the feed's interface over the video. |
+| `vertical-3x4` | 2160×2880 (3:4) | Shown whole, with the feed's bands above and below. For a 3:4 video, or none of the feed's interface over it. |
 
-Both capture the page at 1280×960, still the site's desktop layout, with the window across the width. The Scenario's `title` shows above the window, Subtitles and keycaps below it, all clear of the feed's interface, and the camera zooms up to 5 inside the window. With more than one Subtitle row (`maxRows`), raise `keycaps.below` (156) by about 68 for each further row. To change one for the user, save a Look named `vertical` or `vertical-3x4`.
+Both capture the page at 1280×960, still the site's desktop layout, with the window across the width. The Scenario's `title` shows above the window, Subtitles and keycaps below it, all clear of the feed's interface, and the camera zooms up to 5 inside the window. With more than one Subtitle row (`maxRows`), raise `keycaps.below` (156) by about 68 for each further row. To change one for good, save a Look named `vertical` or `vertical-3x4`.
 
 ### Plate Looks
 
@@ -87,7 +84,7 @@ All three are off by default. Each is an item naming a stylesheet (`css`) and, o
 
 | | Shows | Turn it on with | Words and logo |
 | --- | --- | --- | --- |
-| `title` | Above the window for the whole Take. Use it only in vertical Looks: a 16:9 Final has no room above the window. | `{ "css": "title" }` | `html`, from the Scenario's `title` |
+| `title` | Above the window for the whole Take. It fits vertical Looks: a 16:9 Final has no room above the window. | `{ "css": "title" }` | `html`, from the Scenario's `title` |
 | `startCard` | Before the Take, for a Final on YouTube or a website. Its last moments hand over to the Take's first frame. | `{ "css": "start-card" }` | `html` and `logo`, written into `edit.json` |
 | `endCard` | After the Take's last frame, for a promotional Final. | `{ "css": "end-card" }` | `html` and `logo`, written into `edit.json` |
 

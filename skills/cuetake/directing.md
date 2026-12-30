@@ -1,12 +1,23 @@
 # Directing a Scenario
 
-A Take is one continuous film of the Outcomes a Brief agreed. What the viewer sees, and for how long, comes from the order of the Scenario's actions, the waits between them and the automatic camera. The calls themselves are in [scenarios.md](scenarios.md).
+A Take is one continuous recording that proves something to a viewer. What they see, and for how long, comes from the order of the Scenario's actions, the waits between them and the automatic camera. The calls themselves are in [scenarios.md](scenarios.md).
+
+The camera's behavior and what `verify` warns of are how CueTake works. The story and the times are what has read well so far: starting points, for you to change when this demo asks for something else.
+
+## Where it will be shown
+
+| Shown | What suits it |
+| --- | --- |
+| A vertical feed (Douyin, TikTok, Reels, Shorts) | `look: 'vertical'`, or `'vertical-3x4'` for 3:4, a `title` in the Scenario config, and an opening that starts at once |
+| A website or YouTube | The default 16:9 styling, with a Start card that names the product and what the demo shows ([styling.md](styling.md)) |
+| A README, docs page or landing page, muted on a loop | `loop: {}` in the Scenario config ([takes.md](takes.md)), and a story that reads without a voice |
+| Anywhere, to promote the product | A Film ([film.md](film.md)), or a demo with an End card where the flow itself sells it |
 
 ## Story
 
-- A Take proves one or more **Outcomes**: each a change the viewer should remember, such as "the invite is sent". A short demo proves one, in 15 to 45 seconds. A longer one proves several in turn, about 20 to 40 seconds each: 2 minutes is 3 to 6 Outcomes. Past about 3 minutes, tell the story as several Takes, each with its own Brief.
+- A Take proves one or more **Outcomes**: each a change the viewer should remember, such as "the invite is sent". A short demo proves one, in 15 to 45 seconds. A longer one proves several in turn, about 20 to 40 seconds each: 2 minutes is 3 to 6 Outcomes. Past about 3 minutes, several Takes hold a viewer better than one.
 - Build each Outcome from one to five **beats**. A beat is a few actions in one area of the page that end on a **reveal**, the state that shows they worked. The last reveal shows the Outcome.
-- Check each reveal as it shows, and throw when it is wrong. The Take then stops at the step that went wrong, instead of recording the rest of the story on a broken page:
+- A check of each reveal that throws when it is wrong stops the Take at the step that went wrong, instead of recording the rest of the story on a broken page:
 
   ```js
   await toast.waitFor();
@@ -14,8 +25,8 @@ A Take is one continuous film of the Outcomes a Brief agreed. What the viewer se
   if (!text.includes('ada@example.com')) throw new Error(`The invite toast says "${text}"`);
   ```
 
-- Open on the page as the viewer would find it, with everything loaded in `prepare`. Every action in `run` serves an Outcome.
-- Close on the page that shows the last Outcome, wide.
+- What `prepare` loads is not in the video, so the Take can open on the page as the viewer would find it. An action in `run` that serves no Outcome costs the viewer time.
+- The camera ends wide, so end on the page that shows the last Outcome.
 
 ## Pacing
 
@@ -30,11 +41,11 @@ The Director already pauses like a person around each press and key. Time everyt
 | Between beats | The reveal's hold is the gap. |
 | Ending | `d.wait(2000)` after the last reveal's hold: the camera heads back wide 1.5 s before the end. |
 
-When the user finds a Take rushed or slow, change the waits. When the Cursor itself feels wrong, change `director.speed`, which never scales the waits.
+When a Take feels rushed or slow, change the waits. When the Cursor itself feels wrong, change `director.speed`, which never scales the waits.
 
 ## Camera
 
-The camera is automatic. Trust it, and step in only for the cases listed below.
+The camera is automatic and handles most Takes alone. Knowing what it does tells you when to step in.
 
 - **It zooms in on each click, typing and drag**, until the text there reads: about zoom 2 for 16px text in a 16:9 Final, 3.3 under a `vertical` Look. It arrives as the Cursor does, before the press, and stays until the action is seen whole.
 - **It stays while actions are near each other**, pans to one nearby, and goes out wide and back in for one far away. So finish each area before moving to the next: going back and forth between two areas is a trip each time.
@@ -60,7 +71,6 @@ shot.end();
 - The element must be in view: for one that is not, `await d.focus(await d.scroll(locator))`.
 - Clicks, typing and drags inside a shot leave the camera where it is.
 - A shot grows to hold every spotlight and highlight that overlaps it. A phrase that wraps across the page then leaves the camera nearly wide: highlight a shorter phrase.
-- **Every shot points at something** (Waiting and emphasis).
 
 ### When to step in
 
@@ -104,17 +114,17 @@ Set these under `camera` in the Scenario config or a Look, or change them in `ed
 
 ## Cursor
 
-- Open a Take with the Cursor visible. Call `await d.hideCursor()` before the first wait or action only when the user asks to open without it.
-- Keep it visible when `d.hover` shows a hover effect or opens a menu to pick from. When the hover reveals a tooltip or popover to read, call `await d.hideCursor()` after it: the pointer stays in place, so the popover stays open. Call `await d.showCursor()` when the Cursor is needed again.
-- At the end, leave it where it rests. It fades out on its own as the camera heads back wide.
+- A Take opens with the Cursor visible; `await d.hideCursor()` before the first wait or action opens it without.
+- `d.hideCursor()` leaves the pointer in place, so a tooltip or popover a `d.hover` revealed stays open and nothing covers it. `await d.showCursor()` brings it back.
+- At the end it fades out on its own as the camera heads back wide.
 
 ## Waiting and emphasis
 
 - **A wait** goes in `d.fastForward`: a page load, a server, an AI response streaming in. A hold on a result stays outside it, so the viewer can read it. Keep the Cursor still inside it, and hide it first if it would cover what the viewer waits for.
 - **Dead time** is the Take waiting where the Scenario did not foresee it: a load left outside `d.fastForward`, a `waitFor`, a silence between Lines. The verification report lists it as `deadTime`, each span with its seconds in the Final (`final`) and in the Source (`source`). A `d.wait` or `d.at` is deliberate and never listed, so leave one only where the viewer needs it.
-  - Suggest every span to the user with its time in the Final. Beside one that looks deliberate, such as an animation the viewer should watch, say so. The user decides.
-  - Once they agree, add each to `fastForward` in `edit.json` as `{ "start": <source.start>, "end": <source.end>, "rate": 4 }`, or lengthen the fast-forward it touches, since fast-forwards never overlap. Then `render`.
-- **Every shot points at something.** A `d.focus` shot tells the viewer where to look, so give it something to see while it lasts: an action, a reveal (a menu, a toast, a row added), a Line about it, or a spotlight or highlight ended with the shot. A region the viewer has already seen, only framed closer, leaves them hunting for the point. Keep the camera wide when nothing needs pointing at.
+  - Look at each: an animation the viewer should watch may be worth its seconds.
+  - To shorten one, add it to `fastForward` in `edit.json` as `{ "start": <source.start>, "end": <source.end>, "rate": 4 }`, or lengthen the fast-forward it touches, since fast-forwards never overlap. Then `render`.
+- **A shot points at something.** A `d.focus` shot tells the viewer where to look, so there should be something to see while it lasts: an action, a reveal (a menu, a toast, a row added), a Line about it, or a spotlight or highlight ended with the shot. A region the viewer has already seen, only framed closer, leaves them hunting for the point. Keep the camera wide when nothing needs pointing at.
 - **A small change** in a busy page, such as one figure in a table, gets a spotlight for its hold: `d.mask(locator, { effect: 'spotlight' })`, and `end()` when the hold ends.
   - Keep it showing at least 1.25 s, or it reads as a flicker, and `verify` warns. When the viewer must read what it lights, hold it as long as a reveal, or for the Line that names it. Keep it outside `d.fastForward`.
   - The Cursor fades out while it shows, so pointing at the element first is fine.

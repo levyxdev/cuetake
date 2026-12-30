@@ -94,7 +94,7 @@ render reuses the Sources, timeline.json and edit.json, replacing final.mp4 only
   loop.mp4 and loop.gif, beside it when edit.json names a loop.
 verify checks final.mp4 and prints the verification report, as record and render do. Its deadTime lists every span
   of Dead time, where the Take is still with nothing said and no d.wait or d.at holds, in Final and Source
-  seconds, each for the user to decide on as a fast-forward; none is applied. Its camera reports, as render.json
+  seconds, each a fast-forward to consider; none is applied. Its camera reports, as render.json
   does, how often the camera went wide and soon came back in on the same part of the page (outAndIn), the
   share of the Take it was zoomed, how long the Targets went unseen as they ask (an action unread, a Dialog not
   shown whole) and the smallest text it zoomed in on, in 1080p pixels. Its marks give each d.mark in Final seconds,
@@ -116,7 +116,7 @@ film fit tells how each piece of music suits a Film of --length seconds whose Re
   the turn; its lift there, in dB; held, how many dB the music before the turn is under what follows; onsets, the
   notes and hits a second; onPhone, the LU a phone's speaker loses; sung, the seconds someone sings, and sounds,
   what is heard, both as macOS tells them; problems; and unchecked, what it could not tell and someone must listen for.
-film audition writes an excerpt of each piece of music, for the user to choose a Film's music by ear: a-<name>.m4a,
+film audition writes an excerpt of each piece of music, to choose a Film's music by ear: a-<name>.m4a,
   b-<name>.m4a and so on, 15 seconds each unless --seconds says, all equally loud. Each is what the Film would
   play around its turn, placed as film fit does. It prints turn, the second of the excerpt the turn is at, the second
   of the track the Film starts from, its lift there, in dB, and its bpm.

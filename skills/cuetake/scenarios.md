@@ -86,7 +86,7 @@ Every action takes `focus: false` to keep the camera wide for it ([directing.md]
 
 - Keys show as pressed, so press `Meta` for a macOS demo; `ControlOrMeta` presses the recording platform's.
 - A Shortcut draws no zoom: the camera follows what it opened from the next action.
-- Click a control the viewer can see, such as a Save button, rather than pressing its key: the Cursor then shows what caused the change. Press keys when nothing on screen does it, or when the keys are what the demo teaches.
+- A click on a control the viewer can see, such as a Save button, shows what caused the change; a key does not, unless the keys are what the demo teaches.
 
 **Fast-forward.** The page, the Cursor and click effects speed up; the camera, keycaps and Subtitles keep their pace. A Line and Sound cannot play faster, so `say` inside `fastForward` fails the Take: say the Line before the wait. What to fast-forward is in [directing.md](directing.md), Waiting and emphasis.
 
@@ -113,7 +113,7 @@ lesson.end();
 
 ## Scrolling
 
-Scroll to the element the viewer should see, never by a distance.
+A scroll goes to an element the viewer should see, not by a distance.
 
 ```js
 const install = d.page.getByRole('heading', { name: 'Installation' });
@@ -131,7 +131,7 @@ await d.scroll(d.page.getByRole('cell', { name: 'Total' }), { block: 'center' })
 
 ## Masks
 
-A Take often starts from an Auth profile signed in to a real account. Mask its emails, names, amounts and keys before the first wait or action:
+A Take often starts from an Auth profile signed in to a real account. A Mask made before the first wait or action hides its emails, names, amounts and keys from the first frame:
 
 ```js
 export async function run(d) {

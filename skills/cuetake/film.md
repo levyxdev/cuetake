@@ -1,89 +1,57 @@
 # Making a Film
 
-A Film makes someone want a product, in 15 to 60 seconds: the real product on screen, with animation, type, music, sound effects and, where it helps, a voice. A demo shows how something is done. CueTake records the footage and makes the sound; [HyperFrames](https://hyperframes.heygen.com) (HTML and GSAP, rendered to MP4) draws the picture.
+A Film makes someone want a product: usually 15 to 60 seconds of the product, with animation, type, music, sound effects and sometimes a voice. A demo shows how something is done.
 
-You are the director. The steps put the decisions that make a Film good before the work that makes it expensive: once footage is recorded, only the surface still changes, and a weak idea with every flaw fixed is a weak Film. Take each step to its **Done when** before you open the next; steps 4 to 6 have guides of their own, read when you get there.
+You are its director. What it says, what it is made of, how it moves and in what order you work are yours to judge, for this product and this viewer. Below is what you have, what the better Films had in common, and what cost other agents their time. Where the Film in front of you asks for something else, do that.
 
-When only a part is asked for (one shot, a recut, new music), go straight to its step.
+## What the better Films had
 
-## The bar
+- **One idea, and it is something seen.** One thing happens before the viewer's eyes that only this product makes happen, and it starts in the first second or two. For a meeting planner: six people's weeks slide over each other until a single hour stays lit in all of them. Features listed under captions have no idea in them, however well they are cut.
+- **Something at stake.** It goes wrong, or nearly does, before it comes right.
+- **A picture that is alive.** The product's parts move by themselves, change and answer each other. A Film made only of recordings and screenshots under captions tends to stand still.
+- **One subject.** Every extra feature, joke or quote takes seconds from the idea, and a viewer keeps one thing.
+- **A stranger gets it with the sound off**: what it is, what it does for them, what to do now.
+- **It is true.** What the product does on screen it does today, and numbers and quotes are real. How it is drawn is open.
 
-1. **One idea, and it is something seen.** One thing happens before the viewer's eyes that only this product makes happen. For a meeting planner: six people's weeks slide over each other until a single hour stays lit in all of them. It is on screen in the first second, meets a harder case in the middle, and ends the Film changed. A row of features under captions has no idea in it, however well it is cut.
-2. **A stranger gets it with the sound off**: what it is, what it does for them, what to do now.
-3. **An action and what it changed are in one frame**, in surroundings the viewer has already seen whole. Go closer only for what cannot be read or felt from there, for as long as that takes, and come back.
-4. **Every shot changes what the viewer knows, wants or expects.** A picture that returns means something else the second time.
-5. **It is true.** What the product does on screen it does today; numbers and quotes are real.
+## What you can make it of
 
-## 1. Know the product and the viewer
+Mix these freely, within one shot too. Ask of each thing on screen how much it has to move by itself, and how much the viewer has to believe it.
 
-Use the product as its viewer would, until you find the moment you would show a friend. Collect as you go: what changes on screen and when, the exact words and numbers, its own sounds, art, typeface and colors, and what people say about it.
+| Material | Good at | Costs |
+| --- | --- | --- |
+| **The product's own page as code**: its markup, styles, SVG and components in your composition ([film-footage.md](film-footage.md#the-page-as-code)) | Every part moves, splits, grows and recolors by itself, sharp at any size, and still looks like the product | You set its states yourself; what its scripts or a canvas draw does not come along |
+| **A recording**, called a Plate ([film-footage.md](film-footage.md#a-plate)) | The product really working: a game, a canvas, a gesture, data arriving, an App. `d.mark` tells where each thing is, to the pixel and the frame, so animation can leave from it | Pixels and framing are fixed once recorded; the parts do not come apart |
+| **A screenshot**, whole or one panel on a transparent ground | A state that holds still, moved, stacked or cut out | One picture a state |
+| **What the product exports**, and its own art, icons and sounds | Its result, sharp and exact | |
+| **Something you draw**: a diagram, a scale, a character, a metaphor | What the product cannot show about itself | It proves nothing by itself |
+| **Ready-made motion**: about 450 effects, transitions, titles, cursors, device frames, charts and 3D scenes in the HyperFrames catalog ([film-picture.md](film-picture.md#ready-made-motion)) | A strong move in minutes, as code you can change | Looks like anyone's until it is fitted to the product |
+| **Sound**: `cuetake film` finds, measures, cuts and mixes music, a voice and effects ([film-sound.md](film-sound.md)) | Pace, feeling, the weight of a moment | You cannot hear it: you measure it |
 
-Settle who watches, where the Film is posted (which sets its shape: portrait for feeds, landscape for YouTube or a website), and the one act it asks for. When the project or the account has a writing guide or posting rules of its own, read them now; where they differ from this guide, they win. Ask the user only what you cannot find out, all in one go.
+[film-picture.md](film-picture.md) tells how the picture is put together in [HyperFrames](https://hyperframes.heygen.com), HTML and GSAP rendered to MP4.
 
-Check `node --version` (22.19 or later), `ffmpeg -version`, and that `~/.cache/hyperframes/chrome` exists: the first render downloads that Chrome, about 200 MB. Say what is missing and install it once they agree.
+## What has paid off
 
-**Done when** you have a list of facts that would surprise a stranger, each one seen by you in the product, and can say which moment is the best.
+Ways of working that made Films better or saved a lost hour. Each says what it is for, so you can tell when to skip it.
 
-## 2. Find the idea
+- **Use the product first**, until you find the moment you would show a friend. Ideas come from what it does, and so do the words and numbers.
+- **Compare ideas as stills.** Once footage is recorded, only the surface still changes, so a weak idea stays weak. Two or three routes that differ in what the viewer *watches*, each as a first frame, a turn and a last frame, side by side on one sheet, cost minutes. Cover the words: does something happen? Put a competitor's name on it: does it fall apart?
+- **Board the whole Film** as one sheet, a still per shot with its words, at the width the viewer will have. A change you cannot see there cannot carry a shot.
+- **Show it to an agent that knows nothing of the product**, the board first and the draft later: what is it, what happens, where would you swipe away, what would you tell a friend? You stop seeing your own Film quickly. What two strangers both name is weak; what one names is taste. They see stills, so give them ten frames a second of a fast or tense moment, or they will call it a hold.
+- **Prove the two or three seconds everything depends on**, in motion, before building the rest.
+- **Let the sound set the time.** Music, and a voice if there is one, before the shots are timed: moving every cut to a new track later is most of the work again.
+- **Cut before you polish.** Play the Film without its weakest stretch: when the story still holds, leave it out. New colors, sizes and timing leave a weak shot weak.
+- **Make each draft answer several questions.** Look at stills with `snapshot`, collect what is wrong, change it all, then render a draft.
 
-Think of three routes that differ in what the viewer *watches*, since three captions over the same footage are one route. The best moment, the exception, a number made visible, what someone said about the product, the thing going wrong: each can start one. For each route make three stills, the first frame, the turn and the last frame, from screenshots of the real product, its art and its type, laid out in HTML at the Film's size. Put the nine on one sheet, look at it, and ask of each row:
+## Finished when
 
-- With the words covered, does something happen, and can you tell what?
-- With a competitor's name on it, does it fall apart?
-- What does the middle do that the opening has not done already?
-- Would the first two seconds stop you, small and without a word of set-up? They stop people when something is already going wrong, or is about to.
+- someone who has never seen the product can retell your idea from it, and no stretch is one that strangers keep naming;
+- nothing is covered, cut off, soft, unreadable at the viewer's size, or gone before it is read;
+- `cuetake film review <video> --cues film/cues.json` reports no problem you cannot explain, and its cover and sheets look right to you: its `ok` tells of length, sound and seams, and is true of a broken picture as well.
 
-A row that fails goes, or is drawn again. If all three fail, go back to the product. Give the user the sheet with your pick first when they are there to choose; when they said to just make it, take your pick.
+Hand over the video, `cover.png`, one to three sentences to post with it and the `credit` that `film mix` prints. Say what you could not check (you have not heard it), whether the voice is synthetic, which some platforms ask to declare, and that the Film is unofficial when the product is someone else's.
 
-**Done when** one row answers all four, and you can say its idea in one sentence about what is *seen*.
+## What it needs
 
-## 3. Write it and board it
+Node 22.19 or later, `ffmpeg`, and the Chrome HyperFrames renders with, about 200 MB in `~/.cache/hyperframes/chrome`, which the first render downloads: installing any of them is the user's to agree to ([setup.md](setup.md)).
 
-**The words**, every one in order, shown and spoken, in the viewer's language and as they would say it to a friend. Someone with something to lose tells it better than a narrator who explains. The screen holds the facts; a voice, if there is one, holds the reaction to them. The word that turns a line comes last, so the picture can turn on it. Cut a line that a competitor could use unchanged, and one that says what the picture shows. A voice reads about 5 Chinese characters or 2.5 English words a second, and rests a third of the time.
-
-**The board** is the whole Film as a sheet, one still per shot in order, made as the stills of step 2 were, with each shot's words on or under it. Look at it at the width the viewer will have, a phone's for a feed: a change that cannot be seen there cannot carry a shot. Note beside each what the viewer has after it that they had not before. A shot with nothing beside it goes, or gives its fact to a neighbor.
-
-Then give the sheet and the words, with no explanation, to an agent that knows nothing of the product. Ask what the product is, what happens, where it would have swiped away, and what it would tell a friend about it tomorrow. Its answers are about the story, and here the story still costs nothing to change: change it, and ask another stranger.
-
-**Done when** a stranger's retelling has your idea in it, and every shot has something noted beside it.
-
-## 4. Give it a voice, music and time
-
-Read [film-sound.md](film-sound.md): voice the words that passed, choose the music, and let the two set the seconds of each shot. The user hears both before you go on, unless they said to just make it.
-
-Then prove the two or three seconds everything depends on, in motion, with [film-picture.md](film-picture.md). Where they are the product's own movement, record that shot first, roughly. When they fall flat, no other shot will save the Film: stage them another way.
-
-**Done when** each shot has its seconds, and those moments are worth watching twice.
-
-## 5. Record the footage
-
-Read [film-footage.md](film-footage.md). Record only what has to move as the real product moves; a panel or a page that holds still is a sharp screenshot, moved in the picture. Record each shot against its still on the board: the same framing, the same numbers.
-
-**Done when** every stand-in that has to move is replaced, and what one shot leaves at 40 the next picks up at 40.
-
-## 6. Build the picture and the sound
-
-[film-picture.md](film-picture.md) and [film-sound.md](film-sound.md). Everything visible comes from the product, its colors, faces, shapes and art, and everything timed comes from one clock.
-
-**Done when** `npx -y hyperframes@<version> check --json` has no errors, every line it calls unread has the time or is there for its shape alone, and a draft plays from start to end: `render -q draft -f 30 --no-best-effort`, which fails where a clip is missing instead of leaving it out.
-
-## 7. Watch it, and make the weakest part again
-
-`cuetake film review draft.mp4 --cues film/cues.json` lays out a frame every half beat, a strip across each seam and the cover, and measures length, loudness and still spans. Look at every sheet, twice, for two different things:
-
-1. **Is it good?** Give the sheets, and the voice's words with their seconds, to an agent that has seen nothing of the Film, and ask where it would swipe away, what repeats, and what it would tell a friend. Stills make a tense move look like a hold, so add a strip of ten frames a second for each fast or suspenseful moment. Add your own weakest shot. For each stretch named, first play the Film without it: when the story still holds, it stays out. Otherwise stage it again with another picture, a new framing or another event; new colors, sizes and timing leave a weak shot weak. A Film that gets shorter here gets better.
-2. **Is it right?** What is covered, cut off, soft, unreadable at the size of a phone, or shown for less time than it takes to read; a stray edge or a flash inside a seam; a word the music hides.
-
-A stranger always names something. Show the new cut to two others: what both name is still weak; what only one names is taste.
-
-**Done when** no stretch is named by both, or the only one left is there because the user asked for it, and nothing on the second list is left.
-
-## 8. Hand it over
-
-Render with `caffeinate -i npx -y hyperframes@<version> render -q delivery -f 60 --video-frame-format png --no-best-effort`; `caffeinate` keeps a Mac awake, since sleep fails a render with an error about memory. Review that file too and look at its cover and sheets again: `ok` tells of its length, sound and seams, and is true of a broken picture as well. Give the user the video, `cover.png` and one to three sentences to post with it, with the `credit` that `film mix` prints. Say which shot is the weakest, what you could not check (you have not heard it), whether the voice is synthetic, which some platforms ask to declare, and, for a product that is not theirs, that the Film is unofficial.
-
-A note from the user changes its own shot. When it says the Film is dull or unclear, go back to step 2 or 3 with it.
-
-## Where it lives
-
-`<home>/films/<name>/`: `SPEC.md` (the idea in one sentence, the words, the shots with their seconds, and where every sound, font and quote came from), `scenarios/`, `takes/`, `film.mjs` which writes the HyperFrames project in `film/`, and the finished `<name>.mp4`.
+A Film lives in `<home>/films/<name>/`: `SPEC.md` (the idea, the words, the shots with their seconds, and where every sound, font and quote came from), `scenarios/`, `takes/`, `film.mjs` which writes the HyperFrames project in `film/`, and the finished `<name>.mp4`.

@@ -23,6 +23,10 @@ With none of them, offer:
 
 Run `cuetake install-browser` (about 150 MB into Playwright's cache in the user's Library). It downloads the exact build this CueTake version drives, so do not substitute `npx playwright install`, which may fetch a different build. The user's own Chrome is never used or modified.
 
+## For a Film
+
+A Film also needs Node 22.19 or newer, `ffmpeg` (`brew install ffmpeg`), and the Chrome HyperFrames renders with, about 200 MB in `~/.cache/hyperframes/chrome`, which `npx -y hyperframes browser ensure` or the first render downloads. A demo needs none of them.
+
 ## Check
 
 Run `cuetake doctor` again. Every check must report `ok`; a `platform` note means that platform is not yet verified. Checks marked `for: "Apps"` (`helper`, `screen-recording`, `accessibility`, `input-monitoring`) matter only for recording a desktop App, which needs `apps.ok`: each names the app that needs the grant in System Settings > Privacy & Security, which the user must allow there and then restart. CueTake never asks macOS for a grant itself. The `simulator` check (`for: "iOS Apps"`) matters only for an iOS App in the Simulator, which needs `simulator.ok`: Xcode 27 or newer, which only the user installs. A `gpu` check with `accelerated: false` still passes: Chromium draws on the CPU there, so `record` captures at resolution scale 1 unless the Scenario sets one.

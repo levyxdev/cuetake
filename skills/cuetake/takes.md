@@ -70,4 +70,4 @@ A README, a docs page or a landing page plays its demo muted, on a loop. `loop` 
 - `{}` loops the whole Take with the defaults above. `start` and `end` (Source seconds) loop a span. `false` for a format skips it.
 - It shows the camera, Cursor, keycaps and Title, without Lines, Sound, Subtitles or cards.
 - Over its last `back` seconds (1.5) the Cursor and the camera return to where they were at its start. The page itself shows what was recorded, so end the Scenario with the page as it began (scrolled back, what it opened closed), or loop a span that does.
-- A GIF is far larger than the MP4: keep it near 800 px wide and its span short. Tell the user each file's size, from `render.json`, and suggest a shorter span, a smaller `width` or a lower `fps` when it is too large for where it goes.
+- A GIF is far larger than the MP4, so about 800 px wide and a short span suit it. `render.json` tells each file's size: a shorter span, a smaller `width` or a lower `fps` makes one that is too large for where it goes fit.

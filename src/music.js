@@ -7,7 +7,7 @@ import { LOUDNESS, PEAK, STEREO, few, ffmpeg, fixed, loudnessOf, run, samplesOf 
 
 /**
  * Listening to music for a Film (ADR 0025), since the agent that chooses it cannot hear it: the beat and the bars
- * of a track, how well each of several suits the Film, and excerpts for the user to choose by ear.
+ * of a track, how well each of several suits the Film, and excerpts to choose by ear.
  */
 
 // The three bands beats are heard in, at a rate that holds them, and the seconds between two looks at their level.
@@ -236,7 +236,7 @@ export async function filmFit(files, { length, hit, voice = false, listener } = 
 }
 
 /**
- * Writes `seconds` of each track to the folder `out`, for the user to choose the Film's music by ear: named by a
+ * Writes `seconds` of each track to the folder `out`, to choose the Film's music by ear: named by a
  * letter, each where filmFit places it in the Film, the turn a third of the way in, so that what is heard is what the
  * Film will play, and all equally loud, since the louder of two tracks sounds like the better.
  */

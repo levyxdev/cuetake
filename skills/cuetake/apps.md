@@ -29,7 +29,7 @@ export async function run(d) {
 
 ## Before recording
 
-- **Tell the user** that the Mac cannot be used until the Take ends, and that the Scenario acts on their real App, with their own login and data. The Director moves the real pointer and posts real keys. A Take that copies replaces their clipboard: say so too.
+- **It takes over the Mac.** The Director moves the real pointer and posts real keys, so nobody can use the Mac until the Take ends; it acts on the real App, with the user's own login and data, and a Take that copies replaces their clipboard. Tell them before it starts.
 - **Permissions.** The app CueTake runs in (the terminal, or your host app) needs Screen Recording, Accessibility and Input Monitoring. `doctor` reports them under `apps`; follow its fix, with the user's agreement ([setup.md](setup.md)).
 - **An App that is already running** stops `record`, which names it. Run `tree` on it, then ask the user whether to record it as it is, naming each window and document the Scenario will type into, click in or close: `d.page` is then the window in front, not a fresh one.
   - On yes, record with `--use-running`: CueTake records that instance, puts its windows back afterwards and leaves it running. This is also how you record your own host app, such as Claude: type into it, but never send.

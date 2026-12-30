@@ -2,6 +2,12 @@
 
 CueTake records product demos of web pages and desktop Apps for AI agents, and the footage of promo Films, which the skill builds in HyperFrames (ADR 0024). Use the vocabulary in `GLOSSARY.md`, respect the decisions in `docs/adr/`, and read `skills/cuetake/scenarios.md` before changing the Scenario API.
 
+**CueTake gives an agent abilities; the agent decides what to do with them.** This principle leads the whole project (ADR 0027): the CLI, its messages, the skill and its guides are written for an agent that directs, not for a person who operates.
+
+- An ability is described by what it does, what it is good at, what it costs and where it stops working. Which abilities to combine, in what order, and how the result looks stay open.
+- What has worked is offered with its reason, so the agent can tell when it does not apply. "Must", "never" and "only" are for what breaks: a rule of the API, a render that fails, private data shown.
+- The user is written for in two places, installing and removing CueTake (`setup.md`). Elsewhere the agent has the user's request and decides from it; a guide names the user only where a person's own hands or consent are needed: a login, a human check, an App of theirs that is running.
+
 - Use Bun for development and keep `bun.lock` in sync. Users run the CLI on Node, so runtime code uses Node APIs only (`node:*` modules, no `Bun.*`).
 - Never keep backward compatibility: write each change as if the code had always been that way.
 - The CLI is the only interface; the skill drives it. Capture produces the Source and Timeline; Render reads only Source, Timeline, Edit and the Narration (ADRs 0002, 0006).

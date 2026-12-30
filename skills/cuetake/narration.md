@@ -4,7 +4,7 @@ A Narration is spoken commentary: Lines in one language, which you write and a s
 
 ## 1. Write and voice the Lines
 
-Write one Line per beat, in the language the user asked for: a short phrase the viewer hears while the action happens. Have the speech tool the user chose write one audio file per Line (WAV, MP3, M4A, Ogg or FLAC). If none is set up, ask the user which to use: the model, its licence, and whether the text leaves the machine are their choice. For a quick pacing draft on macOS, `say -o intro.wav --data-format=LEI16@24000 "Invite a teammate."` works.
+One Line per beat reads well: a short phrase the viewer hears while the action happens. Have a speech tool write one audio file per Line (WAV, MP3, M4A, Ogg or FLAC). Use the one the user has; where there is none, a new one brings a model, a licence and perhaps text leaving the machine, so installing it is theirs to agree to. For a quick pacing draft on macOS, `say -o intro.wav --data-format=LEI16@24000 "Invite a teammate."` works.
 
 Then write `narration.json` beside the audio:
 

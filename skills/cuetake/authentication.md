@@ -18,4 +18,4 @@ A saved profile proves only that state exists; the application decides whether t
 
 ## What a profile cannot do
 
-It restores cookies, localStorage and IndexedDB (Playwright's `storageState`). SessionStorage, device-bound sessions, passkeys, a CAPTCHA inside a form and some anti-automation SSO flows need another way in: ask the user. A Cloudflare check needs no profile ([SKILL.md](SKILL.md), Human check).
+It restores cookies, localStorage and IndexedDB (Playwright's `storageState`). SessionStorage, device-bound sessions, passkeys, a CAPTCHA inside a form and some anti-automation SSO flows need another way in: ask the user. A Cloudflare check needs no profile ([SKILL.md](SKILL.md#what-a-recording-can-give-away-or-set-off)).
