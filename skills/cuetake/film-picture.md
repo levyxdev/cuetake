@@ -72,7 +72,7 @@ npx -y hyperframes@<version> add <name> --no-clipboard --json                   
 - **Before, during, after.** The target is in the frame 0.3 to 0.5 s before the press, with the Cursor on it; it changes on the press; the result holds long enough to be seen as a result.
 - **Neighboring shots differ** in size, in place or in ground, and share one thing the eye can hold on to.
 - **The first frame is the thumbnail** in most feeds, so something to see stands on it, bright enough to tell from black: `film review` fails one that is nearly all dark.
-- **Text to read** wants 40 px or more, in a frame 1080 px wide or 1920, measured after every zoom: a landscape Film on an upright phone is shown small, and readers of one still called 33 px small. A shot of a whole App shows its shape: what must be read there stands large beside it, or as the panel enlarged.
+- **Text to read** wants 40 px or more, in a frame 1080 px wide or 1920, measured after every zoom: a landscape Film on an upright phone is shown small, and readers of one still called 33 px small. A shot of a whole App shows its shape: what must be read there stands large beside it, or as the panel enlarged. An App with the action in one pane and the answer in another fits as two enlarged pieces of the same Plate, one above the other.
 - **The end card** needs its reading time and about a second more. Viewers leave a still one, so let something of the Film go on moving there.
 - **The product's own words** (a button's label, a result) say what they can; yours are for what they leave out.
 

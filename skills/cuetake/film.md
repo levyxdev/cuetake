@@ -7,8 +7,9 @@ You are its director. What it says, what it is made of, how it moves and in what
 ## What the better Films had
 
 - **One idea, and it is something seen.** One thing happens before the viewer's eyes that only this product makes happen, and it starts in the first second or two. For a meeting planner: six people's weeks slide over each other until a single hour stays lit in all of them. Features listed under captions have no idea in them, however well they are cut.
-- **Something at stake.** It goes wrong, or nearly does, before it comes right.
-- **A picture that is alive.** The product's parts move by themselves, change and answer each other. A Film made only of recordings and screenshots under captions tends to stand still.
+- **Something to wait for.** The opening promises it, or shows a trouble the viewer has had, and it nearly goes wrong before it comes right. "There's a cake in here", over a wall of code, holds a stranger until the cake is there, and the cake has to be worth it.
+- **The change happens before the eyes.** The word leaves the code and opens into the box, the whole diagram turns on its side. Where the product answers at once, the Film may draw the way from one real state to the next. A caption that says it over a picture that has jumped tells the same and shows nothing.
+- **The idea lasts to the end.** The usual fall is at a third of the way: after a drawn, lively opening comes a recording with captions, and strangers call it a tutorial. What moved in the opening goes on moving.
 - **One subject.** Every extra feature, joke or quote takes seconds from the idea, and a viewer keeps one thing.
 - **A stranger gets it with the sound off**: what it is, what it does for them, what to do now.
 - **It is true.** What the product does on screen it does today, and numbers and quotes are real. How it is drawn is open.
@@ -39,6 +40,7 @@ Ways of working that made Films better or saved a lost hour. Each says what it i
 - **Show it to an agent that knows nothing of the product**, the board first and the draft later: what is it, what happens, where would you swipe away, what would you tell a friend? You stop seeing your own Film quickly. What two strangers both name is weak; what one names is taste. They see pictures, not video: of a draft, give them the review's `sheet-*.jpg` to read and `motion-*.jpg` to see it move.
 - **Prove the two or three seconds everything depends on**, in motion, before building the rest.
 - **Let the sound set the time.** Music, and a voice if there is one, before the shots are timed: moving every cut to a new track later is most of the work again.
+- **Look first at the stretches strangers name most:** the same action shown a second and third time (show how once, then only results), a wait for a reply or a load, a whole App on screen with its text too small, and a name that comes only at the end.
 - **Cut before you polish.** Play the Film without its weakest stretch: when the story still holds, leave it out. New colors, sizes and timing leave a weak shot weak.
 - **Make each draft answer several questions.** Look at stills with `snapshot`, collect what is wrong, change it all, then render a draft.
 
