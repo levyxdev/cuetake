@@ -130,11 +130,13 @@ film mix writes a Film's whole sound: its music and voice, as film music and fil
   cue list's cues, each { t, file, over, meet }: a sound file relative to the cue list, heard from t seconds, or
   loudest there with meet: "peak", its peak over dB, 11 by default, above the music at that moment. The result is
   mastered as film master does. It prints the gain each cue got, the Lines it sounds over, and lostOnPhone: the
-  cues that a phone's speaker, one channel without lows, leaves under the music and voice, and by how many dB.
+  cues that a phone's speaker, one channel without lows, leaves under the music and voice, by how many dB, and
+  under which Lines.
   For music film fetch downloaded, under whatever name, music tells its terms and the credit to publish with the
   video; for other music it says that they are unknown.
 film voice lays a Film's Narration out as the cue list's voice says: { file, starts, gain, duck }, the file a
-  Narration relative to the cue list, starts the second each Line starts at, by its id. Lines may not overlap.
+  Narration relative to the cue list, starts the second each Line starts at, by its id. Lines may not overlap, and
+  each lasts as long as its audio file; it prints when each starts and ends.
 film music cuts and shapes a Film's music as the cue list's music says: { file, from, gain, parts }, the file
   relative to the cue list, each part { t, from, gain, silent, lowpass, over } holding from t seconds on; from
   jumps to that second of the track. With a voice the music steps duck dB, -8 by default, down under each Line,
@@ -142,10 +144,11 @@ film music cuts and shapes a Film's music as the cue list's music says: { file, 
 film master brings a mix to -14 LUFS with peaks under -1 dBTP and fades its end, over 1.2 s unless --fade says.
 film review writes what to check a Film by into <directory>, review/ beside the video by default: sheets of a
   frame every half beat, to read it by, sheets of small frames eight a second, a row for each second, or two where
-  the video is upright, to see how it moves, strips across the seams, the cover, and prints its length, loudness, spans where the
-  picture stands still or the sound is silent, and its problems. The cue list gives its duration, beat, the
-  offset of the first beat and seams, in seconds, and safe, the area { x, y, width, height } of the frame that
-  the feed leaves clear, which the sheets then show as a box. The film commands need FFmpeg.
+  the video is upright, to see how it moves, strips across the seams, the cover, and heard.txt, what the cue list
+  makes heard, in words and seconds, for a reader who has only the pictures. It prints its length, loudness, spans
+  where the picture stands still or the sound is silent, and its problems. The cue list gives its duration, beat,
+  the offset of the first beat and seams, in seconds, and safe, the area { x, y, width, height } of the frame that
+  the feed leaves clear, or a list of such boxes, which the sheets then show. The film commands need FFmpeg.
 styles lists the built-in shaders and drawing code, with their files and starting parameters.
 Styling is agent-written code and is not validated; the render page has no network.
 Scenario files are trusted JavaScript. Recording runs locally and records each page's or App's Sound, which the

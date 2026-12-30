@@ -20,8 +20,9 @@ Mix these, within one shot too. Ask of each thing on screen how much it has to m
 
 | Material | Good at | Costs |
 | --- | --- | --- |
-| **The product's page as code**, or a **screenshot** of a state or a panel: [film-page.md](film-page.md) | As code, every part moves, splits and recolors by itself, sharp at any size, and still looks like the product. A screenshot is a state in one picture | You set its states yourself; what a canvas or a script draws does not come along |
-| **A recording**, called a Plate: [film-plates.md](film-plates.md); of a game or a canvas, [film-game.md](film-game.md) too | The product really working: a gesture, data arriving, an App. Marks tell where each thing is, to the pixel and the frame, so animation can leave from it | Pixels and framing are fixed once recorded |
+| **The product's page as code**, or a **screenshot** of a state or a panel: [film-page.md](film-page.md) | As code, every part moves, splits and recolors by itself, sharp at any size, and still looks like the product. A screenshot is a state in one picture | You set its states yourself; a saved page comes without what a canvas or a script draws |
+| **The product's own drawing code**, run in your composition, for a game or a canvas: [film-game.md](film-game.md) | Any zoom and any speed, sharp, with the exact time of every event, and a change costs a draft, not a recording | Needs the source, and entries cut into it |
+| **A recording**, called a Plate: [film-plates.md](film-plates.md) | The product really working: a gesture, data arriving, an App. Marks tell where each thing is, to the pixel and the frame, so animation can leave from it | Pixels and framing are fixed once recorded |
 | **What the product exports**, and its own art, icons and sounds | Its result, sharp and exact | |
 | **Something you draw**: a diagram, a scale, a character, a metaphor | What the product cannot show about itself | It proves nothing by itself |
 | **Ready-made motion**: about 450 effects, transitions, titles, device frames, charts and 3D scenes ([film-picture.md](film-picture.md#ready-made-motion)) | A strong move in minutes, as code you can change | Looks like anyone's until it is fitted to the product |
@@ -35,7 +36,7 @@ Mix these, within one shot too. Ask of each thing on screen how much it has to m
 - **Use the product first**, until you find the moment you would show a friend.
 - **Compare ideas as stills.** Once footage is recorded only the surface still changes, so a weak idea stays weak. Two or three routes that differ in what the viewer *watches*, each as a first frame, a turn and a last frame on one sheet, cost minutes. Cover the words: does something happen? Put a competitor's name on it: does it fall apart?
 - **Board the whole Film** as one sheet, a still per shot with its words, at the width the viewer will have. A change you cannot see there cannot carry a shot.
-- **Show it to an agent that knows nothing of the product**, the board first and the draft later: what is it, what happens, where would you swipe away, what would you tell a friend? What two strangers both name is weak; what one names is taste. Of a draft, give them the review's `sheet-*.jpg` to read and `motion-*.jpg` to see it move.
+- **Show it to an agent that knows nothing of the product**, the board first and the draft later: what is it, what happens, where would you swipe away, what would you tell a friend? What two strangers both name is weak; what one names is taste. Of a draft, give them the review's `sheet-*.jpg` to read, `motion-*.jpg` to see it move and `heard.txt`, since a pause that the sound explains looks dead without it.
 - **Prove the two or three seconds everything depends on**, in motion, before building the rest.
 - **Choose the music, and voice the Lines, before the shots are timed.** Moving every cut to a new track later is most of the work again.
 - **Look first at what strangers name most:** the same action shown a second and third time (show how once, then only results), a wait for a reply or a load, a whole App with its text too small, and a name that comes only at the end.

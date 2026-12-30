@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { filmMaster, filmMix, filmMusic, filmVoice, motionGrid, musicFilter, reviewFilm, sheetGrid } from '../src/film.js';
+import { filmMaster, filmMix, filmMusic, filmVoice, heardOf, motionGrid, musicFilter, reviewFilm, sheetGrid } from '../src/film.js';
 import { filmAudition, filmBeats, filmFit } from '../src/music.js';
 import { fetchMusic, findMusic, incompetechTracks, mixkitTracks, trackOf } from '../src/music-sources.js';
 
@@ -99,7 +99,7 @@ withFfmpeg('a voice is laid out by its Lines, and the music steps down under eac
   expect(lines[0].over).toBeGreaterThan(10);
 
   const refused = async (starts, message) => expect(filmVoice(await write('bad.json', list(starts)), out)).rejects.toThrow(message);
-  await refused({ one: 1, two: 1.5 }, 'overlap');
+  await refused({ one: 1, two: 1.5 }, /overlap[^]*as long as its audio[^]*one 1 s, two 1 s/);
   await refused({ one: 1, two: 5.5 }, 'the Film');
   await refused({ one: 1 }, 'for two too');
   await refused({ one: 1, two: 4, three: 5 }, 'no Line three');
@@ -144,8 +144,10 @@ withFfmpeg('an effect under a Line is as far down as the words of the music are'
   ffmpeg('-f', 'lavfi', '-i', 'sine=frequency=2000:duration=0.05', join(dir, 'tick.wav'));
   ffmpeg('-f', 'lavfi', '-i', 'sine=frequency=700:duration=1', join(dir, 'talk.wav'));
   await write('talk.json', { language: 'en', lines: [{ id: 'one', text: 'One.', audio: 'talk.wav' }] });
-  const { cues: [open, under] } = await filmMix(await write('talked.json', { duration: 6, music: { file: 'bass.wav' }, voice: { file: 'talk.json', starts: { one: 4 }, duck: -5 }, cues: [{ t: 1, file: 'tick.wav' }, { t: 4.3, file: 'tick.wav' }] }), join(dir, 'talked.wav'));
+  const { cues: [open, under], lostOnPhone } = await filmMix(await write('talked.json', { duration: 6, music: { file: 'bass.wav' }, voice: { file: 'talk.json', starts: { one: 4 }, duck: -5 }, cues: [{ t: 1, file: 'tick.wav' }, { t: 4.3, file: 'tick.wav' }] }), join(dir, 'talked.wav'));
   expect(open.gain - under.gain).toBeCloseTo(5, 0);
+  expect(under.lines).toEqual(['one']);
+  expect(lostOnPhone.filter(cue => cue.t === 4.3).every(cue => cue.lines[0] === 'one')).toBe(true);
 });
 
 withFfmpeg('the clock of music is its tempo and, in a loop, its bars; of a cut piece the bars are a guess', async () => {
@@ -295,6 +297,12 @@ withFfmpeg('a master plays at -14 LUFS under its peak, and never replaces the mi
   await expect(filmMaster(mix, mix)).rejects.toThrow('writes a new file');
 });
 
+test('what a Film makes heard is told in words, in order, close effects as one run', () => {
+  const cues = [{ t: 3, file: '../sounds/pop-2.wav' }, { t: 2.7, file: '../sounds/pop-1.wav' }, { t: 0.5, file: 'press.mp3' }];
+  expect(heardOf({ music: { file: 'music.mp3' }, cues }, [{ start: 1.05, text: 'Next!' }], ['3.5 to 4 s'])).toBe([
+    'Music plays, except in silence.', '0.5 s: a sound (press)', '1.05 s: a voice says "Next!"', '2.7 to 3 s: 2 sounds (pop-1, pop-2)', '3.5 to 4 s: silence', ''].join('\n'));
+});
+
 withFfmpeg('a review draws sheets, seams and the cover, and names what is wrong', async () => {
   const video = join(dir, 'film.mp4'), out = join(dir, 'review');
   // Two seconds that move, then two that stand still, loud enough to be told off for it.
@@ -314,10 +322,16 @@ withFfmpeg('a review draws sheets, seams and the cover, and names what is wrong'
   expect(good.problems.length).toBeGreaterThan(0);
 
   // The safe area is a cyan line on the sheets: the pixel at its left edge, in the first cell.
-  await reviewFilm(video, { cues: await write('safe.json', { duration: 4, beat: 0.5, safe: { x: 80, y: 40, width: 160, height: 100 } }), out });
-  const { cell } = sheetGrid(320 / 180), pixel = spawnSync('ffmpeg', ['-v', 'error', '-i', join(out, 'sheet-1.jpg'), '-vf', `crop=2:2:${Math.round(80 * cell / 320)}:${Math.round(90 * cell / 320)},scale=1:1`, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']).stdout;
-  expect(pixel[0]).toBeLessThan(90);
-  expect(Math.min(pixel[1], pixel[2])).toBeGreaterThan(150);
+  const box = { x: 80, y: 40, width: 160, height: 100 }, { cell } = sheetGrid(320 / 180);
+  const cyanAt = x => {
+    const [red, green, blue] = spawnSync('ffmpeg', ['-v', 'error', '-i', join(out, 'sheet-1.jpg'), '-vf', `crop=2:2:${Math.round(x * cell / 320)}:${Math.round(90 * cell / 320)},scale=1:1`, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']).stdout;
+    return red < 90 && Math.min(green, blue) > 150;
+  };
+  await reviewFilm(video, { cues: await write('safe.json', { duration: 4, beat: 0.5, safe: box }), out });
+  expect(cyanAt(80)).toBe(true);
+  // An area wider in one part than in another is a list of boxes.
+  await reviewFilm(video, { cues: await write('safe.json', { duration: 4, beat: 0.5, safe: [box, { ...box, x: 40 }] }), out });
+  expect([40, 80].map(cyanAt)).toEqual([true, true]);
 
   const silent = join(dir, 'silent.mp4');
   ffmpeg('-f', 'lavfi', '-i', 'color=c=black:size=180x320:rate=30:duration=1', '-pix_fmt', 'yuv420p', silent);

@@ -7,7 +7,7 @@ export DO_NOT_TRACK=1
 npx -y hyperframes@<version> init film --example blank --resolution portrait --non-interactive --skip-skills
 ```
 
-`docs` lists the format's pages, such as `docs data-attributes`; this guide replaces the workflow and the installs that the new project's own `AGENTS.md` asks for. `snapshot --at 1.5,4.3 --no-end -o <folder>` draws single moments in seconds on a contact sheet: the stills of the ideas and the board, and a change as you work.
+`docs` lists the format's pages, such as `docs data-attributes`; this guide replaces the workflow and the installs that the new project's own `AGENTS.md` asks for. `snapshot --at 1.5,4.3 --no-end -o <folder>` draws single moments in seconds, a file each and on contact sheets (`contact-sheet.jpg`, or `contact-sheet-1.jpg` and on when there are many): the stills of the ideas and the board, and a change as you work.
 
 ## One clock
 
@@ -47,7 +47,7 @@ Time everything in beats of the music. `cuetake film beats <music>` gives the be
   ```
 - A wrapper that holds a video has no `data-start` of its own, which would shift the video in the render alone: show and hide it from the timeline, with `opacity`: the engine sets `visibility` on a video itself, so one inside a hidden parent shows.
 - Use `fromTo`, so a frame drawn out of order is right. `z-index` decides what lies above. Give the root an opaque color.
-- Fonts and images are files in the project, a system font too: the render has only its own fonts, and draws one it lacks in another face without a word. Use the product's own typeface, colors and art.
+- Fonts and images are files in the project: the render draws a font it lacks in another face without a word. A system font that has no file to copy, such as macOS's PingFang, loads with `@font-face { font-family: "PF"; src: local("PingFangSC-Semibold") }`, and then renders right on this machine alone. Use the product's own typeface, colors and art.
 
 **`check`** (`npx -y hyperframes@<version> check film --json`) finds text that overlaps, is too small, has little contrast or leaves before it is read. A product page in the composition brings its own small print and floods the report: `data-layout-ignore` on the page, and on anything that flies by in a crowd, leaves it out of most of it, and `--components '#title,#claim'` keeps the findings on what you wrote. Its transitions are listed too, and matter only for a property you animate.
 

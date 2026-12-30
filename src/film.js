@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 import { LOUDNESS, PEAK, SAMPLE_RATE, STEREO, few, ffmpeg, fixed, lengthOf, loudnessOf, meanOf, run, samplesOf } from './ffmpeg.js';
 import { trackOf } from './music-sources.js';
 import { lineProblems } from './narration.js';
@@ -79,7 +79,7 @@ async function voiceLines(cuesFile, { duration, voice }) {
   }));
   placed.sort((a, b) => a.start - b.start);
   const problems = lineProblems(placed, duration, 'the Film');
-  if (problems.length) throw new Error(problems.join('\n'));
+  if (problems.length) throw new Error([...problems, `A Line lasts as long as its audio, any silence at its ends included: ${placed.map(line => `${line.id} ${fixed(line.duration, 2)} s`).join(', ')}`].join('\n'));
   return placed;
 }
 
@@ -141,7 +141,7 @@ function overOnPhone(effect, gain, from, rest) {
  * is `over` dB above the mean of the music at that moment, or above half the music's own mean where that is
  * quieter, so that an effect in a silence is not lost. Under a Line the music counts as `duck` dB lower in every
  * band, so that the bass left there makes no effect louder. `cues` tells what each was given and the Lines it is
- * over, and `lostOnPhone` the ones a phone's speaker does not let through; `music` what the library the track was
+ * over, and `lostOnPhone` the ones a phone's speaker does not let through, with those Lines; `music` what the library the track was
  * fetched from asks for, or that nobody noted it.
  */
 export async function filmMix(cuesFile, out, { fade } = {}) {
@@ -173,8 +173,9 @@ export async function filmMix(cuesFile, out, { fade } = {}) {
       for (let i = Math.max(0, -first); i < samples.length && first + i < sum.length; i++) sum[first + i] += samples[i] * gain;
       const from = Math.max(0, first / 2 / SAMPLE_RATE), to = from + samples.length / 2 / SAMPLE_RATE, under = spoken?.lines.filter(line => line.start < to && line.end > from).map(line => line.id) ?? [];
       const heard = overOnPhone(small, gain, first / 2 / SAMPLE_RATE, others);
-      if (heard < LOST) lostOnPhone.push({ t, file, under: fixed(-heard, 1) });
-      return { t, file, gain: fixed(20 * Math.log10(gain), 1), ...(under.length && { lines: under }) };
+      const lines = under.length && { lines: under };
+      if (heard < LOST) lostOnPhone.push({ t, file, under: fixed(-heard, 1), ...lines });
+      return { t, file, gain: fixed(20 * Math.log10(gain), 1), ...lines };
     });
     await fs.writeFile(sumFile, Buffer.from(sum.buffer));
     const mix = join(work, 'mix.wav');
@@ -218,10 +219,31 @@ export function motionGrid(aspect, { width = 2300, height = 1560, fps = 8 } = {}
 
 const SEAM = { before: 0.1, step: 0.05, frames: 9 };
 
+// Effects closer than this, in seconds, are told as one run of them.
+const RUN = 0.5;
+/** What a Film sounds like, in words, for a reader who has only its pictures: its Lines, its effects by the names of their files, and its `silent` spans, in order. */
+export function heardOf({ music, cues = [] }, lines = [], silent = []) {
+  const runs = [];
+  for (const { t, file } of [...cues].sort((a, b) => a.t - b.t)) {
+    const last = runs.at(-1), name = basename(file, extname(file));
+    if (last && t - last.end < RUN) { last.end = t; last.names.push(name); } else runs.push({ t, end: t, names: [name] });
+  }
+  const said = [
+    ...lines.map(({ start, text }) => [start, `${fixed(start, 2)} s: a voice says "${text}"`]),
+    ...runs.map(({ t, end, names }) => {
+      const kinds = [...new Set(names)], shown = kinds.slice(0, 4).join(', ');
+      return [t, `${fixed(t, 2)}${end - t >= 0.05 ? ` to ${fixed(end, 2)}` : ''} s: ${names.length > 1 ? `${names.length} sounds` : 'a sound'} (${shown}${kinds.length > 4 ? ', ...' : ''})`];
+    }),
+    ...silent.map(span => [parseFloat(span), `${span}: silence`]),
+  ].sort((a, b) => a[0] - b[0]).map(([, text]) => text);
+  return [...(music ? ['Music plays, except in silence.'] : []), ...said].join('\n') + '\n';
+}
+
 /**
  * The pictures and numbers to check a Film by, written to `out`: sheets with a frame every half beat, to
  * read, sheets of small frames eight a second, to see it move, a strip of frames across each seam and the first frame as the cover, beside the Film's length, loudness, and the
- * spans where the picture or the sound stands still. The cue list's `safe` area is drawn on the sheets.
+ * spans where the picture or the sound stands still. The cue list's `safe` area, a box or several, is drawn on the
+ * sheets, and what it makes heard is told in heard.txt.
  * `problems` names what is wrong whatever the Film.
  */
 export async function reviewFilm(video, { cues: cuesFile, out = join(dirname(video), 'review') } = {}) {
@@ -236,7 +258,7 @@ export async function reviewFilm(video, { cues: cuesFile, out = join(dirname(vid
   await Promise.all((await fs.readdir(out)).filter(name => /^(sheet-\d+|motion-\d+|seams-\d+|seam-\d+)\.jpg$/.test(name)).map(name => fs.rm(join(out, name))));
   // The first frame at or after each step, and before them the Film's own first, in the step the Film opens in: `opening`.
   const opening = Math.floor(-offset / step + 0.001), stepAt = cell => cell ? offset + (opening + cell) * step : 0;
-  const nth = at => `floor((${at}-${offset})/${step}+0.001)`, tile = `${safe ? `drawbox=x=${safe.x}:y=${safe.y}:w=${safe.width}:h=${safe.height}:color=cyan:t=${Math.ceil(width / grid.cell)},` : ''}scale=${grid.cell}:-2,tile=${grid.columns}x${grid.rows}:padding=4:color=red`;
+  const nth = at => `floor((${at}-${offset})/${step}+0.001)`, tile = `${[safe ?? []].flat().map(box => `drawbox=x=${box.x}:y=${box.y}:w=${box.width}:h=${box.height}:color=cyan:t=${Math.ceil(width / grid.cell)},`).join('')}scale=${grid.cell}:-2,tile=${grid.columns}x${grid.rows}:padding=4:color=red`;
   const seamWidth = 2 * Math.floor(2300 / SEAM.frames / 2), seamHeight = seamWidth * height / width + 6, stripsPerPage = Math.max(1, Math.floor(1560 / seamHeight));
   const pages = Array.from({ length: Math.ceil(seams.length / stripsPerPage) }, (_, i) => seams.slice(i * stripsPerPage, (i + 1) * stripsPerPage));
   const [, , loud, still, quiet] = await few([
@@ -267,9 +289,11 @@ export async function reviewFilm(video, { cues: cuesFile, out = join(dirname(vid
     if (Math.abs(loud.loudness - LOUDNESS) > 1) problems.push(`it plays at ${loud.loudness} LUFS, not ${LOUDNESS}: run film master on the mix`);
     if (loud.peak > -1) problems.push(`its peaks reach ${loud.peak} dBTP, over -1: run film master on the mix`);
   }
+  const silent = quiet ? spans(quiet.log, 'silence') : [], heard = join(out, 'heard.txt'), sounds = cues.voice || cues.cues?.length;
+  if (sounds) await fs.writeFile(heard, heardOf(cues, cues.voice && await voiceLines(cuesFile, cues), silent)); else await fs.rm(heard, { force: true });
   return {
     ok: !problems.length, problems, video: { width, height, fps: fixed(fps, 2), duration: fixed(duration, 2), frames, megabytes: fixed(format.size / 1e6, 1) }, ...(loud && { sound: loud }),
-    still: spans(still.log, 'freeze'), silent: quiet ? spans(quiet.log, 'silence') : [],
+    still: spans(still.log, 'freeze'), silent, ...(sounds && { heard }),
     cover: join(out, 'cover.png'),
     sheets: Array.from({ length: Math.ceil(count / perSheet) }, (_, i) => ({ file: join(out, `sheet-${i + 1}.jpg`), columns: grid.columns, everySeconds: fixed(step), rowsStartAt: Array.from({ length: Math.min(grid.rows, Math.ceil((count - i * perSheet) / grid.columns)) }, (_, row) => at(stepAt(i * perSheet + row * grid.columns))) })),
     motion: Array.from({ length: Math.ceil(duration / (motion.seconds * motion.rows) - 0.001) }, (_, i) => ({ file: join(out, `motion-${i + 1}.jpg`), columns: motion.columns, everySeconds: 1 / motion.fps, startsAt: `${i * motion.seconds * motion.rows} s`, secondsPerRow: motion.seconds })),

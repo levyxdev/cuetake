@@ -1,6 +1,6 @@
 # A Film for a phone's feed
 
-**The feed covers the edges.** Keep what must be read, the claims, names, amounts and the address, within y 290 to 1250 and x 90 to 890 of 1080×1920. In Douyin's taller 9:21.5 frame, 1080×2580, that is about y 420 to 1900 and x 80 to 900, and what stands above y 1200 may run wider, since the buttons start below it. One huge word may run wider anywhere. About five words a line. Give the area as `safe` in the cue list: the review draws it on the sheets.
+**The feed covers the edges.** Keep what must be read, the claims, names, amounts and the address, within y 290 to 1250 and x 90 to 890 of 1080×1920. In Douyin's taller 9:21.5 frame, 1080×2580, that is about y 420 to 1900 and x 80 to 900, and what stands above y 1200 may run wider, since the buttons start below it. One huge word may run wider anywhere. About five words a line. Give the area as `safe` in the cue list, a box or a list of them where it is wider above than below: the review draws it on the sheets.
 
 **What to record.**
 
