@@ -8,6 +8,7 @@ With the source, bundle its rules and its drawing into the Film's page, and let 
 
 - It suits what draws itself from a state and a time. What needs its server, its page around it or a device goes in as a Plate.
 - A frame may be drawn out of order, so each is reached from the start with the same steps, and its random numbers come from a seed.
+- Shapes and text are drawn sharp at any size; the pictures it places are not, and a game often ships them just large enough for a phone. Compare one with the size it has in the Film. Where the project keeps larger originals, export from those, and where the code cuts a piece out of a sheet, scale the box it cuts by the same factor.
 - Entries of your own (the aim, the camera, what to leave out) are cut into a copy. Check that the copy is the version people have.
 
 ## Recorded, as a Plate

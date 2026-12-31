@@ -21,7 +21,7 @@ Mix these, within one shot too. Ask of each thing on screen how much it has to m
 | Material | Good at | Costs |
 | --- | --- | --- |
 | **The product's page as code**, or a **screenshot** of a state or a panel: [film-page.md](film-page.md) | As code, every part moves, splits and recolors by itself, sharp at any size, and still looks like the product. A screenshot is a state in one picture | You set its states yourself; a saved page comes without what a canvas or a script draws |
-| **The product's own drawing code**, run in your composition, for a game or a canvas: [film-game.md](film-game.md) | Any zoom and any speed, sharp, with the exact time of every event, and a change costs a draft, not a recording | Needs the source, and entries cut into it |
+| **The product's own drawing code**, run in your composition, for a game or a canvas: [film-game.md](film-game.md) | Any speed, and any zoom, as sharp as the pictures it draws from, with the exact time of every event, and a change costs a draft, not a recording | Needs the source, and entries cut into it |
 | **A recording**, called a Plate: [film-plates.md](film-plates.md) | The product really working: a gesture, data arriving, an App. Marks tell where each thing is, to the pixel and the frame, so animation can leave from it | Pixels and framing are fixed once recorded |
 | **What the product exports**, and its own art, icons and sounds | Its result, sharp and exact | |
 | **Something you draw**: a diagram, a scale, a character, a metaphor | What the product cannot show about itself | It proves nothing by itself |
