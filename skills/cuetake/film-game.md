@@ -10,6 +10,7 @@ With the source, bundle its rules and its drawing into the Film's page, and let 
 - A frame may be drawn out of order, so each is reached from the start with the same steps, and its random numbers come from a seed.
 - Shapes and text are drawn sharp at any size; the pictures it places are not, and a game often ships them just large enough for a phone. Compare one with the size it has in the Film. Where the project keeps larger originals, export from those, and where the code cuts a piece out of a sheet, scale the box it cuts by the same factor.
 - Entries of your own (the aim, the camera, what to leave out) are cut into a copy. Check that the copy is the version people have.
+- A camera of your own can show what the product's screen hides: a picture that ends just past its edge, a part that a button covers. Players know that screen, so lay a still of the Film beside a screenshot of it; where something hangs loose or looks longer, frame it as the product does and move the words instead of drawing the missing part.
 
 ## Recorded, as a Plate
 
